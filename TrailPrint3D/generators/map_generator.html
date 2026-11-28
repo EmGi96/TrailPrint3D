@@ -1240,22 +1240,9 @@
             payload.plate_mode = plateMode;
             payload.text_layout = textLayout;
 
-            // Existing maps overlapping the new area: ask whether to remove
-            // them (and their parts) first. Dismissing the prompt cancels.
-            var ask = Promise.resolve([]);
-            if (payload.bounds) {
-                var svgShape = currentShape === 'svg';
-                ask = tp3dAskReplaceOverlappingMaps(makeShapeLayer(
-                    svgShape ? svgInscribedBounds(payload.bounds, svgAspect) : payload.bounds,
-                    svgShape ? 'rectangle' : currentShape, {}, null,
-                    tp3dCanRotateShape() ? TP3D_SHAPE_ROTATION_DEG % 360 : 0
-                ));
-            }
-            ask.then(function(removeMaps) {
-                if (removeMaps === null) return;
-                payload.remove_maps = removeMaps;
-                sendPayload(payload);
-            });
+            // No "remove overlapping maps?" prompt: every generation clears
+            // the earlier ones itself (utils/scene.py generation_collection).
+            sendPayload(payload);
         };
 
         function sendPayload(payload) {
