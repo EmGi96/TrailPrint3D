@@ -65,7 +65,7 @@ BUILT_IN_STYLES = {
             "A bold, natural green palette with vivid greens, deep forest tones, and classic blue water."
         ),
         {
-            "BASE": "#55B222",
+            "BASE": "#6E9B3A",
             "WATER": "#2F62B8",
             "FOREST": "#345C2E",
             "MOUNTAIN": "#808080",
