@@ -1591,7 +1591,7 @@ def test_trees_preview_changes_nothing_and_matches_apply():
     # Trees clicked off in the preview stay out: the first two.
     flat = entry["trees"]
     skipped = [0, 1]
-    skip = [f"{flat[i * stride + 7]},{flat[i * stride + 8]}" for i in skipped]
+    skip = [post_process.tree_key(flat[i * stride:(i + 1) * stride]) for i in skipped]
     session.handle(bpy.context, {"kind": "apply", "action": "trees",
                                  "params": dict(params, skip={m.name: skip})})
     tree = _trees_of(m)[0]
@@ -1607,6 +1607,57 @@ def test_trees_preview_changes_nothing_and_matches_apply():
     # Planted: the preview has nothing left to show.
     after = session.handle(bpy.context, {"kind": "preview", "action": "trees", "params": params})["preview"]["trees"][0]
     assert after["count"] == 0 and "Already has trees" in after["problem"]
+
+
+def test_trees_fill_thin_forest_strips():
+    """A forest strip about one crown wide still gets a row of trees: the
+    gap-filling pass and smaller crowns cover what the grid misses."""
+    m = _terrain_map("StripMap")
+    m["Horizontal Scale"] = 1000.0
+    m["latitude"] = 0.0
+    m.data.materials.append(_material("FOREST", (0.05, 0.3, 0.05)))
+    for poly in m.data.polygons:
+        if poly.normal.z > 0.5 and abs(poly.center.x) < 4.2:
+            poly.material_index = 1
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    forest = post_process.forest_source(m, [])
+    probe = post_process._SurfaceProbe(m, [], forest, depsgraph)
+    messages = []
+    trees = post_process.place_trees(m, probe, 8.0, 12.0, "mixed", messages)
+    assert trees and not messages, (len(trees), messages)
+    assert any(t[9] == post_process.TREE_FILL for t in trees), "no gap fillers"
+    strip = 100.0 / 24  # the two forest face columns reach x = ±1 face width
+    for t in trees:
+        assert abs(t[0]) + t[4] <= strip + 1e-3, ("crown leaves the strip", t)
+    # Nowhere along the strip is more than about two spacings from a tree.
+    for y in range(-45, 46, 3):
+        nearest = min(math.hypot(t[0], t[1] - y) for t in trees)
+        assert nearest < 24.0, (y, nearest)
+    keys = [post_process.tree_key(t) for t in trees]
+    assert len(set(keys)) == len(keys), "tree keys are not unique"
+
+
+def test_trees_placed_by_hand():
+    m = _tree_map()
+    session = _session([m])
+    params = {"size": 8, "spacing": 12, "shape": "pine",
+              "add": {m.name: [[20.0, 10.0], [500.0, 0.0]]}}
+    preview = session.handle(bpy.context, {"kind": "preview", "action": "trees", "params": params})["preview"]
+    entry, stride = preview["trees"][0], preview["stride"]
+    flat = entry["trees"]
+    hand = [flat[i:i + stride] for i in range(0, len(flat), stride) if flat[i + 9] == post_process.TREE_HAND]
+    # The one on open (non-forest) ground stands; the one off the map doesn't.
+    assert len(hand) == 1, hand
+    assert abs(hand[0][0] - 20.0) < 1e-3 and abs(hand[0][1] - 10.0) < 1e-3, hand
+    assert post_process.tree_key(hand[0]) == "a:0,0"
+    assert entry["rejected"] == [[500.0, 0.0]], entry.get("rejected")
+
+    result = session.handle(bpy.context, {"kind": "apply", "action": "trees", "params": params})
+    assert "no room for 1 of the trees placed by hand" in _messages_text(result), _messages_text(result)
+    tree = _trees_of(m)[0]
+    xs = [(tree.matrix_world @ v.co).x for v in tree.data.vertices]
+    # Every other tree stays on the forest half (x < 0).
+    assert any(x > 15.0 for x in xs) and max(xs) < 25.0, max(xs)
 
 
 def test_trees_refused_where_they_would_be_too_small():
@@ -1800,7 +1851,9 @@ def _textured_hill(name="TexSnow", res=128):
     for loop in mesh.loops:
         co = mesh.vertices[loop.vertex_index].co
         uv.data[loop.index].uv = ((co.x + 50) / 100, (co.y + 50) / 100)
-    base, water = (200, 200, 200), (30, 80, 200)
+    # Sandy base, well away from every protected color: snow leaves pixels
+    # matching the (grey) default building color alone.
+    base, water = (200, 180, 140), (30, 80, 200)
     px = [[c / 255 for c in base] + [1.0] for _ in range(res * res)]
     for r in range(res):
         for c in range(res // 2 - 3, res // 2 + 3):
@@ -1816,8 +1869,8 @@ def _textured_hill(name="TexSnow", res=128):
     mesh.materials.clear()
     mesh.materials.append(mat)
     mesh["3mf_is_paint_texture"] = True
-    mesh[COLOR_ROLES_PROP] = json.dumps({"BASE": "#C8C8C8", "WATER": "#1E50C8"})
-    mesh["3mf_paint_extruder_colors"] = str({0: "#C8C8C8", 1: "#1E50C8"})
+    mesh[COLOR_ROLES_PROP] = json.dumps({"BASE": "#C8B48C", "WATER": "#1E50C8"})
+    mesh["3mf_paint_extruder_colors"] = str({0: "#C8B48C", 1: "#1E50C8"})
     return m, image, base, water, res
 
 
@@ -2038,6 +2091,55 @@ def test_palette_save_and_delete():
         builtin = next(iter(color_styles.BUILT_IN_STYLES))
         refused = session.handle(bpy.context, {"kind": "palette", "params": {"op": "delete", "style": builtin}})
         assert refused["messages"][0]["level"] == "ERROR"
+    finally:
+        constants.color_style_dir = real_dir
+
+
+def test_palette_rename():
+    from TrailPrint3D import constants
+    from TrailPrint3D.utils import color_styles
+
+    real_dir = constants.color_style_dir
+    constants.color_style_dir = os.path.join(_TMP.name, "color_styles_rename")  # never the user's own
+    try:
+        m = _terrain_map("PaletteRename")
+        session = _session([m])
+        tp3d = bpy.context.scene.tp3d
+
+        def palette(params):
+            return session.handle(bpy.context, {"kind": "palette", "params": params})
+
+        def user_names():
+            return [s["name"] for s in session.info(bpy.context)["palettes"]["user"]]
+
+        palette({"op": "save", "name": "Other", "colors": {"BASE": "#101010"}})
+        palette({"op": "save", "name": "Winter Test", "colors": {"BASE": "#E0E8F0", "FOREST": "#2F5530"}})
+        assert tp3d.color_style == "USER:Winter Test"
+        undo_before = len(session.info(bpy.context)["undo"])
+
+        result = palette({"op": "rename", "style": "USER:Winter Test", "name": "Alpine"})
+        assert "Renamed palette to Alpine" in _messages_text(result), _messages_text(result)
+        assert "Alpine" in user_names() and "Winter Test" not in user_names(), user_names()
+        alpine = color_styles.style_colors("USER:Alpine")
+        assert color_styles.srgb_to_hex(alpine["BASE"]) == "#E0E8F0"
+        assert color_styles.srgb_to_hex(alpine["FOREST"]) == "#2F5530"
+        # It was the scene's palette, so the scene follows the new name.
+        assert tp3d.color_style == "USER:Alpine", tp3d.color_style
+        assert len(session.info(bpy.context)["undo"]) == undo_before, "renaming changes nothing on the map"
+
+        # A change of case only.
+        palette({"op": "rename", "style": "USER:Alpine", "name": "ALPINE"})
+        assert "ALPINE" in user_names() and "Alpine" not in user_names(), user_names()
+        assert tp3d.color_style == "USER:ALPINE", tp3d.color_style
+
+        # Taken, reserved and built-in: refused, nothing changes.
+        for params in ({"op": "rename", "style": "USER:ALPINE", "name": "other"},
+                       {"op": "rename", "style": "USER:ALPINE", "name": "Forest"},
+                       {"op": "rename", "style": "USER:ALPINE", "name": "bad/name"},
+                       {"op": "rename", "style": next(iter(color_styles.BUILT_IN_STYLES)), "name": "Mine"}):
+            refused = palette(params)
+            assert refused["messages"][0]["level"] == "ERROR", (params, refused)
+        assert sorted(user_names()) == ["ALPINE", "Other"], user_names()
     finally:
         constants.color_style_dir = real_dir
 

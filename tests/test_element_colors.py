@@ -114,7 +114,7 @@ def test_scene_colors_drive_materials():
 
 
 def test_built_in_styles_are_complete():
-    expected = {"FOREST", "URBAN", "DESERT", "SNOW"}
+    expected = {"FOREST", "URBAN", "DESERT", "SNOW", "AUTUMN", "NIGHT", "ARCHITECT"}
     assert set(color_styles.BUILT_IN_STYLES) == expected
     for _label, _description, colors in color_styles.BUILT_IN_STYLES.values():
         assert set(colors) == set(color_styles.PALETTE_ROLE_NAMES)
@@ -199,7 +199,9 @@ def _object_of(mesh):
 
 
 def test_apply_recolors_paint_texture():
-    old = color_styles.default_colors()
+    # Black roads on purpose (the default palette's are grey): this checks
+    # the case where ROADS can't be told apart from the black utility colour.
+    old = dict(color_styles.default_colors(), ROADS=(0, 0, 0))
     mesh, image = _paint_mesh(
         "RecolorTexture",
         [old["BASE"], old["WATER"], old["ROADS"], (0, 0, 0), (1, 1, 1), tuple(c + 1 for c in old["BASE"])],

@@ -996,6 +996,20 @@ class PostProcessSession:
                     color_styles.set_scene_colors(tp3d, colors)  # keep the colors in use
                 messages.append({"level": "INFO", "text": _rpt("Deleted palette {name}").format(
                     name=style[len(color_styles.USER_STYLE_PREFIX):])})
+            elif op == "rename":
+                style = str(params.get("style") or "")
+                if not style.startswith(color_styles.USER_STYLE_PREFIX):
+                    raise ValueError(_rpt("Only your own palettes can be renamed."))
+                # Asked before renaming: once the old file is gone, the
+                # enum can no longer report it as the scene's style.
+                was_current = tp3d.color_style == style
+                colors = color_styles.scene_colors(tp3d)
+                renamed = color_styles.rename_user_style(style, params.get("name") or "")
+                if was_current:
+                    tp3d.color_style = renamed
+                    color_styles.set_scene_colors(tp3d, colors)  # keep the colors in use
+                messages.append({"level": "INFO", "text": _rpt("Renamed palette to {name}").format(
+                    name=renamed[len(color_styles.USER_STYLE_PREFIX):])})
             else:
                 raise ValueError(f"Unknown palette operation {op!r}")
         except (OSError, ValueError) as exc:
@@ -1602,8 +1616,10 @@ class PostProcessSession:
 
     def _apply_trees(self, context, maps, companions, params, messages):
         size_m, spacing_m, shape, seed = self._tree_params(params)
-        # Trees clicked off in the preview: {map name: ["i,j", ...]} (grid cells).
+        # Trees clicked off in the preview: {map name: [tree_key, ...]}, and
+        # trees placed by hand: {map name: [[x, y], ...]} in world mm.
         skip_by_map = params.get("skip") or {}
+        added_by_map = params.get("add") or {}
         depsgraph = context.evaluated_depsgraph_get()
         planted = 0
         for map_obj in maps:
@@ -1613,7 +1629,8 @@ class PostProcessSession:
                 continue
             skip = {str(k) for k in (skip_by_map.get(map_obj.name) or [])}
             planted += plant_trees(map_obj, companions, depsgraph, size_m, spacing_m,
-                                   shape, messages, skip=skip, seed=seed)
+                                   shape, messages, skip=skip, seed=seed,
+                                   added=added_by_map.get(map_obj.name) or ())
         if planted:
             messages.append({"level": "INFO", "text": _rpt("Planted {count} trees.").format(count=planted)})
         return planted > 0
@@ -1763,9 +1780,12 @@ class PostProcessSession:
     def _preview_trees(self, context, params, disabled=()):
         """Where Apply would put the trees: per map, flat
         [x, y, ground z, lowest z, radius, pine 0/1, rotation, cell i,
-        cell j, ...] in world mm ("stride" values per tree), plus the color
-        they print in. Nothing in the scene changes."""
+        cell j, TREE_GRID / TREE_FILL / TREE_HAND, ...] in world mm
+        ("stride" values per tree), the color they print in, and the points
+        placed by hand that have no room for a tree ("rejected"). Nothing
+        in the scene changes."""
         size_m, spacing_m, shape, seed = self._tree_params(params)
+        added_by_map = params.get("add") or {}
         maps, companions = self.enabled_objects(context, disabled)
         result = []
         for map_obj in maps:
@@ -1777,6 +1797,10 @@ class PostProcessSession:
                 continue
             forest, probe = self._tree_probe(context, map_obj, companions)
             trees = place_trees(map_obj, probe, size_m, spacing_m, shape, entry["messages"], seed=seed)
+            added = added_by_map.get(map_obj.name) or ()
+            if added:
+                hand, entry["rejected"] = hand_placed_trees(map_obj, probe, size_m, shape, added, seed=seed)
+                trees += hand
             entry["count"] = len(trees)
             entry["color"] = forest_hex(forest)
             entry["trees"] = [
@@ -1784,7 +1808,7 @@ class PostProcessSession:
                 for t in trees for v in t
             ]
             result.append(entry)
-        return {"trees": result, "stride": 9, "pineHeight": _PINE_HEIGHT, "roundHeight": _ROUND_HEIGHT}
+        return {"trees": result, "stride": 10, "pineHeight": _PINE_HEIGHT, "roundHeight": _ROUND_HEIGHT}
 
     def _preview_magnets(self, context, params, disabled=()):
         from .operators import TP3D_OT_magnet_holes
@@ -2011,6 +2035,13 @@ _TREE_PROFILES = {
     "pine": [(1.0, -1.0)],
     "round": [(0.55, -1.0), (0.55, 0.0), (1.0, 0.3), (0.85, 0.65), (0.45, 0.9)],
 }
+# Where a tree's full crown doesn't fit (a thin forest strip), these
+# fractions of it are tried next -- never under TREE_MIN_PRINT_MM wide.
+_TREE_SHRINK = (0.8, 0.6)
+# Gap filling after the spacing grid: candidate points this fraction of the
+# spacing apart, kept where no tree stands within this fraction of it.
+_TREE_FILL_STEP = 0.5
+_TREE_FILL_GAP = 0.9
 
 
 def ground_mm_per_meter(map_obj):
@@ -2214,8 +2245,9 @@ class _SurfaceProbe:
         py = min(max(int(v * h), 0), h - 1)
         return bool(mask[py, px])
 
-    def probe(self, x, y):
-        """Ground height at (x, y) if a tree can stand there, else None."""
+    def probe(self, x, y, forest=True):
+        """Ground height at (x, y) if a tree can stand there, else None.
+        With *forest* False (trees placed by hand) any open ground will do."""
         loc, hit = self._down(self.map_bvh, x, y)
         if loc is None:
             return None  # off the map
@@ -2224,9 +2256,12 @@ class _SurfaceProbe:
         kind = self.forest["kind"]
         if kind == "objects":
             floc, fhit = self._down(self.forest_bvh, x, y)
-            if floc is None or floc.z < z - 0.05:
+            if floc is not None and floc.z >= z - 0.05:
+                z, normal = floc.z, fhit[0]
+            elif forest:
                 return None
-            z, normal = floc.z, fhit[0]
+        elif not forest:
+            pass
         elif kind == "faces":
             if int(self.map[3][index]) not in self.forest["slots"]:
                 return None
@@ -2258,20 +2293,33 @@ def _hash01(i, j, k, seed=0):
     return (h >> np.uint64(11)).astype(np.float64) / float(1 << 53)
 
 
+# A tree's last value says where it came from: the spacing grid, the
+# gap-filling pass, or a click on the page (then its cells are (index, 0)).
+TREE_GRID, TREE_FILL, TREE_HAND = 0, 1, 2
+_TREE_KEY_PREFIX = {TREE_GRID: "", TREE_FILL: "f:", TREE_HAND: "a:"}
+
+
 def tree_key(tree):
-    """A tree's grid cell as "i,j" -- the same tree in every preview with
-    the same spacing (what the page's clicked-off trees are kept by)."""
-    return f"{tree[7]},{tree[8]}"
+    """A tree's cell as "i,j" ("f:i,j" for gap fillers, "a:i,0" for trees
+    placed by hand) -- the same tree in every preview with the same spacing
+    and seed (what the page's clicked-off trees are kept by)."""
+    return f"{_TREE_KEY_PREFIX[tree[9]]}{tree[7]},{tree[8]}"
 
 
 def plant_trees(map_obj, companions, depsgraph, size_m, spacing_m, shape, messages,
-                skip=(), seed=0):
-    """Spread trees over *map_obj*'s forest and add them as one TREES part,
-    leaving out the trees whose tree_key is in *skip*; the forest ground
-    takes the map's base color. Returns the number of trees planted."""
+                skip=(), seed=0, added=()):
+    """Spread trees over *map_obj*'s forest, plus one at each world XY in
+    *added* (placed by hand), and add them as one TREES part, leaving out
+    the trees whose tree_key is in *skip*; the forest ground takes the
+    map's base color. Returns the number of trees planted."""
     forest = forest_source(map_obj, companions)
     probe = _SurfaceProbe(map_obj, companions, forest, depsgraph)
     trees = place_trees(map_obj, probe, size_m, spacing_m, shape, messages, seed=seed)
+    if added:
+        hand, rejected = hand_placed_trees(map_obj, probe, size_m, shape, added, seed=seed)
+        trees += hand
+        if rejected:
+            messages.append({"level": "WARNING", "text": _no_room_text(map_obj, len(rejected))})
     if not trees:
         messages.append({"level": "WARNING", "text": _rpt(
             "{name}: no forest area is large enough for a tree of this size."
@@ -2299,10 +2347,88 @@ def forest_hex(forest):
     return srgb_to_hex(rgb) if rgb else None
 
 
+def _fit_crown(probe, x, y, radius, forest=True, zc=None):
+    """(ground z, lowest z under the crown, radius) of the widest crown up
+    to *radius* that stands entirely on open ground at (x, y) -- forest
+    ground unless *forest* is False -- or None. Narrow strips get a smaller
+    tree rather than none, but never one too thin to print. *zc*: the
+    ground at (x, y) when already probed."""
+    if zc is None:
+        zc = probe.probe(x, y, forest)
+    if zc is None:
+        return None
+    min_r = TREE_MIN_PRINT_MM / 2.0
+    sizes = [radius] + [max(radius * f, min_r) for f in _TREE_SHRINK if radius > min_r]
+    for r in dict.fromkeys(sizes):
+        heights = [zc]
+        for dx, dy in ((r, 0.0), (-r, 0.0), (0.0, r), (0.0, -r)):
+            z = probe.probe(x + dx, y + dy, forest)
+            if z is None:
+                break
+            heights.append(z)
+        else:
+            return zc, min(heights), r
+    return None
+
+
+class _TreeGrid:
+    """The trees placed so far, bucketed by *cell* mm: is any within *gap*?"""
+
+    def __init__(self, cell, points=()):
+        self.cell = cell
+        self.buckets = {}
+        for x, y in points:
+            self.add(x, y)
+
+    def add(self, x, y):
+        self.buckets.setdefault((int(x // self.cell), int(y // self.cell)), []).append((x, y))
+
+    def near(self, x, y, gap):
+        cx, cy = int(x // self.cell), int(y // self.cell)
+        gap2 = gap * gap
+        for a in (cx - 1, cx, cx + 1):
+            for b in (cy - 1, cy, cy + 1):
+                for px, py in self.buckets.get((a, b), ()):
+                    if (px - x) ** 2 + (py - y) ** 2 < gap2:
+                        return True
+        return False
+
+
+def _no_room_text(map_obj, count):
+    return _rpt(
+        "{name}: no room for {count} of the trees placed by hand (off the map, on a road "
+        "or building, or too steep)."
+    ).format(name=map_obj.name, count=count)
+
+
+def hand_placed_trees(map_obj, probe, size_m, shape, points, seed=0):
+    """Trees at the world XY *points* clicked on the page -- on any open
+    ground, forest or not. Returns (trees as place_trees gives them, the
+    points with no room for one)."""
+    radius = size_m * ground_mm_per_meter(map_obj) / 2.0
+    trees, rejected = [], []
+    for index, point in enumerate(points):
+        try:
+            x, y = float(point[0]), float(point[1])
+        except (TypeError, ValueError, IndexError):
+            continue
+        fit = _fit_crown(probe, x, y, radius, forest=False)
+        if fit is None:
+            rejected.append([x, y])
+            continue
+        # Shape and turn hashed from where it stands: the same click gives
+        # the same tree in every preview.
+        qi, qj = int(round(x * 100)), int(round(y * 100))
+        pine = shape == "pine" or (shape == "mixed" and float(_hash01(qi, qj, 4, seed)) < 0.5)
+        rotation = float(_hash01(qi, qj, 5, seed)) * (2 * math.pi / _TREE_SIDES)
+        trees.append((x, y, fit[0], fit[1], fit[2], pine, rotation, index, 0, TREE_HAND))
+    return trees, rejected
+
+
 def place_trees(map_obj, probe, size_m, spacing_m, shape, messages, seed=0):
     """Where trees go on *map_obj* -- nothing in the scene changes:
-    [(x, y, ground z, lowest z, radius, pine, rotation, cell i, cell j)]
-    in world mm."""
+    [(x, y, ground z, lowest z, radius, pine, rotation, cell i, cell j,
+    TREE_GRID / TREE_FILL)] in world mm."""
     mm_per_meter = ground_mm_per_meter(map_obj)
     spacing = spacing_m * mm_per_meter
     radius = size_m * mm_per_meter / 2.0
@@ -2338,23 +2464,82 @@ def place_trees(map_obj, probe, size_m, spacing_m, shape, messages, seed=0):
     rotations = _hash01(ii, jj, 5, seed) * (2 * math.pi / _TREE_SIDES)
     inside = (xs >= minx) & (xs <= maxx) & (ys >= miny) & (ys <= maxy)
 
+    def full():
+        if len(trees) < MAX_TREES:
+            return False
+        messages.append({"level": "WARNING", "text": _rpt(
+            "{name}: stopped at {count} trees -- increase the spacing for the rest."
+        ).format(name=map_obj.name, count=MAX_TREES)})
+        return True
+
     trees = []  # see the docstring
+    seen = _TreeGrid(spacing)  # grid points on forest, with a tree or not
     for k in np.nonzero(inside)[0]:
-        x, y, r = float(xs[k]), float(ys[k]), float(radii[k])
-        heights = []
-        for dx, dy in ((0.0, 0.0), (r, 0.0), (-r, 0.0), (0.0, r), (0.0, -r)):
-            z = probe.probe(x + dx, y + dy)
-            if z is None:
-                break
-            heights.append(z)
-        else:
-            trees.append((x, y, heights[0], min(heights), r, bool(pine[k]), float(rotations[k]),
-                          int(ii[k]), int(jj[k])))
-            if len(trees) >= MAX_TREES:
-                messages.append({"level": "WARNING", "text": _rpt(
-                    "{name}: stopped at {count} trees -- increase the spacing for the rest."
-                ).format(name=map_obj.name, count=MAX_TREES)})
-                break
+        x, y = float(xs[k]), float(ys[k])
+        zc = probe.probe(x, y)
+        if zc is None:
+            continue
+        seen.add(x, y)
+        fit = _fit_crown(probe, x, y, float(radii[k]), zc=zc)
+        if fit is None:
+            continue
+        trees.append((x, y, fit[0], fit[1], fit[2], bool(pine[k]), float(rotations[k]),
+                      int(ii[k]), int(jj[k]), TREE_GRID))
+        if full():
+            return trees
+
+    # Fill the gaps the grid leaves: thin forest strips where a crown
+    # didn't fit, and the stretches between the grid points that landed
+    # on them. A finer jittered grid, visited in a shuffled order, keeps
+    # each point that is still about a spacing away from every tree. Only
+    # points near forest the grid saw are looked at -- probing the whole
+    # map at the finer step would make the preview several times slower.
+    step = spacing * _TREE_FILL_STEP
+    fj, fi = np.meshgrid(
+        np.arange(math.floor(miny / step), math.ceil(maxy / step) + 1),
+        np.arange(math.floor(minx / step), math.ceil(maxx / step) + 1),
+        indexing="ij",
+    )
+    fi, fj = fi.ravel(), fj.ravel()
+    fxs = fi * step + (_hash01(fi, fj, 11, seed) - 0.5) * step
+    fys = fj * step + (_hash01(fi, fj, 12, seed) - 0.5) * step
+    fradii = radius * (0.8 + 0.4 * _hash01(fi, fj, 13, seed))
+    if shape == "mixed":
+        fpine = _hash01(fi, fj, 15, seed) < 0.5
+    else:
+        fpine = np.full(len(fi), shape == "pine")
+    frotations = _hash01(fi, fj, 16, seed) * (2 * math.pi / _TREE_SIDES)
+    finside = (fxs >= minx) & (fxs <= maxx) & (fys >= miny) & (fys <= maxy)
+    order = np.argsort(_hash01(fi, fj, 14, seed), kind="stable")
+    placed = _TreeGrid(spacing, ((t[0], t[1]) for t in trees))
+    gap = spacing * _TREE_FILL_GAP
+    for k in order[finside[order]]:
+        x, y = float(fxs[k]), float(fys[k])
+        if placed.near(x, y, gap) or not seen.near(x, y, spacing):
+            continue
+        r = float(fradii[k])
+        zc = probe.probe(x, y)
+        if zc is None:
+            continue
+        fit = _fit_crown(probe, x, y, r, zc=zc)
+        if fit is None:
+            # Forest here, but the crown overhangs its edge: half a crown
+            # over, towards the middle of the strip, it may fit.
+            for dx, dy in ((r, 0.0), (-r, 0.0), (0.0, r), (0.0, -r)):
+                if probe.probe(x + dx, y + dy) is not None:
+                    continue
+                nx, ny = x - dx / 2, y - dy / 2
+                fit = None if placed.near(nx, ny, gap) else _fit_crown(probe, nx, ny, r)
+                if fit is not None:
+                    x, y = nx, ny
+                    break
+        if fit is None:
+            continue
+        placed.add(x, y)
+        trees.append((x, y, fit[0], fit[1], fit[2], bool(fpine[k]), float(frotations[k]),
+                      int(fi[k]), int(fj[k]), TREE_FILL))
+        if full():
+            break
     return trees
 
 

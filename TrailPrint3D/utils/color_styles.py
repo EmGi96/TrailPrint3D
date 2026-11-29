@@ -66,11 +66,11 @@ BUILT_IN_STYLES = {
         ),
         {
             "BASE": "#55B222",
-            "WATER": "#2338CC",
-            "FOREST": "#266623",
+            "WATER": "#2F62B8",
+            "FOREST": "#345C2E",
             "MOUNTAIN": "#808080",
-            "CITY": "#B2B21A",
-            "GREENSPACE": "#29FF29",
+            "CITY": "#B08950",
+            "GREENSPACE": "#6CC24A",
             "FARMLAND": "#4D801A",
             "GLACIER": "#CCE5CC",
             "SKISLOPE": "#1E5BD8",
@@ -82,8 +82,8 @@ BUILT_IN_STYLES = {
             "BEACH": "#F2D98A",
             "GOLF": "#7FD34E",
             "SPORTS": "#C8553D",
-            "BUILDINGS": "#666666",
-            "ROADS": "#000000",
+            "BUILDINGS": "#C7C7C7",
+            "ROADS": "#5E5E5E",
             "TRAIL": "#FF0000",
             "YELLOW": "#FFFF00",
         },
@@ -94,12 +94,12 @@ BUILT_IN_STYLES = {
             "A city-model palette of warm taupe terrain, white buildings, black roads, and vivid blue water."
         ),
         {
-            "BASE": "#363636",
-            "WATER": "#1E3CD2",
-            "FOREST": "#1F7A35",
+            "BASE": "#54504C",
+            "WATER": "#3A6096",
+            "FOREST": "#3E623C",
             "MOUNTAIN": "#8E8178",
-            "CITY": "#776A5E",
-            "GREENSPACE": "#3A9A48",
+            "CITY": "#847668",
+            "GREENSPACE": "#70965C",
             "FARMLAND": "#98A87F",
             "GLACIER": "#EDEDED",
             "SKISLOPE": "#2F6FE0",
@@ -112,7 +112,7 @@ BUILT_IN_STYLES = {
             "GOLF": "#5DB461",
             "SPORTS": "#B8573F",
             "BUILDINGS": "#F2F2F2",
-            "ROADS": "#1C1C1C",
+            "ROADS": "#343436",
             "TRAIL": "#E02424",
             "YELLOW": "#F2C230",
         },
@@ -127,7 +127,7 @@ BUILT_IN_STYLES = {
             "WATER": "#318BA3",
             "FOREST": "#667744",
             "MOUNTAIN": "#A66F49",
-            "CITY": "#E1CDAA",
+            "CITY": "#D6C09C",
             "GREENSPACE": "#A4B477",
             "FARMLAND": "#B88E50",
             "GLACIER": "#F4E9D5",
@@ -140,8 +140,8 @@ BUILT_IN_STYLES = {
             "BEACH": "#EBD49B",
             "GOLF": "#93A55E",
             "SPORTS": "#B5553C",
-            "BUILDINGS": "#80664F",
-            "ROADS": "#514033",
+            "BUILDINGS": "#B67452",
+            "ROADS": "#48423C",
             "TRAIL": "#C83F35",
             "YELLOW": "#F0C653",
         },
@@ -169,10 +169,99 @@ BUILT_IN_STYLES = {
             "BEACH": "#E9DDBF",
             "GOLF": "#8FBF9A",
             "SPORTS": "#C86A52",
-            "BUILDINGS": "#697785",
+            "BUILDINGS": "#8C9EB4",
             "ROADS": "#485563",
             "TRAIL": "#E87532",
             "YELLOW": "#F2C75C",
+        },
+    ),
+    # New styles go at the end: built-ins are stored by position (see
+    # color_style_items), so inserting one earlier would shift saved files.
+    "AUTUMN": (
+        _("Autumn"),
+        _tip(
+            "A warm fall palette of rust-orange forests, golden meadows, and deep blue water, with light buildings."
+        ),
+        {
+            "BASE": "#BA9660",
+            "WATER": "#346078",
+            "FOREST": "#A84E28",
+            "MOUNTAIN": "#8C7864",
+            "CITY": "#968068",
+            "GREENSPACE": "#C4963C",
+            "FARMLAND": "#CEAA64",
+            "GLACIER": "#ECE8DE",
+            "SKISLOPE": "#3C6E96",
+            "SKILIFT": "#322A24",
+            "SKINORDIC": "#78466E",
+            "SKIAREA": "#DEAA8C",
+            "RAILWAY": "#5A3C2C",
+            "RUNWAY": "#968C80",
+            "BEACH": "#E2C896",
+            "GOLF": "#969646",
+            "SPORTS": "#8C3228",
+            "BUILDINGS": "#E6DCC8",
+            "ROADS": "#463A32",
+            "TRAIL": "#BE1432",
+            "YELLOW": "#FAD246",
+        },
+    ),
+    "NIGHT": (
+        _("Night City"),
+        _tip(
+            "A city at night: dark slate ground, deep blue water, warm-lit buildings, and glowing amber roads."
+        ),
+        {
+            "BASE": "#262A34",
+            "WATER": "#1E4678",
+            "FOREST": "#284638",
+            "MOUNTAIN": "#464854",
+            "CITY": "#383C48",
+            "GREENSPACE": "#325A46",
+            "FARMLAND": "#3C423A",
+            "GLACIER": "#C8D2E2",
+            "SKISLOPE": "#3264B4",
+            "SKILIFT": "#9696A0",
+            "SKINORDIC": "#825AB4",
+            "SKIAREA": "#5A3C50",
+            "RAILWAY": "#6E645A",
+            "RUNWAY": "#5A5E68",
+            "BEACH": "#786E5A",
+            "GOLF": "#3C6446",
+            "SPORTS": "#6E3C3C",
+            "BUILDINGS": "#E2D6AA",
+            "ROADS": "#F0B43C",
+            "TRAIL": "#FF465A",
+            "YELLOW": "#78DCFF",
+        },
+    ),
+    "ARCHITECT": (
+        _("Architect"),
+        _tip(
+            "An architectural model look: white buildings on soft grey ground, grey roads, softly tinted water, and one red trail accent."
+        ),
+        {
+            "BASE": "#CCCAC4",
+            "WATER": "#96B6CE",
+            "FOREST": "#A2AE9E",
+            "MOUNTAIN": "#BAB6AE",
+            "CITY": "#BEBCB6",
+            "GREENSPACE": "#B4C0AE",
+            "FARMLAND": "#D4D2C8",
+            "GLACIER": "#ECF0F4",
+            "SKISLOPE": "#AABED2",
+            "SKILIFT": "#646462",
+            "SKINORDIC": "#A09AAE",
+            "SKIAREA": "#D8CECC",
+            "RAILWAY": "#747472",
+            "RUNWAY": "#AAAAA6",
+            "BEACH": "#DCD6C4",
+            "GOLF": "#ACC4AA",
+            "SPORTS": "#BAAAA4",
+            "BUILDINGS": "#FAFAF8",
+            "ROADS": "#8A8A88",
+            "TRAIL": "#C83C32",
+            "YELLOW": "#5A5A5A",
         },
     ),
 }
@@ -329,12 +418,25 @@ def load_user_style(name):
     return dict(colors)
 
 
-def save_user_style(name, colors):
+def _user_style_name(name):
+    """*name* cleaned up for a saved style; ValueError if it can't be one."""
     name = _safe_style_name(name)
     if name.upper() in BUILT_IN_STYLES or name.lower() in {
         label.lower() for label, _description, _colors in BUILT_IN_STYLES.values()
     }:
         raise ValueError(_("Built-in style names are reserved."))
+    return name
+
+
+def _forget_user_style_listing():
+    # The listing is keyed on the folder's mtime, which Windows may not have
+    # bumped yet right after a write -- a style saved a moment ago would then
+    # be missing from the enum, and selecting it fails.
+    _user_styles_cache["signature"] = None
+
+
+def save_user_style(name, colors):
+    name = _user_style_name(name)
     os.makedirs(const.color_style_dir, exist_ok=True)
     data = {
         "version": STYLE_VERSION,
@@ -346,6 +448,7 @@ def save_user_style(name, colors):
     with open(temp_path, "w", encoding="utf-8") as handle:
         json.dump(data, handle, indent=2)
     os.replace(temp_path, path)
+    _forget_user_style_listing()
     return USER_STYLE_PREFIX + name
 
 
@@ -355,6 +458,32 @@ def delete_user_style(identifier):
     path = _style_path(identifier[len(USER_STYLE_PREFIX) :])
     os.remove(path)
     _user_style_colors_cache.pop(path, None)
+    _forget_user_style_listing()
+
+
+def rename_user_style(identifier, new_name):
+    """Rename the saved style *identifier* ("USER:<name>") to *new_name*,
+    keeping its colors. Returns the new identifier. ValueError for a bad or
+    taken name, OSError if the style is gone."""
+    if not identifier.startswith(USER_STYLE_PREFIX):
+        raise ValueError(_("Only saved styles can be renamed."))
+    old_name = identifier[len(USER_STYLE_PREFIX) :]
+    new_name = _user_style_name(new_name)
+    colors = load_user_style(old_name)
+    old_path, new_path = _style_path(old_name), _style_path(new_name)
+    # A change of case only is the same file on Windows: write it anew
+    # under the new spelling (os.replace would keep the old one).
+    same_file = os.path.normcase(os.path.abspath(old_path)) == os.path.normcase(os.path.abspath(new_path))
+    if same_file:
+        if old_name == new_name:
+            return identifier
+        delete_user_style(identifier)
+        return save_user_style(new_name, colors)
+    if os.path.exists(new_path):
+        raise ValueError(_rpt("A palette called {name} already exists.").format(name=new_name))
+    new_identifier = save_user_style(new_name, colors)
+    delete_user_style(identifier)
+    return new_identifier
 
 
 def style_colors(identifier):

@@ -163,13 +163,47 @@ __COMMON_CSS__
         .palette-edit-btn[aria-expanded="true"] { border-color: var(--accent); color: var(--accent); }
         .palette-panel { border: 1px solid var(--border); border-radius: 6px; background: var(--surface-panel); padding: 8px;
             margin-bottom: 8px; display: flex; flex-direction: column; gap: 8px; }
+        .palette-groups { display: flex; flex-direction: column; gap: 8px; }
+        .palette-group-head { font-size: 11px; font-weight: 600; color: var(--text-secondary); text-transform: uppercase;
+            letter-spacing: 0.04em; margin-bottom: 6px; }
         .palette-swatches { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 8px; }
+        /* "Other elements": collapsed by default; the summary previews its colors. */
+        .palette-other summary { display: flex; align-items: center; gap: 6px; cursor: pointer; list-style: none;
+            font-size: 11px; font-weight: 600; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.04em; }
+        .palette-other summary::-webkit-details-marker { display: none; }
+        .palette-other summary::before { content: ''; width: 0; height: 0; border-left: 5px solid currentColor;
+            border-top: 4px solid transparent; border-bottom: 4px solid transparent; transition: transform 0.15s; }
+        .palette-other[open] summary::before { transform: rotate(90deg); }
+        .palette-other summary:hover { color: var(--text-primary); }
+        .palette-other summary .palette-mine-strip { margin-left: auto; }
+        .palette-other[open] summary .palette-mine-strip { display: none; }
+        .palette-other .palette-swatches { margin-top: 6px; }
         .palette-swatch { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-secondary); cursor: pointer; min-width: 0; }
         .palette-swatch input[type=color] { width: 22px; height: 18px; padding: 0; border: 1px solid var(--border); border-radius: 3px; background: none; cursor: pointer; flex: none; }
         .palette-swatch span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .palette-swatch.unused span { color: var(--text-muted); }
         .palette-save { display: flex; gap: 6px; }
         .palette-save input { flex: 1; min-width: 0; }
+        /* In the floating panel the panel itself is the frame. */
+        .tool-panel .palette-panel { border: none; background: none; margin: 0; padding: 2px 10px 12px; gap: 10px; }
+        /* Saved palettes: rename / delete, whatever colors the map has. */
+        .palette-mine { border-top: 1px solid var(--border); padding-top: 8px; }
+        .palette-mine-head { font-size: 11px; font-weight: 600; color: var(--text-secondary); text-transform: uppercase;
+            letter-spacing: 0.04em; margin-bottom: 6px; }
+        .palette-mine-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+        .palette-mine-item { display: flex; align-items: center; gap: 6px; min-height: 28px; padding: 2px 4px;
+            border: 1px solid transparent; border-radius: 4px; }
+        .palette-mine-item.current { border-color: var(--accent); }
+        .palette-mine-strip { display: flex; flex: none; border-radius: 3px; overflow: hidden; box-shadow: 0 0 0 1px rgba(0,0,0,0.5); }
+        .palette-mine-strip i { width: 7px; height: 14px; }
+        .palette-mine-name { flex: 1; min-width: 0; font-size: 12px; color: var(--text-primary); overflow: hidden;
+            text-overflow: ellipsis; white-space: nowrap; }
+        .palette-mine-item input { flex: 1; min-width: 0; font-size: 12px; padding: 2px 4px; }
+        .palette-icon-btn { width: 24px; height: 24px; flex: none; display: inline-flex; align-items: center; justify-content: center;
+            padding: 0; background: none; border: 1px solid transparent; border-radius: 4px; color: var(--text-secondary); cursor: pointer; }
+        .palette-icon-btn:hover:not(:disabled) { border-color: var(--accent); color: var(--text-primary); }
+        .palette-icon-btn.danger:hover:not(:disabled) { border-color: var(--danger, #d9534f); color: var(--danger, #e06c6c); }
+        .palette-icon-btn:disabled { opacity: 0.4; cursor: not-allowed; }
         /* Blender-style number field: drag left/right to change, click to type. */
         .drag-num { cursor: ew-resize; user-select: none; }
         .drag-num:focus { cursor: text; user-select: text; }
@@ -284,6 +318,7 @@ __COMMON_CSS__
             border-radius: 4px; cursor: pointer; font-size: 12px; font-family: inherit; }
         #viewTools button:hover { background: var(--border); border-color: var(--accent); }
         #viewTools button[hidden] { display: none; }
+        #viewTools button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
         #hint { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 10; background: rgba(26,26,26,0.88);
             border: 1px solid var(--accent); border-radius: 16px; padding: 6px 14px; font-size: 12px; color: var(--text-primary);
             pointer-events: none; white-space: nowrap; }
@@ -319,24 +354,28 @@ __COMMON_CSS__
 
         <div id="targetSummary" class="target-summary">Loading the map…</div>
 
-        <!-- Color palette: pick one (recolors the map), or edit / save /
-             delete palettes in the panel the pencil opens. -->
+        <!-- Color palette: pick one (recolors the map). The pencil opens
+             the palette editor in the floating panel over the 3D view, like
+             a tool: edit colors, save, rename and delete palettes. -->
         <div class="palette-row">
             <label for="paletteSelect">Colors</label>
             <select id="paletteSelect" title="Recolor the map with a palette"></select>
-            <button type="button" class="palette-edit-btn" id="paletteEdit" aria-expanded="false" aria-controls="palettePanel"
-                    title="Edit the colors, or save them as a palette">
+            <button type="button" class="palette-edit-btn" id="paletteEdit" aria-expanded="false" aria-controls="toolPanel"
+                    title="Edit the colors, or save, rename and delete palettes">
                 <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M13.5 3.5l3 3L7 16H4v-3z"/><path d="M11.5 5.5l3 3"/></svg>
             </button>
         </div>
         <div class="palette-panel" id="palettePanel" hidden>
-            <div class="palette-swatches" id="paletteSwatches"></div>
+            <div class="palette-groups" id="paletteSwatches"></div>
             <div class="palette-save">
                 <input type="text" id="paletteName" maxlength="40" placeholder="Palette name" aria-label="Palette name">
                 <button type="button" class="small-btn" id="paletteSave">Save</button>
             </div>
-            <div class="btn-row"><button type="button" class="small-btn" id="paletteDelete" hidden>Delete this palette</button></div>
             <div class="note" id="paletteNote">Click a color to change it on the map. Save keeps the colors as a palette, also for the Map Generator.</div>
+            <div class="palette-mine" id="paletteMine" hidden>
+                <div class="palette-mine-head">Your palettes</div>
+                <ul class="palette-mine-list" id="paletteMineList"></ul>
+            </div>
         </div>
 
         <div id="tools">
@@ -431,7 +470,7 @@ __COMMON_CSS__
                     <span class="tool-title">Trees</span><span class="tool-badge" id="badge_trees"></span>
                 </button>
                 <div class="tool-body">
-                    <p class="tool-intro">Spreads miniature trees evenly over the forest, at their real size for the map's scale, printed in the forest color. Only for close-up maps (1:10,000 or closer) — on anything smaller they'd be too tiny to print.</p>
+                    <p class="tool-intro">Spreads miniature trees evenly over the forest, at their real size for the map's scale, printed in the forest color. Click open ground in the preview to add a tree by hand, or a tree to switch it off. Only for close-up maps (1:10,000 or closer) — on anything smaller they'd be too tiny to print.</p>
                     <div class="field-row"><span>Shape</span>
                         <div class="seg" id="tr_shape">
                             <button type="button" class="element-mode-btn" data-shape="pine" title="Conifers: pointed cones">Pine</button>
@@ -453,7 +492,8 @@ __COMMON_CSS__
                     <ul class="map-list" id="tr_list"></ul>
                     <div class="note" id="tr_info"></div>
                     <div class="note" id="tr_count"></div>
-                    <div class="btn-row"><button type="button" class="small-btn" id="tr_allOn" hidden>Switch every tree back on</button></div>
+                    <div class="btn-row"><button type="button" class="small-btn" id="tr_allOn" hidden>Switch every tree back on</button>
+                        <button type="button" class="small-btn" id="tr_noneAdded" hidden>Remove the trees placed by hand</button></div>
                     <button type="button" class="apply-btn" data-apply="trees">Apply Trees</button>
                 </div>
             </section>
@@ -635,6 +675,7 @@ __COMMON_CSS__
             <button type="button" id="viewTop" title="Look at the top">Top</button>
             <button type="button" id="viewBottom" title="Look at the underside">Bottom</button>
             <button type="button" id="viewFit" title="Fit everything in view">Fit</button>
+            <button type="button" id="viewRotate" aria-pressed="false" title="Slowly turn the map around its center">Rotate</button>
             <button type="button" id="frameToggle" title="Show or hide the puzzle frame" hidden>Hide frame</button>
         </div>
         <div id="hint"></div>
@@ -766,20 +807,35 @@ __COMMON_CSS__
         renderer.setPixelRatio(window.devicePixelRatio);
         renderer.toneMapping = THREE.ACESFilmicToneMapping;
         renderer.toneMappingExposure = 0.95;
+        renderer.shadowMap.enabled = true;
+        // Plain PCF, not PCFSoft: the soft filter smears the shadow of a
+        // 1-2 mm building into nothing.
+        renderer.shadowMap.type = THREE.PCFShadowMap;
         container.appendChild(renderer.domElement);
 
         const scene = new THREE.Scene();
         scene.background = new THREE.Color('#3f4247');
         const pmrem = new THREE.PMREMGenerator(renderer);
         scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-        const keyLight = new THREE.DirectionalLight(0xffffff, 2.2);
-        keyLight.position.set(-1, 2.2, 1.2);
+        // The sun: the one shadow-casting light. Low, from the west (the left
+        // of the default view), so slopes split into a lit and a shaded side
+        // and the relief reads; fitSun() aims it and sizes its shadow box to
+        // the model.
+        const SUN_DIRECTION = new THREE.Vector3(-1, 0.7, -0.25).normalize();
+        const keyLight = new THREE.DirectionalLight(0xfff4e6, 3.4);
+        keyLight.position.copy(SUN_DIRECTION);
+        keyLight.castShadow = true;
+        keyLight.shadow.mapSize.set(4096, 4096);
+        keyLight.shadow.radius = 1.5;
+        keyLight.shadow.bias = -0.0003;
         scene.add(keyLight);
+        scene.add(keyLight.target);
         const underLight = new THREE.DirectionalLight(0xffffff, 1.1);
         underLight.position.set(1, -2, -1);
         scene.add(underLight);
-        scene.add(new THREE.HemisphereLight('#c8ccd2', '#3b3b3b', 0.6));
-        const headLight = new THREE.DirectionalLight(0xffffff, 0.9);
+        scene.add(new THREE.HemisphereLight('#c8ccd2', '#3b3b3b', 0.4));
+        // Fill from the camera, kept soft so it doesn't wash the shadows out.
+        const headLight = new THREE.DirectionalLight(0xffffff, 0.4);
         scene.add(headLight);
         scene.add(headLight.target);
 
@@ -801,6 +857,7 @@ __COMMON_CSS__
         const thresholdRoot = new THREE.Group(); // snow threshold plane (never hit-tested)
         world.add(modelRoot, overlayRoot, placementRoot, guideRoot, thresholdRoot);
         let grid = null;
+        let shadowFloor = null;
         let framedOnce = false;
 
         function resize() {
@@ -860,6 +917,34 @@ __COMMON_CSS__
             const c = box.getCenter(new THREE.Vector3());
             grid.position.set(c.x, box.min.y - 0.05, c.z);
             scene.add(grid);
+            // Invisible floor that only shows the model's shadow, just under the grid.
+            if (!shadowFloor) {
+                shadowFloor = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShadowMaterial({ opacity: 0.35 }));
+                shadowFloor.rotation.x = -Math.PI / 2;
+                shadowFloor.receiveShadow = true;
+                scene.add(shadowFloor);
+            }
+            shadowFloor.scale.set(extent, extent, 1);
+            shadowFloor.position.set(c.x, box.min.y - 0.1, c.z);
+        }
+
+        // Aim the sun at the model and fit its shadow camera tightly around
+        // it -- a tight box keeps the shadows sharp on small and large maps.
+        function fitSun(box) {
+            const center = box.getCenter(new THREE.Vector3());
+            const radius = Math.max(1, box.getSize(new THREE.Vector3()).length() / 2);
+            keyLight.target.position.copy(center);
+            keyLight.position.copy(center).addScaledVector(SUN_DIRECTION, radius * 3);
+            const cam = keyLight.shadow.camera;
+            // A bit beyond the model, so the shadow on the floor isn't cut off.
+            const half = radius * 1.6;
+            cam.left = -half; cam.right = half; cam.top = half; cam.bottom = -half;
+            cam.near = radius * 0.5;
+            cam.far = radius * 5;
+            cam.updateProjectionMatrix();
+            // Flat-shaded terrain shows shadow acne without a little normal
+            // offset -- kept small, or it eats the shadows of small buildings.
+            keyLight.shadow.normalBias = radius * 0.0004;
         }
 
 
@@ -881,7 +966,9 @@ __COMMON_CSS__
             uContourOn: { value: 0 },
         };
         function mapMaterial(baseColor) {
-            const mat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.82, metalness: 0.0 });
+            // envMapIntensity < 1: the room light otherwise reaches shaded spots
+            // almost as strongly as lit ones, and the shadows fade out.
+            const mat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.82, metalness: 0.0, envMapIntensity: 0.45 });
             const own = {
                 uBase: { value: baseColor || new THREE.Color(1, 1, 1) },
                 uContourZ0: { value: 0 }, uContourStep: { value: 1 }, uContourThick: { value: 0.4 },
@@ -936,7 +1023,7 @@ __COMMON_CSS__
         // A switched-off tile (and its parts) shows in flat grey.
         const GREY_GLSL = ' if (uDisabled > 0.5) diffuseColor.rgb = vec3(0.32 + 0.25 * dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114)));';
         function partMaterial() {
-            const mat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.75, metalness: 0.0 });
+            const mat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.75, metalness: 0.0, envMapIntensity: 0.45 });
             const own = { uDisabled: { value: 0 } };
             mat.userData.own = own;
             mat.onBeforeCompile = function(shader) {
@@ -1018,6 +1105,14 @@ __COMMON_CSS__
                     gltf.scene.traverse(function(o) { if (o.isMesh) meshes.push(o); });
                     meshes.forEach(function(m) {
                         const ud = m.userData || {};
+                        // The GLB carries no normals (flat shading doesn't need
+                        // them), but receiving shadows does: without them the
+                        // shadow lookup is NaN and the map shows no shadow on
+                        // itself. The triangles aren't shared, so these are the
+                        // plain face normals.
+                        if (!m.geometry.getAttribute('normal')) m.geometry.computeVertexNormals();
+                        m.castShadow = true;
+                        m.receiveShadow = true;
                         m.material.dispose();
                         if (ud.role === 'map') {
                             m.material = mapMaterial(mapBaseColor(ud.map) || dominantColor(m.geometry));
@@ -1036,6 +1131,7 @@ __COMMON_CSS__
                         // three's x/y/z = Blender's x/z/y.
                         $('dimsLabel').textContent = size.x.toFixed(1) + ' × ' + size.z.toFixed(1) + ' × ' + size.y.toFixed(1) + ' mm';
                         updateGrid(box);
+                        fitSun(box);
                         if (!framedOnce) { frame(VIEW_ANGLED); framedOnce = true; }
                     }
                     refreshPreviews();
@@ -1048,11 +1144,34 @@ __COMMON_CSS__
             });
         }
 
+        // Rotate: OrbitControls' auto-rotate, around the map's center (the
+        // view is moved there first -- panning shifts the orbit point). It
+        // pauses while the user drags. One turn in about 50 s.
+        controls.autoRotateSpeed = 1.2;
+        $('viewRotate').addEventListener('click', function() {
+            const on = !controls.autoRotate;
+            if (on) {
+                const box = modelBox();
+                if (!box.isEmpty()) {
+                    const center = box.getCenter(new THREE.Vector3());
+                    camera.position.add(center.clone().sub(controls.target));
+                    controls.target.copy(center);
+                }
+            }
+            controls.autoRotate = on;
+            this.setAttribute('aria-pressed', on ? 'true' : 'false');
+        });
+        const clock = new THREE.Clock();
+
         function animate() {
             requestAnimationFrame(animate);
-            controls.update();
+            // Seconds since the last frame, so the speed doesn't depend on the
+            // screen's refresh rate; capped so a backgrounded tab doesn't jump.
+            controls.update(Math.min(clock.getDelta(), 0.1));
             // The ground grid would sit between the camera and the underside.
-            if (grid) grid.visible = !viewingBottom();
+            const fromBelow = viewingBottom();
+            if (grid) grid.visible = !fromBelow;
+            if (shadowFloor) shadowFloor.visible = !fromBelow;
             headLight.position.copy(camera.position);
             headLight.target.position.copy(controls.target);
             renderer.render(scene, camera);
@@ -1186,7 +1305,7 @@ __COMMON_CSS__
         // Blender's answer decides once it's there.
         function isPuzzle() { return info.maps.length ? !!info.puzzle : !!S.puzzle; }
         function applyPuzzleMode() {
-            const allowed = { text: true, svg: true, bottom_mark: true };
+            const allowed = { text: true, svg: true, bottom_mark: true, palette: true };
             const puzzle = isPuzzle();
             document.querySelectorAll('.tool').forEach(function(tool) {
                 tool.hidden = puzzle && !allowed[tool.dataset.tool];
@@ -1348,6 +1467,19 @@ __COMMON_CSS__
                     tool.appendChild(body);
                 }
             });
+            // The palette editor isn't a tool card, but opens in the same
+            // panel (pencil next to Colors); it waits hidden in the sidebar.
+            const palette = $('palettePanel');
+            if (name === 'palette') {
+                title = 'Colors';
+                if (palette.parentNode !== $('toolPanelBody')) $('toolPanelBody').appendChild(palette);
+                palette.hidden = false;
+                renderPalette();
+            } else if (palette.parentNode === $('toolPanelBody')) {
+                palette.hidden = true;
+                $('tools').before(palette);
+            }
+            $('paletteEdit').setAttribute('aria-expanded', name === 'palette' ? 'true' : 'false');
             $('toolPanelTitle').textContent = title;
             $('toolPanel').hidden = !name;
             $('toolPanelBody').scrollTop = 0;
@@ -2197,34 +2329,164 @@ __COMMON_CSS__
             select.value = match ? match.id : '';
             select.disabled = !info.maps.length;
             $('paletteEdit').disabled = !info.maps.length;
-            $('paletteDelete').hidden = !(match && match.user);
-            if (match && match.user) $('paletteDelete').textContent = 'Delete "' + match.label + '"';
             if (match && match.user && !$('paletteName').value) $('paletteName').value = match.label;
             renderPaletteSwatches();
+            renderPaletteMine(match);
         }
+        // Every saved palette, each with Rename and Delete -- independent
+        // of the map's colors. *match*: the one the map has, outlined.
+        let paletteRenaming = null;   // id of the palette whose name is being edited
+        function renderPaletteMine(match) {
+            const mine = paletteList().filter(function(s) { return s.user; });
+            const host = $('paletteMineList');
+            $('paletteMine').hidden = !mine.length;
+            host.innerHTML = '';
+            const stripRoles = ['BASE', 'FOREST', 'WATER', 'CITY', 'BUILDINGS', 'ROADS'];
+            mine.forEach(function(s) {
+                const li = document.createElement('li');
+                li.className = 'palette-mine-item' + (match && match.id === s.id ? ' current' : '');
+                const strip = document.createElement('span');
+                strip.className = 'palette-mine-strip';
+                strip.setAttribute('aria-hidden', 'true');
+                stripRoles.forEach(function(r) {
+                    const sw = document.createElement('i');
+                    sw.style.background = s.colors[r] || '#808080';
+                    strip.appendChild(sw);
+                });
+                li.appendChild(strip);
+                if (paletteRenaming === s.id) {
+                    const input = document.createElement('input');
+                    input.type = 'text';
+                    input.maxLength = 40;
+                    input.value = s.label;
+                    input.setAttribute('aria-label', 'New name for ' + s.label);
+                    let done = false;
+                    const finish = function(commit) {
+                        if (done) return;
+                        done = true;
+                        paletteRenaming = null;
+                        const name = input.value.trim();
+                        if (commit && name && name !== s.label) renamePalette(s, name);
+                        else renderPaletteMine(matchingPalette());
+                    };
+                    input.addEventListener('keydown', function(e) {
+                        if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+                        else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(false); }
+                    });
+                    input.addEventListener('blur', function() { finish(true); });
+                    li.appendChild(input);
+                    host.appendChild(li);
+                    input.focus();
+                    input.select();
+                    return;
+                }
+                const name = document.createElement('span');
+                name.className = 'palette-mine-name';
+                name.textContent = s.label;
+                name.title = s.label;
+                const rename = paletteIconButton('✎', 'Rename "' + s.label + '"', '');
+                rename.addEventListener('click', function() { paletteRenaming = s.id; renderPaletteMine(matchingPalette()); });
+                const del = paletteIconButton('×', 'Delete "' + s.label + '"', 'danger');
+                del.addEventListener('click', function() { deletePalette(s); });
+                li.append(name, rename, del);
+                host.appendChild(li);
+            });
+        }
+        function paletteIconButton(text, label, extra) {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'palette-icon-btn' + (extra ? ' ' + extra : '');
+            b.textContent = text;
+            b.title = label;
+            b.setAttribute('aria-label', label);
+            return b;
+        }
+        function renamePalette(s, name) {
+            const taken = paletteList().some(function(o) {
+                return o.id !== s.id && o.label.toLowerCase() === name.toLowerCase();
+            });
+            if (taken) {
+                setStatus('A palette called "' + name + '" already exists.', 'warn');
+                renderPaletteMine(matchingPalette());
+                return;
+            }
+            if ($('paletteName').value.trim().toLowerCase() === s.label.toLowerCase()) $('paletteName').value = name;
+            send({ kind: 'palette', params: { op: 'rename', style: s.id, name: name } }, 'Renaming the palette…')
+                .then(function(result) { showMessages((result && result.messages) || []); });
+        }
+        function deletePalette(s) {
+            tp3dConfirm('Delete the palette "' + s.label + '"? Maps that use its colors keep them.', 'Delete palette?', 'Delete', 'Cancel')
+                .then(function(ok) {
+                    if (!ok) return;
+                    if ($('paletteName').value.trim().toLowerCase() === s.label.toLowerCase()) $('paletteName').value = '';
+                    send({ kind: 'palette', params: { op: 'delete', style: s.id } }, 'Deleting the palette…')
+                        .then(function(result) { showMessages((result && result.messages) || []); });
+                });
+        }
+        // Main elements always shown; the rest in a section that starts
+        // collapsed and stays as the user left it across re-renders.
+        const PALETTE_MAIN_ROLES = ['BASE', 'WATER', 'FOREST', 'GREENSPACE', 'FARMLAND', 'MOUNTAIN',
+                                    'CITY', 'BUILDINGS', 'ROADS', 'TRAIL'];
+        let paletteOtherOpen = false;
         function renderPaletteSwatches() {
             const host = $('paletteSwatches');
             const colors = paletteColors();
             const used = info.mapColors || {};
             host.innerHTML = '';
-            PALETTE_ROLES.forEach(function(role) {
-                if (PALETTE_OPTIONAL_ROLES.has(role) && !used[role]) return;
-                const label = document.createElement('label');
-                label.className = 'palette-swatch' + (used[role] ? '' : ' unused');
-                label.title = PALETTE_LABELS[role] + (used[role] ? '' : ' — not on this map');
-                const input = document.createElement('input');
-                input.type = 'color';
-                input.value = (colors[role] || '#808080').toLowerCase();
-                input.addEventListener('change', function() {
-                    paletteEdits[role] = input.value.toUpperCase();
-                    clearTimeout(paletteTimer);
-                    paletteTimer = setTimeout(function() { applyPalette(paletteColors(), ''); }, 300);
-                });
-                const name = document.createElement('span');
-                name.textContent = PALETTE_LABELS[role];
-                label.append(input, name);
-                host.appendChild(label);
+            const shown = PALETTE_ROLES.filter(function(role) { return !(PALETTE_OPTIONAL_ROLES.has(role) && !used[role]); });
+            const main = PALETTE_MAIN_ROLES.filter(function(role) { return shown.indexOf(role) >= 0; });
+            const other = shown.filter(function(role) { return PALETTE_MAIN_ROLES.indexOf(role) < 0; });
+
+            const mainBox = document.createElement('div');
+            const mainHead = document.createElement('div');
+            mainHead.className = 'palette-group-head';
+            mainHead.textContent = 'Main elements';
+            const mainGrid = document.createElement('div');
+            mainGrid.className = 'palette-swatches';
+            main.forEach(function(role) { mainGrid.appendChild(paletteSwatch(role, colors, used)); });
+            mainBox.append(mainHead, mainGrid);
+            host.appendChild(mainBox);
+
+            if (!other.length) return;
+            const details = document.createElement('details');
+            details.className = 'palette-other';
+            details.open = paletteOtherOpen;
+            details.addEventListener('toggle', function() { paletteOtherOpen = details.open; });
+            const summary = document.createElement('summary');
+            const title = document.createElement('span');
+            title.textContent = 'Other elements (' + other.length + ')';
+            // A preview of the hidden colors while collapsed.
+            const strip = document.createElement('span');
+            strip.className = 'palette-mine-strip';
+            strip.setAttribute('aria-hidden', 'true');
+            other.forEach(function(role) {
+                const sw = document.createElement('i');
+                sw.style.background = colors[role] || '#808080';
+                strip.appendChild(sw);
             });
+            summary.append(title, strip);
+            const otherGrid = document.createElement('div');
+            otherGrid.className = 'palette-swatches';
+            other.forEach(function(role) { otherGrid.appendChild(paletteSwatch(role, colors, used)); });
+            details.append(summary, otherGrid);
+            host.appendChild(details);
+        }
+        function paletteSwatch(role, colors, used) {
+            const label = document.createElement('label');
+            label.className = 'palette-swatch' + (used[role] ? '' : ' unused');
+            label.title = PALETTE_LABELS[role] + (used[role] ? '' : ' — not on this map');
+            const input = document.createElement('input');
+            input.type = 'color';
+            input.value = (colors[role] || '#808080').toLowerCase();
+            input.addEventListener('change', function() {
+                paletteEdits[role] = input.value.toUpperCase();
+                clearTimeout(paletteTimer);
+                paletteTimer = setTimeout(function() { applyPalette(paletteColors(), ''); }, 300);
+            });
+            const name = document.createElement('span');
+            name.textContent = PALETTE_LABELS[role];
+            label.append(input, name);
+            return label;
         }
         function applyPalette(colors, style) {
             paletteEdits = {};
@@ -2236,9 +2498,7 @@ __COMMON_CSS__
             if (style) applyPalette(style.colors, style.id);
         });
         $('paletteEdit').addEventListener('click', function() {
-            const open = $('palettePanel').hidden;
-            $('palettePanel').hidden = !open;
-            this.setAttribute('aria-expanded', open ? 'true' : 'false');
+            setOpenTool(openTool === 'palette' ? null : 'palette');
         });
         $('paletteSave').addEventListener('click', function() {
             const name = $('paletteName').value.trim();
@@ -2259,17 +2519,6 @@ __COMMON_CSS__
             });
         });
         $('paletteName').addEventListener('keydown', function(e) { if (e.key === 'Enter') $('paletteSave').click(); });
-        $('paletteDelete').addEventListener('click', function() {
-            const match = matchingPalette();
-            if (!match || !match.user) return;
-            tp3dConfirm('Delete the palette "' + match.label + '"? The map keeps its colors.', 'Delete palette?', 'Delete', 'Cancel')
-                .then(function(ok) {
-                    if (!ok) return;
-                    $('paletteName').value = '';
-                    send({ kind: 'palette', params: { op: 'delete', style: match.id } }, 'Deleting the palette…')
-                        .then(function(result) { showMessages((result && result.messages) || []); });
-                });
-        });
 
         // ── Trees ──────────────────────────────────────────────────────
         // Real-world sized: the crown width in meters times each map's
@@ -2321,20 +2570,31 @@ __COMMON_CSS__
                 if (!preview || openTool !== 'trees') return;
                 clearOverlay();
                 const heightOf = { 1: preview.pineHeight || TREE_HEIGHT.pine, 0: preview.roundHeight || TREE_HEIGHT.round };
-                const stride = preview.stride || 9;
+                const stride = preview.stride || 10;
                 trNotes = [];
                 trShown = {};
+                let noRoom = 0;
                 const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), pos = new THREE.Vector3(), scl = new THREE.Vector3();
                 const zAxis = new THREE.Vector3(0, 0, 1);
                 (preview.trees || []).forEach(function(entry) {
                     (entry.messages || []).forEach(function(msg) { trNotes.push(msg.text); });
+                    // Clicked spots with no room for a tree (a road, a
+                    // building, a cliff): dropped again.
+                    if (entry.rejected && entry.rejected.length && trAdded[entry.map]) {
+                        const before = trAdded[entry.map].length;
+                        trAdded[entry.map] = trAdded[entry.map].filter(function(p) {
+                            return !entry.rejected.some(function(r) { return Math.abs(r[0] - p[0]) < 1e-6 && Math.abs(r[1] - p[1]) < 1e-6; });
+                        });
+                        noRoom += before - trAdded[entry.map].length;
+                    }
                     const flat = entry.trees || [];
                     const n = flat.length / stride;
                     if (!n) return;
                     const keys = [];
-                    for (let i = 0; i < n; i++) keys.push(flat[i * stride + 7] + ',' + flat[i * stride + 8]);
+                    for (let i = 0; i < n; i++) keys.push(treeKey(flat, i * stride));
                     trShown[entry.map] = keys;
                     const color = new THREE.Color(entry.color || '#2f7d32');
+                    if (entry.color) trColor[entry.map] = entry.color;
                     [1, 0].forEach(function(pine) {
                         const idx = [];
                         for (let i = 0; i < n; i++) if (flat[i * stride + 5] === pine) idx.push(i);
@@ -2361,13 +2621,22 @@ __COMMON_CSS__
                     });
                 });
                 updateTreeCount();
+                if (noRoom) setStatus('No room for a tree there — it would stand on a road, a building, a cliff or off the map.', 'warn');
             });
         }
+        // post_process.tree_key: grid trees "i,j", gap fillers "f:i,j",
+        // trees placed by hand "a:index,0" (index into trAdded[map]).
+        const TREE_KEY_PREFIX = ['', 'f:', 'a:'];
+        function treeKey(flat, o) { return TREE_KEY_PREFIX[flat[o + 9] || 0] + flat[o + 7] + ',' + flat[o + 8]; }
 
         // Trees clicked off in the preview, per map: grid-cell keys ("i,j"
         // -- post_process.tree_key). Kept while only the crown width or
         // shape changes; a new spacing is a new grid, so they're dropped.
         let trDisabled = {};
+        // Trees placed by hand, per map: [[x, y], ...] in Blender world mm.
+        // Kept through every setting change -- they're where you clicked.
+        let trAdded = {};
+        let trColor = {};     // map name -> the trees' print color (last preview)
         let trShown = {};     // map name -> keys of the trees the preview shows
         let trNotes = [];
         const TREE_OFF = new THREE.Color(0x9aa3ad);
@@ -2380,6 +2649,18 @@ __COMMON_CSS__
         function toggleTree(mesh, k) {
             const ud = mesh.userData;
             const key = ud.keys[k];
+            if (key.indexOf('a:') === 0) {
+                // Placed by hand: clicking it takes it away again.
+                const list = trAdded[ud.map] || [];
+                list.splice(parseInt(key.slice(2), 10), 1);
+                if (!list.length) delete trAdded[ud.map];
+                // Gone at once; the preview catches up after.
+                mesh.setMatrixAt(k, new THREE.Matrix4().makeScale(0, 0, 0));
+                mesh.instanceMatrix.needsUpdate = true;
+                ud.keys[k] = '';
+                requestTreePreview();
+                return;
+            }
             if (!trDisabled[ud.map]) trDisabled[ud.map] = new Set();
             if (trDisabled[ud.map].has(key)) trDisabled[ud.map].delete(key); else trDisabled[ud.map].add(key);
             paintTreeMesh(mesh);
@@ -2396,21 +2677,63 @@ __COMMON_CSS__
                 .find(function(h) { return h.object.userData && h.object.userData.trees && h.instanceId != null; });
             return hit || null;
         }
+        // A click on open ground with Trees open: plant one there, on a
+        // map that can take trees. False if the click isn't on such a map.
+        function addTreeAt(hit) {
+            const map = hit ? tileOfMesh(hit.object) : null;
+            const m = map && info.maps.find(function(x) { return x.name === map; });
+            if (!m || !tileEnabled(map) || m.trees || m.treesReason) return false;
+            if (num('tr_size', 8) * m.groundMmPerMeter < TREE_MIN_PRINT_MM) return false;
+            (trAdded[map] = trAdded[map] || []).push([hit.point.x, -hit.point.z]);
+            showPendingTree(m, hit.point.x, -hit.point.z, hit.point.y);
+            requestTreePreview();
+            return true;
+        }
+        // Blender takes a moment to work out the tree: until the preview
+        // comes back (and clearOverlay drops it), a pulsing see-through
+        // tree marks the clicked spot.
+        function showPendingTree(m, x, y, z) {
+            const r = num('tr_size', 8) * m.groundMmPerMeter / 2;
+            const pine = trShape !== 'round';
+            const material = new THREE.MeshStandardMaterial({
+                color: trColor[m.name] || '#2f7d32', transparent: true, opacity: 0.6,
+                depthWrite: false, flatShading: true, roughness: 0.8, metalness: 0.0 });
+            const mesh = new THREE.Mesh(treeGeometry(pine), material);
+            mesh.position.set(x, y, z);
+            mesh.scale.set(r, r, r * 2 * TREE_HEIGHT[pine ? 'pine' : 'round']);
+            mesh.userData = { pendingTree: true };
+            const born = performance.now();
+            mesh.onBeforeRender = function() {
+                const t = (performance.now() - born) / 1000;
+                material.opacity = 0.4 + 0.3 * (0.5 + 0.5 * Math.sin(t * 8));
+                const grow = Math.min(1, 0.4 + t * 4);   // pops in
+                mesh.scale.set(r * grow, r * grow, r * 2 * TREE_HEIGHT[pine ? 'pine' : 'round'] * grow);
+            };
+            overlayRoot.add(mesh);
+        }
+        function addedCount() {
+            return Object.keys(trAdded).reduce(function(n, map) { return n + trAdded[map].length; }, 0);
+        }
         function updateTreeCount() {
             let total = 0, off = 0;
             Object.keys(trShown).forEach(function(map) {
                 trShown[map].forEach(function(key) { total++; if (treeIsOff(map, key)) off++; });
             });
+            const added = addedCount();
             const el = $('tr_count');
+            $('tr_noneAdded').hidden = !added;
             if (!total) { el.textContent = ''; $('tr_allOn').hidden = true; return; }
             el.textContent = 'Preview: ' + (total - off).toLocaleString('en-US') + ' trees' +
-                (off ? ' (' + off.toLocaleString('en-US') + ' switched off)' : '') +
-                '. Click a tree to switch it off or on. Nothing changes until you press Apply.' +
+                (off || added ? ' (' + [off ? off.toLocaleString('en-US') + ' switched off' : '',
+                                       added ? added.toLocaleString('en-US') + ' placed by hand' : '']
+                    .filter(Boolean).join(', ') + ')' : '') +
+                '. Click a tree to switch it off or on, or open ground to add one there. Nothing changes until you press Apply.' +
                 (trNotes.length ? ' ' + trNotes.join(' ') : '');
             el.className = 'note' + (trNotes.length ? ' warn' : '');
             $('tr_allOn').hidden = !off;
         }
         $('tr_allOn').addEventListener('click', clearTreeChoices);
+        $('tr_noneAdded').addEventListener('click', function() { trAdded = {}; requestTreePreview(); });
         function fmtMm(v) { return v >= 10 ? v.toFixed(0) : v >= 1 ? v.toFixed(1) : v.toFixed(2); }
         function updateTreesUI() {
             const list = $('tr_list');
@@ -2907,6 +3230,7 @@ __COMMON_CSS__
                 if (ball) cursor = 'pointer';
             } else if (openTool === 'trees') {
                 if (treeHit()) cursor = 'pointer';
+                else cursor = 'crosshair';   // a click on open ground adds a tree
             } else if (PLACEMENT_TOOLS[openTool]) cursor = 'crosshair';
             renderer.domElement.style.cursor = cursor;
         });
@@ -2935,6 +3259,8 @@ __COMMON_CSS__
             if (openTool === 'trees') {
                 const hit = treeHit();
                 if (hit) { toggleTree(hit.object, hit.instanceId); return; }
+                // Open ground on a map that takes trees: plant one there.
+                if (addTreeAt(raycaster.intersectObjects(modelRoot.children, true)[0])) return;
             }
             // Anywhere else on a tile: switch that tile off / on.
             if (info.maps.length < 2) return;
@@ -2989,7 +3315,7 @@ __COMMON_CSS__
                 const skip = {};
                 Object.keys(trDisabled).forEach(function(map) { if (trDisabled[map].size) skip[map] = Array.from(trDisabled[map]); });
                 return { shape: trShape, size: num('tr_size', 8), spacing: num('tr_spacing', 12),
-                         seed: Math.max(0, Math.round(num('tr_seed', 0))), skip: skip };
+                         seed: Math.max(0, Math.round(num('tr_seed', 0))), skip: skip, add: trAdded };
             },
             text: function() {
                 return Object.assign(placementParams('tx'), { text: $('tx_text').value, font: $('tx_font').value, size: num('tx_size', 10) });
@@ -3030,7 +3356,7 @@ __COMMON_CSS__
                             placements[key].placed = false;
                             updatePlacementPreview();
                         }
-                        if (ok && action === 'trees') trDisabled = {};   // planted: those choices are done
+                        if (ok && action === 'trees') { trDisabled = {}; trAdded = {}; }   // planted: those choices are done
                         if (ok && openTool === action) {
                             // Done with this tool -- fold its card (and its
                             // previews) away. A failed Apply stays open.
