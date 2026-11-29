@@ -79,11 +79,10 @@ var FIELD_TO_ICON = {
     textfield6: 'iconText6', textfield7: 'iconText7'
 };
 
-var SHAPE_EXTRA_TITLE_ICONS = [
+// Every text field (title and text 1-7) accepts every icon (props.py's _TEXT_ICON_ITEMS).
+var SHAPE_EXTRA_ICONS = [
     ['cycling', 'Cycling'], ['hiking', 'Hiking'], ['running', 'Running'], ['swimming', 'Swimming'],
-    ['skiing', 'Skiing'], ['snowboarding', 'Snowboarding'], ['kajak', 'Kayak'], ['no', 'No Icon']
-];
-var SHAPE_EXTRA_TEXT_ICONS = [
+    ['skiing', 'Skiing'], ['snowboarding', 'Snowboarding'], ['kajak', 'Kayak'],
     ['distance', 'Distance'], ['elevation', 'Elevation'], ['time', 'Time'],
     ['speed', 'Speed'], ['date', 'Date'], ['no', 'No Icon']
 ];
@@ -420,7 +419,7 @@ function tp3dRenderTextSettings(body) {
 
         fields.forEach(function(textProp) {
             var iconProp = FIELD_TO_ICON[textProp];
-            var icons = textProp === 'titlefield' ? SHAPE_EXTRA_TITLE_ICONS : SHAPE_EXTRA_TEXT_ICONS;
+            var icons = SHAPE_EXTRA_ICONS;
             var row = document.createElement('div');
             row.className = 'se-text-row';
             if (TP3D_SHAPE_EXTRAS_PREMIUM) {

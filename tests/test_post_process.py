@@ -192,6 +192,27 @@ def test_companions_by_footprint():
     assert names == {trail.name}, names
 
 
+def test_companions_text_on_plate_edge():
+    """A lone title on a shell's outer edge lies beyond the map's footprint
+    -- it still belongs by the shell's."""
+    a = _terrain_map("TileA")
+    bpy.ops.mesh.primitive_cube_add(size=1, location=(0, 0, 2))
+    shell = bpy.context.object
+    shell.name = "Terrain_Plate"
+    shell.scale = (103, 103, 4)
+    shell["Object type"] = "SHELL"
+    bpy.ops.mesh.primitive_cube_add(size=1, location=(0, 52.3, 4))
+    title = bpy.context.object
+    title.name = "Terrain_Text"
+    title.scale = (20, 0.8, 4)
+    title["Object type"] = "TEXT"
+    other = _terrain_map("TileB", offset=(300, 0))
+    bpy.context.view_layer.update()
+    companions = post_process.find_companions(bpy.context, [a])
+    assert {o.name for o in companions} == {shell.name, title.name}, companions
+    assert post_process.tile_of(title, [a, other], companions) == "TileA"
+
+
 def test_info_and_glb():
     a = _terrain_map("TileA")
     _element("TrailA", a)

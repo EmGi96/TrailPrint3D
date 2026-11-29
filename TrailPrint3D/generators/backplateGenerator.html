@@ -332,10 +332,11 @@ __COMMON_CSS__
             SQUARE: ['NONE', 'OUTER_EDGE', 'FRONT_FACE'],
         };
         const LAYOUT_LABELS = { NONE: 'None', OUTER_EDGE: 'Outer Edge', FRONT_FACE: 'Front Face', CURVED: 'Curved' };
-        // Same lists as shape_extras.js / props.py's icon enums.
-        const TITLE_ICONS = [['cycling', 'Cycling'], ['hiking', 'Hiking'], ['running', 'Running'], ['swimming', 'Swimming'],
-            ['skiing', 'Skiing'], ['snowboarding', 'Snowboarding'], ['kajak', 'Kayak'], ['no', 'No Icon']];
-        const TEXT_ICONS = [['distance', 'Distance'], ['elevation', 'Elevation'], ['time', 'Time'],
+        // Same list as shape_extras.js / props.py's _TEXT_ICON_ITEMS; every
+        // text field (title and text 1-7) accepts every icon.
+        const ICONS = [['cycling', 'Cycling'], ['hiking', 'Hiking'], ['running', 'Running'], ['swimming', 'Swimming'],
+            ['skiing', 'Skiing'], ['snowboarding', 'Snowboarding'], ['kajak', 'Kayak'],
+            ['distance', 'Distance'], ['elevation', 'Elevation'], ['time', 'Time'],
             ['speed', 'Speed'], ['date', 'Date'], ['no', 'No Icon']];
 
         let shape = 'HEXAGON';
@@ -772,8 +773,8 @@ __COMMON_CSS__
 
         // ── Icon picker ────────────────────────────────────────────────
         let editingIcon = 'no';
-        function iconList(field) {
-            return field === 'titlefield' ? TITLE_ICONS : TEXT_ICONS;
+        function iconList() {
+            return ICONS;
         }
 
         function renderIconBtn() {

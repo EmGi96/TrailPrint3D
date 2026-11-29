@@ -151,6 +151,7 @@ def find_companions(context, maps) -> list:
     else:
         candidates = context.scene.objects
     result = []
+    off_map = []
     for obj in candidates:
         if obj.name in names or obj.type not in {"MESH", "CURVE", "FONT"}:
             continue
@@ -168,13 +169,30 @@ def find_companions(context, maps) -> list:
         if obj.get("Object type") == "CONNECTOR" and obj.get("MultitileIndex") in batch:
             result.append(obj)
             continue
-        minx, miny, _minz, maxx, maxy, _maxz = _world_bounds(obj)
-        cx, cy = (minx + maxx) / 2, (miny + maxy) / 2
-        for bminx, bminy, _bz0, bmaxx, bmaxy, _bz1 in boxes:
-            if bminx - 1.0 <= cx <= bmaxx + 1.0 and bminy - 1.0 <= cy <= bmaxy + 1.0:
-                result.append(obj)
-                break
+        if _centre_on(obj, boxes):
+            result.append(obj)
+        else:
+            off_map.append(obj)
+    # Text on a plate/shell's border or outer edge lies beyond the map
+    # itself (a title alone has nothing else to pull its centre inwards):
+    # it belongs by the plate's footprint.
+    plate_boxes = [_world_bounds(o) for o in result if _is_base_part(o)]
+    if plate_boxes:
+        result.extend(o for o in off_map if _centre_on(o, plate_boxes))
     return result
+
+
+def _is_base_part(obj) -> bool:
+    return obj.type == "MESH" and obj.get("Object type") in {"PLATE", "SHELL"}
+
+
+def _centre_on(obj, boxes, margin=1.0) -> bool:
+    """Whether *obj*'s footprint centre lies on one of *boxes*
+    (_world_bounds tuples), give or take *margin* mm."""
+    minx, miny, _minz, maxx, maxy, _maxz = _world_bounds(obj)
+    cx, cy = (minx + maxx) / 2, (miny + maxy) / 2
+    return any(bminx - margin <= cx <= bmaxx + margin and bminy - margin <= cy <= bmaxy + margin
+               for bminx, bminy, _bz0, bmaxx, bmaxy, _bz1 in boxes)
 
 
 # ── Generation collections (utils.scene.generation_collection) ──────────
@@ -196,19 +214,20 @@ def home_collection(obj):
     return collections[0] if collections else None
 
 
-def tile_of(obj, maps):
+def tile_of(obj, maps, companions=()):
     """Name of the map in *maps* that *obj*'s footprint centre lies on
-    (its PARENT first), or None."""
+    (its PARENT first), else the map of the plate/shell in *companions* it
+    lies on (text on a plate's border), or None."""
     parent = obj.get("PARENT")
     names = {m.name for m in maps}
     if parent is not None and getattr(parent, "name", None) in names:
         return parent.name
-    minx, miny, _minz, maxx, maxy, _maxz = _world_bounds(obj)
-    cx, cy = (minx + maxx) / 2, (miny + maxy) / 2
     for m in maps:
-        bminx, bminy, _bz0, bmaxx, bmaxy, _bz1 = _world_bounds(m)
-        if bminx - 1.0 <= cx <= bmaxx + 1.0 and bminy - 1.0 <= cy <= bmaxy + 1.0:
+        if _centre_on(obj, [_world_bounds(m)]):
             return m.name
+    for base in companions:
+        if base is not obj and _is_base_part(base) and _centre_on(obj, [_world_bounds(base)]):
+            return tile_of(base, maps)
     return None
 
 
@@ -218,11 +237,7 @@ def base_object(map_obj, companions):
     dovetails go into this one, like the sidebar does for a selected plate."""
     bminx, bminy, _z0, bmaxx, bmaxy, _z1 = _world_bounds(map_obj)
     for obj in companions:
-        if obj.type != "MESH" or obj.get("Object type") not in {"PLATE", "SHELL"}:
-            continue
-        minx, miny, _a, maxx, maxy, _b = _world_bounds(obj)
-        cx, cy = (minx + maxx) / 2, (miny + maxy) / 2
-        if bminx - 1.0 <= cx <= bmaxx + 1.0 and bminy - 1.0 <= cy <= bmaxy + 1.0:
+        if _is_base_part(obj) and _centre_on(obj, [(bminx, bminy, _z0, bmaxx, bmaxy, _z1)]):
             return obj
     return map_obj
 
@@ -1206,7 +1221,7 @@ class PostProcessSession:
                 "role": "map" if owner else str(obj.get("Object type") or "part").lower(),
                 "map": owner,
                 # The tile it sits on -- the page greys a switched-off tile's parts too.
-                "tile": owner or tile_of(obj, maps),
+                "tile": owner or tile_of(obj, maps, companions),
             }))
         return write_scene_glb(path, parts, context.evaluated_depsgraph_get())
 

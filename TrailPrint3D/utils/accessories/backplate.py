@@ -53,18 +53,19 @@ DEFAULTS = {
 }
 
 # Every text field the layouts know (text_layouts._FIELD_TO_PROP values), with
-# its icon prop and the icons that prop accepts (props.py's enum items).
-_TITLE_ICONS = ('cycling', 'hiking', 'running', 'swimming', 'skiing', 'snowboarding', 'kajak', 'no')
-_TEXT_ICONS = ('distance', 'elevation', 'time', 'speed', 'date', 'no')
+# its icon prop and the icons that prop accepts (props.py's _TEXT_ICON_ITEMS --
+# every field accepts every icon).
+_ICONS = ('cycling', 'hiking', 'running', 'swimming', 'skiing', 'snowboarding', 'kajak',
+          'distance', 'elevation', 'time', 'speed', 'date', 'no')
 TEXT_FIELDS = {
-    'titlefield': ('titleIcon', _TITLE_ICONS),
-    'textfield1': ('iconText1', _TEXT_ICONS),
-    'textfield2': ('iconText2', _TEXT_ICONS),
-    'textfield3': ('iconText3', _TEXT_ICONS),
-    'textfield4': ('iconText4', _TEXT_ICONS),
-    'textfield5': ('iconText5', _TEXT_ICONS),
-    'textfield6': ('iconText6', _TEXT_ICONS),
-    'textfield7': ('iconText7', _TEXT_ICONS),
+    'titlefield': ('titleIcon', _ICONS),
+    'textfield1': ('iconText1', _ICONS),
+    'textfield2': ('iconText2', _ICONS),
+    'textfield3': ('iconText3', _ICONS),
+    'textfield4': ('iconText4', _ICONS),
+    'textfield5': ('iconText5', _ICONS),
+    'textfield6': ('iconText6', _ICONS),
+    'textfield7': ('iconText7', _ICONS),
 }
 _TEXT_MAX_CHARS = 60
 

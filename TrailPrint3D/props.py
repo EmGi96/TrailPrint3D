@@ -37,6 +37,42 @@ from .utils.shape_capabilities import (
 _SLICER_PROFILE_ITEMS_CACHE = {}
 
 
+# Icons a text field (title or text 1-7) can show in front of its text. Every
+# field accepts every icon; keep in sync with shape_extras.js /
+# backplateGenerator.html / utils/accessories/backplate.py.
+_SPORT_ICONS = [
+    ("cycling", _("Cycling Icon")),
+    ("hiking", _("Hiking Icon")),
+    ("running", _("Running Icon")),
+    ("swimming", _("Swimming Icon")),
+    ("skiing", _("Skiing Icon")),
+    ("snowboarding", _("Snowboarding Icon")),
+    ("kajak", _("Kayak Icon")),
+]
+_STAT_ICONS = [
+    ("distance", _("Distance Icon")),
+    ("elevation", _("Elevation Icon")),
+    ("time", _("Time Icon")),
+    ("speed", _("Speed Icon")),
+    ("date", _("Date Icon")),
+]
+
+
+def _icon_items(numbered_first: list) -> list[tuple]:
+    """Enum items listing every icon (sports, stats, 'no'). Blender saves an
+    enum as its number, so the numbers keep the order the prop originally had
+    (*numbered_first* then 'no' = 0..n, the rest after) and old .blend files
+    load the same icon."""
+    rest = _STAT_ICONS if numbered_first is _SPORT_ICONS else _SPORT_ICONS
+    numbers = {ident: i for i, (ident, _name) in enumerate(numbered_first + [("no", "")] + rest)}
+    return [(ident, name, "", 'NONE', numbers[ident])
+            for ident, name in _SPORT_ICONS + _STAT_ICONS + [("no", _("No Icon"))]]
+
+
+_TITLE_ICON_ITEMS = _icon_items(_SPORT_ICONS)
+_TEXT_ICON_ITEMS = _icon_items(_STAT_ICONS)
+
+
 def _slicer_profile_items(self, context) -> list[tuple[str, str, str]]:
     items = _slicer_profile_items_uncached()
     return _SLICER_PROFILE_ITEMS_CACHE.setdefault(tuple(items), items)
@@ -954,104 +990,42 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
     )  # type: ignore
     titleIcon: EnumProperty(
         name=_("Title Icon"),
-        items=[
-            ("cycling", _("Cycling Icon"), ""),
-            ("hiking", _("Hiking Icon"), ""),
-            ("running", _("Running Icon"), ""),
-            ("swimming", _("Swimming Icon"), ""),
-            ("skiing", _("Skiing Icon"), ""),
-            (
-                "snowboarding",
-                _("Snowboarding Icon"),
-                "",
-            ),
-            ("kajak", _("Kayak Icon"), ""),
-            ("no", _("No Icon"), ""),
-        ],
+        items=_TITLE_ICON_ITEMS,
         default="no",
     )  # type: ignore
     iconText1: EnumProperty(
         name=_("Text 1 Icon"),
-        items=[
-            ("distance", _("Distance Icon"), ""),
-            ("elevation", _("Elevation Icon"), ""),
-            ("time", _("Time Icon"), ""),
-            ("speed", _("Speed Icon"), ""),
-            ("date", _("Date Icon"), ""),
-            ("no", _("No Icon"), ""),
-        ],
+        items=_TEXT_ICON_ITEMS,
         default="distance",
     )  # type: ignore
     iconText2: EnumProperty(
         name=_("Text 2 Icon"),
-        items=[
-            ("distance", _("Distance Icon"), ""),
-            ("elevation", _("Elevation Icon"), ""),
-            ("time", _("Time Icon"), ""),
-            ("speed", _("Speed Icon"), ""),
-            ("date", _("Date Icon"), ""),
-            ("no", _("No Icon"), ""),
-        ],
+        items=_TEXT_ICON_ITEMS,
         default="elevation",
     )  # type: ignore
     iconText3: EnumProperty(
         name=_("Text 3 Icon"),
-        items=[
-            ("distance", _("Distance Icon"), ""),
-            ("elevation", _("Elevation Icon"), ""),
-            ("time", _("Time Icon"), ""),
-            ("speed", _("Speed Icon"), ""),
-            ("date", _("Date Icon"), ""),
-            ("no", _("No Icon"), ""),
-        ],
+        items=_TEXT_ICON_ITEMS,
         default="time",
     )  # type: ignore
     iconText4: EnumProperty(
         name=_("Text 4 Icon"),
-        items=[
-            ("distance", _("Distance Icon"), ""),
-            ("elevation", _("Elevation Icon"), ""),
-            ("time", _("Time Icon"), ""),
-            ("speed", _("Speed Icon"), ""),
-            ("date", _("Date Icon"), ""),
-            ("no", _("No Icon"), ""),
-        ],
+        items=_TEXT_ICON_ITEMS,
         default="no",
     )  # type: ignore
     iconText5: EnumProperty(
         name=_("Text 5 Icon"),
-        items=[
-            ("distance", _("Distance Icon"), ""),
-            ("elevation", _("Elevation Icon"), ""),
-            ("time", _("Time Icon"), ""),
-            ("speed", _("Speed Icon"), ""),
-            ("date", _("Date Icon"), ""),
-            ("no", _("No Icon"), ""),
-        ],
+        items=_TEXT_ICON_ITEMS,
         default="no",
     )  # type: ignore
     iconText6: EnumProperty(
         name=_("Text 6 Icon"),
-        items=[
-            ("distance", _("Distance Icon"), ""),
-            ("elevation", _("Elevation Icon"), ""),
-            ("time", _("Time Icon"), ""),
-            ("speed", _("Speed Icon"), ""),
-            ("date", _("Date Icon"), ""),
-            ("no", _("No Icon"), ""),
-        ],
+        items=_TEXT_ICON_ITEMS,
         default="no",
     )  # type: ignore
     iconText7: EnumProperty(
         name=_("Text 7 Icon"),
-        items=[
-            ("distance", _("Distance Icon"), ""),
-            ("elevation", _("Elevation Icon"), ""),
-            ("time", _("Time Icon"), ""),
-            ("speed", _("Speed Icon"), ""),
-            ("date", _("Date Icon"), ""),
-            ("no", _("No Icon"), ""),
-        ],
+        items=_TEXT_ICON_ITEMS,
         default="no",
     )  # type: ignore
     svg_path: StringProperty(
