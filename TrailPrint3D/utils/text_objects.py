@@ -1,4 +1,5 @@
-﻿import math
+﻿import json
+import math
 import os
 import platform
 import re
@@ -8,7 +9,7 @@ import bmesh  # type: ignore
 import bpy  # type: ignore
 from mathutils import Vector  # type: ignore
 
-from .mesh_ops import recalculateNormals
+from .mesh_ops import merge_with_map, recalculateNormals
 
 
 def update_text_object(obj_name, new_text):
@@ -62,6 +63,82 @@ def create_text(
     return txt_obj
 
 
+# Icon ids with this prefix ("mdi:bike") are glyphs of the bundled Material
+# Design Icons font instead of meshes in other.blend.
+MDI_PREFIX = "mdi:"
+# MDI draws on a 24 px em box with a 20 px live area. This font size puts
+# those 20 px at the 4.84 mm the other.blend icons are tall (1 px = 0.0411
+# Blender units at size 1, measured), and extrude 0.4 gives their z -0.4..0.4.
+_MDI_FONT_SIZE = 4.84 / (20 * 0.0411)
+_MDI_EXTRUDE = 0.4
+_mdi_codepoints_cache = None
+
+
+def _mdi_dir():
+    return os.path.join(os.path.dirname(os.path.dirname(__file__)), "assets", "mdi")
+
+
+def mdi_codepoint(name):
+    """Codepoint of the MDI icon *name* (an alias works too), or None.
+    Table: assets/mdi/mdi_icons.json (generate_mdi_icons.py)."""
+    global _mdi_codepoints_cache
+    if _mdi_codepoints_cache is None:
+        path = os.path.join(_mdi_dir(), "mdi_icons.json")
+        table = {}
+        try:
+            with open(path, encoding="utf-8") as f:
+                rows = json.load(f)["icons"]
+            for icon_name, hex_cp, _path, aliases, _tags in rows:
+                for alias in aliases.split():
+                    table.setdefault(alias, hex_cp)
+            # A real name always wins over another icon's alias.
+            table.update((row[0], row[1]) for row in rows)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            print(f"[TrailPrint3D] MDI icon table unreadable: {exc!r}")
+        _mdi_codepoints_cache = table
+    hex_cp = _mdi_codepoints_cache.get(name.strip().lower())
+    return int(hex_cp, 16) if hex_cp else None
+
+
+def create_mdi_icon(name, obj_name):
+    """A mesh of the MDI icon *name* in the other.blend icons' own convention
+    (origin centered, ~4.84 mm tall, z -0.4..0.4, no transform), linked to
+    the scene collection. None if there is no such icon."""
+    codepoint = mdi_codepoint(name)
+    if codepoint is None:
+        print(f"MDI icon '{name}' not found.")
+        return None
+
+    font = bpy.data.fonts.load(
+        os.path.join(_mdi_dir(), "materialdesignicons-webfont.ttf"), check_existing=True
+    )
+    curve = bpy.data.curves.new(name=obj_name, type="FONT")
+    curve.body = chr(codepoint)
+    curve.font = font
+    curve.size = _MDI_FONT_SIZE
+    curve.extrude = _MDI_EXTRUDE
+    # Centers the em box, so every icon sits on the same vertical center.
+    curve.align_x = "CENTER"
+    curve.align_y = "CENTER"
+    obj = bpy.data.objects.new(name=obj_name, object_data=curve)
+    bpy.context.scene.collection.objects.link(obj)
+
+    obj = convert_text_to_mesh_obj(obj)
+    if not obj.data.vertices:
+        # A blank glyph -- nothing to print.
+        bpy.data.objects.remove(obj, do_unlink=True)
+        return None
+
+    # Horizontally on its own bounds: appendTextIcon spaces icon and text by
+    # the icon's width around its origin.
+    xs = [v.co.x for v in obj.data.vertices]
+    shift = -(min(xs) + max(xs)) / 2
+    for v in obj.data.vertices:
+        v.co.x += shift
+    obj.data.update()
+    return obj
+
+
 def appendTextIcon(textobject, icon, scaleM=1):
 
     addon_dir = os.path.dirname(os.path.dirname(__file__))
@@ -77,23 +154,28 @@ def appendTextIcon(textobject, icon, scaleM=1):
         if old_obj:
             bpy.data.objects.remove(old_obj, do_unlink=True)
 
-    # Append the object from the blend file
-    with bpy.data.libraries.load(filepath, link=False) as (data_from, data_to): # type: ignore
-        if object_name in data_from.objects:
-            data_to.objects.append(object_name)
-        else:
-            print(f"Object '{object_name}' not found in file.")
+    if icon.startswith(MDI_PREFIX):
+        obj = create_mdi_icon(icon[len(MDI_PREFIX):], unique_name)
+        if obj is None:
             return None
+    else:
+        # Append the object from the blend file
+        with bpy.data.libraries.load(filepath, link=False) as (data_from, data_to): # type: ignore
+            if object_name in data_from.objects:
+                data_to.objects.append(object_name)
+            else:
+                print(f"Object '{object_name}' not found in file.")
+                return None
 
-    # Get the appended object and rename it to avoid conflicts when
-    # multiple slots use the same icon asset
-    obj = bpy.data.objects.get(object_name)
-    if not obj:
-        return None
-    obj.name = unique_name
+        # Get the appended object and rename it to avoid conflicts when
+        # multiple slots use the same icon asset
+        obj = bpy.data.objects.get(object_name)
+        if not obj:
+            return None
+        obj.name = unique_name
 
-    # Link object to the scene collection
-    bpy.context.scene.collection.objects.link(obj)
+        # Link object to the scene collection
+        bpy.context.scene.collection.objects.link(obj)
 
     # Move object to cursor
     obj.location = textobject.location.copy()
@@ -127,6 +209,20 @@ def appendTextIcon(textobject, icon, scaleM=1):
     bpy.context.view_layer.objects.active = obj
 
     return obj
+
+
+def textIcon(iconString, tobj, MapObject, merge=False, scaleMo=1):
+    """The icon *iconString* placed in front of text object *tobj* (None for
+    "no"/"" or an unknown icon); *merge* sinks it into *MapObject*."""
+    icon = None
+    if iconString != "no" and iconString != "":
+        icon = appendTextIcon(tobj, iconString, scaleMo)
+        # appendTextIcon returns None when the icon isn't in other.blend.
+        if merge and icon is not None:
+            icon.scale.z = 10
+            merge_with_map(MapObject, icon)
+            icon.location.z += 0.35
+    return icon
 
 
 def replaceShapeText(textfield, textobj):

@@ -23,6 +23,7 @@ import bpy  # type: ignore
 from bpy.app.translations import pgettext_rpt as _rpt
 
 from ... import temp
+from ..text_objects import MDI_PREFIX, mdi_codepoint
 from ..primitives import (
     circle_polygon,
     hexagon_polygon,
@@ -140,8 +141,9 @@ def _sanitize_text(prop, raw):
     if not text:
         return None
     icon = str(raw.get('icon') or 'no')
-    # Text icons are Premium (text_layouts' textIcon is a no-op without it).
-    if icon not in TEXT_FIELDS[prop][1] or not temp.PREMIUMVERSION:
+    # "mdi:<name>": a Material Design Icon (the page's icon picker).
+    is_mdi = icon.startswith(MDI_PREFIX) and mdi_codepoint(icon[len(MDI_PREFIX):]) is not None
+    if not (is_mdi or icon in TEXT_FIELDS[prop][1]):
         icon = 'no'
     return {'text': text, 'icon': icon}
 
@@ -287,8 +289,14 @@ def _scene_overrides(p, keep_selection):
         values['handleStyle'] = p['handleStyle']
     for prop, (icon_prop, _icons) in TEXT_FIELDS.items():
         spec = p['texts'][prop]
+        icon = spec['icon'] if spec else 'no'
         values[prop] = spec['text'] if spec else ''
-        values[icon_prop] = spec['icon'] if spec else 'no'
+        if icon.startswith(MDI_PREFIX):
+            values[icon_prop] = 'mdi'
+            values[icon_prop + 'Mdi'] = icon[len(MDI_PREFIX):]
+        else:
+            values[icon_prop] = icon
+            values[icon_prop + 'Mdi'] = ''
 
     scene = bpy.context.scene
     view_layer = bpy.context.view_layer

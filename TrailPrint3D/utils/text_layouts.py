@@ -11,18 +11,13 @@ import math
 import bpy  # type: ignore
 
 from .text_objects import (
+    MDI_PREFIX,
     convert_text_to_mesh_obj,
     create_text,
     replaceShapeText,
+    textIcon,
     wrap_mesh_around_circle,
 )
-
-try:
-    from ..premium.utils_pe import textIcon  # type: ignore
-except ImportError:
-
-    def textIcon(*_args, **_kwargs):
-        return None
 
 
 # ---------------------------------------------------------------------------
@@ -197,17 +192,27 @@ def _ring_radii(map_obj, plate_obj, shape):
     return inner, outer
 
 
+def _icon_id(tp3d, icon_prop):
+    """The field's icon for appendTextIcon: a built-in id, "no", or
+    "mdi:<name>" when the enum is "mdi" (name in the <icon_prop>Mdi prop)."""
+    icon = getattr(tp3d, icon_prop)
+    if icon != "mdi":
+        return icon
+    name = getattr(tp3d, icon_prop + "Mdi").strip()
+    return MDI_PREFIX + name if name else "no"
+
+
 def _field_values():
     tp3d = bpy.context.scene.tp3d
     return {
-        "t_name": (tp3d.titlefield, tp3d.titleIcon, True),
-        "t_length": (tp3d.textfield1, tp3d.iconText1, False),
-        "t_elevation": (tp3d.textfield2, tp3d.iconText2, False),
-        "t_duration": (tp3d.textfield3, tp3d.iconText3, False),
-        "t_field4": (tp3d.textfield4, tp3d.iconText4, False),
-        "t_field5": (tp3d.textfield5, tp3d.iconText5, False),
-        "t_field6": (tp3d.textfield6, tp3d.iconText6, False),
-        "t_field7": (tp3d.textfield7, tp3d.iconText7, False),
+        "t_name": (tp3d.titlefield, _icon_id(tp3d, "titleIcon"), True),
+        "t_length": (tp3d.textfield1, _icon_id(tp3d, "iconText1"), False),
+        "t_elevation": (tp3d.textfield2, _icon_id(tp3d, "iconText2"), False),
+        "t_duration": (tp3d.textfield3, _icon_id(tp3d, "iconText3"), False),
+        "t_field4": (tp3d.textfield4, _icon_id(tp3d, "iconText4"), False),
+        "t_field5": (tp3d.textfield5, _icon_id(tp3d, "iconText5"), False),
+        "t_field6": (tp3d.textfield6, _icon_id(tp3d, "iconText6"), False),
+        "t_field7": (tp3d.textfield7, _icon_id(tp3d, "iconText7"), False),
     }
 
 

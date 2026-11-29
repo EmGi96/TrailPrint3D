@@ -79,13 +79,30 @@ var FIELD_TO_ICON = {
     textfield6: 'iconText6', textfield7: 'iconText7'
 };
 
-// Every text field (title and text 1-7) accepts every icon (props.py's _TEXT_ICON_ITEMS).
-var SHAPE_EXTRA_ICONS = [
-    ['cycling', 'Cycling'], ['hiking', 'Hiking'], ['running', 'Running'], ['swimming', 'Swimming'],
-    ['skiing', 'Skiing'], ['snowboarding', 'Snowboarding'], ['kajak', 'Kayak'],
-    ['distance', 'Distance'], ['elevation', 'Elevation'], ['time', 'Time'],
-    ['speed', 'Speed'], ['date', 'Date'], ['no', 'No Icon']
-];
+// Every text field (title and text 1-7) accepts every icon -- picker_ui.js's
+// TP3D_BUILTIN_TEXT_ICONS and any Material Design Icon.
+
+// The icon id a text field uses (picker_ui.js's ids): its icon prop, or for
+// 'mdi' the Material Design Icon named in its *Mdi prop (text_layouts._icon_id).
+function tp3dFieldIconId(st, textProp) {
+    var iconProp = FIELD_TO_ICON[textProp];
+    var icon = st[iconProp] || 'no';
+    if (icon !== 'mdi') return icon;
+    var name = String(st[iconProp + 'Mdi'] || '').trim();
+    return name ? TP3D_MDI_PREFIX + name : 'no';
+}
+
+// The field's icon for the Backplate top view (picker_ui.js
+// tp3dTextIconShape), null for none. An MDI icon draws once the icon list
+// has loaded.
+function tp3dFieldIconShape(st, textProp) {
+    var id = tp3dFieldIconId(st, textProp);
+    if (tp3dIsMdiIcon(id) && !tp3dMdiIcons) {
+        tp3dLoadMdiIcons().then(function(data) { if (data) tp3dDrawBackplatePreview(); });
+        return null;
+    }
+    return tp3dTextIconShape(id);
+}
 
 var plateMode = 'NONE';
 var textLayout = 'NONE';
@@ -419,29 +436,34 @@ function tp3dRenderTextSettings(body) {
 
         fields.forEach(function(textProp) {
             var iconProp = FIELD_TO_ICON[textProp];
-            var icons = SHAPE_EXTRA_ICONS;
             var row = document.createElement('div');
             row.className = 'se-text-row';
-            if (TP3D_SHAPE_EXTRAS_PREMIUM) {
-                var iconSel = document.createElement('select');
-                icons.forEach(function(ic) {
-                    var opt = document.createElement('option');
-                    opt.value = ic[0];
-                    opt.textContent = ic[1];
-                    iconSel.appendChild(opt);
+            var iconBtn = document.createElement('button');
+            iconBtn.type = 'button';
+            iconBtn.className = 'se-icon-btn tp3d-icon-btn';
+            iconBtn.setAttribute('aria-haspopup', 'dialog');
+            var renderIconBtn = function() {
+                var id = tp3dFieldIconId(SETTINGS_STATE, textProp);
+                iconBtn.innerHTML = tp3dTextIconSvg(id) + '<span class="tp3d-icon-name"></span>';
+                iconBtn.querySelector('.tp3d-icon-name').textContent = tp3dTextIconLabel(id);
+                iconBtn.title = 'Icon in front of the text: ' + tp3dTextIconLabel(id);
+                if (tp3dIsMdiIcon(id) && !tp3dMdiIcons) {
+                    tp3dLoadMdiIcons().then(function(data) { if (data) renderIconBtn(); });
+                }
+            };
+            renderIconBtn();
+            iconBtn.addEventListener('click', function() {
+                tp3dOpenTextIconPicker(tp3dFieldIconId(SETTINGS_STATE, textProp), function(id) {
+                    if (tp3dIsMdiIcon(id)) {
+                        tp3dPushShapeSetting(iconProp + 'Mdi', id.slice(TP3D_MDI_PREFIX.length));
+                        tp3dPushShapeSetting(iconProp, 'mdi');
+                    } else {
+                        tp3dPushShapeSetting(iconProp, id);
+                    }
+                    renderIconBtn();
                 });
-                iconSel.value = SETTINGS_STATE[iconProp] || 'no';
-                iconSel.addEventListener('change', function() { tp3dPushShapeSetting(iconProp, this.value); });
-                row.appendChild(iconSel);
-            } else {
-                var locked = document.createElement('button');
-                locked.type = 'button';
-                locked.className = 'se-icon-locked';
-                locked.disabled = true;
-                locked.title = 'Text icons are a Premium feature';
-                locked.textContent = '🔒 Icon';
-                row.appendChild(locked);
-            }
+            });
+            row.appendChild(iconBtn);
             var textInput = document.createElement('input');
             textInput.type = 'text';
             textInput.value = SETTINGS_STATE[textProp] != null ? SETTINGS_STATE[textProp] : '';
@@ -774,18 +796,15 @@ function tp3dDrawBackplatePreview() {
         var mm = prop === 'titlefield' ? titleSize : bodySize;
         var cls = 'bp-text' + (empty ? ' bp-text-empty' : '') + (inset ? ' bp-text-inset' : '');
         var fontSize = (mm * 1.4).toFixed(2);  // letters ~0.7 em tall
-        // The icon text_objects.appendTextIcon adds in front of the text
-        // (Premium only -- textIcon is a no-op without it): scaled to
-        // size/5, and the text shifted along to make room. An empty field
+        // The icon text_objects.appendTextIcon adds in front of the text:
+        // scaled to size/5, and the text shifted along to make room. An empty field
         // keeps its icon in Blender, so it's drawn without the label then.
-        var iconName = TP3D_SHAPE_EXTRAS_PREMIUM ? st[FIELD_TO_ICON[prop]] : 'no';
-        var icon = typeof TP3D_TEXT_ICON_SHAPES !== 'undefined' && iconName && iconName !== 'no'
-            ? TP3D_TEXT_ICON_SHAPES[iconName] : null;
+        var icon = tp3dFieldIconShape(st, prop);
         var s = mm / 5;
         var iconW = icon ? (icon.maxx - icon.minx) * s : 0;
         var iconCls = 'bp-icon' + (inset ? ' bp-text-inset' : '');
-        function iconPath(transform) {
-            el('path', { d: icon.d, class: iconCls, transform: transform + ' scale(' + s.toFixed(4) + ' ' + (-s).toFixed(4) + ')' });
+        function iconPath(transform, parent) {
+            el('path', { d: icon.d, class: iconCls, transform: transform + ' ' + icon.transform(s) }, parent);
         }
         // Measured text width (mm), 0 for an empty field with an icon.
         function textWidth(textEl) {
@@ -851,8 +870,7 @@ function tp3dDrawBackplatePreview() {
         }
         if (icon) {
             var ix = -dir * (w / 2 + 0.5 * s);
-            el('path', { d: icon.d, class: iconCls,
-                transform: 'translate(' + ix.toFixed(2) + ' 0) scale(' + s.toFixed(4) + ' ' + (-s).toFixed(4) + ')' }, g);
+            iconPath('translate(' + ix.toFixed(2) + ' 0)', g);
         }
     });
 
@@ -968,14 +986,13 @@ function tp3dDrawBackplateSide(v) {
                 var g = el('g', { transform: 'translate(0 ' + Y(t / 2).toFixed(2) + ') scale(1 ' + k + ')' });
                 var txt = el('text', { class: 'bp-text' + (v.inset ? ' bp-text-inset' : ''), 'font-size': (mm * 1.4).toFixed(2) }, g);
                 txt.textContent = tp3dSampleText(raw);
-                var iconName = TP3D_SHAPE_EXTRAS_PREMIUM ? st[FIELD_TO_ICON[front]] : 'no';
-                var icon = typeof TP3D_TEXT_ICON_SHAPES !== 'undefined' && iconName && iconName !== 'no' ? TP3D_TEXT_ICON_SHAPES[iconName] : null;
+                var icon = tp3dFieldIconShape(st, front);
                 if (icon) {
                     var s = mm / 5, w = 0;
                     try { w = txt.getComputedTextLength(); } catch (e) { w = 0; }
                     txt.setAttribute('x', ((icon.maxx - icon.minx) * s / 2 + 0.5).toFixed(2));
                     el('path', { d: icon.d, class: 'bp-icon' + (v.inset ? ' bp-text-inset' : ''),
-                        transform: 'translate(' + (-(w / 2 + 0.5 * s)).toFixed(2) + ' 0) scale(' + s.toFixed(4) + ' ' + (-s).toFixed(4) + ')' }, g);
+                        transform: 'translate(' + (-(w / 2 + 0.5 * s)).toFixed(2) + ' 0) ' + icon.transform(s) }, g);
                 }
                 if (mm > t) note = ' — text is taller than the plate';
             }

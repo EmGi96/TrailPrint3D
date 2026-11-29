@@ -253,6 +253,12 @@ generation_history_thumbnails_dir = os.path.join(generation_history_dir, "thumbn
 tutorial_progress_path = os.path.join(
     generation_history_dir, "tutorials_completed.json"
 )
+# The text icons the user starred in the pages' icon picker (picker_ui.js) --
+# a JSON list of "mdi:<name>" ids, see picker_server.py's /icon_favorites &
+# /save_icon_favorites. Here for the same reason as tutorial_progress_path.
+icon_favorites_path = os.path.join(generation_history_dir, "icon_favorites.json")
+# ...and the icons last picked there, newest first (/icon_recent).
+icon_recent_path = os.path.join(generation_history_dir, "icon_recent.json")
 
 
 def _ensure_dirs():

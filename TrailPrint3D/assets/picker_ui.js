@@ -860,3 +860,382 @@ var TP3D_GENERATOR_ICONS = (function() {
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
     else init();
 })();
+
+// ── Text icons ──────────────────────────────────────────────────────────
+// The icon in front of a Shape Extras text (map generator pages' Text
+// Settings, shape_extras.js; Backplate Generator's text editor). An icon id
+// is a built-in one (props.py's _TEXT_ICON_ITEMS, meshes in other.blend),
+// 'no', or 'mdi:<name>' -- any Material Design Icon. Blender side, an MDI
+// icon is the scene's icon enum 'mdi' plus the name in its *Mdi string prop
+// (text_layouts._icon_id), built from the bundled MDI font
+// (text_objects.create_mdi_icon).
+var TP3D_BUILTIN_TEXT_ICONS = [
+    ['cycling', 'Cycling'], ['hiking', 'Hiking'], ['running', 'Running'], ['swimming', 'Swimming'],
+    ['skiing', 'Skiing'], ['snowboarding', 'Snowboarding'], ['kajak', 'Kayak'],
+    ['distance', 'Distance'], ['elevation', 'Elevation'], ['time', 'Time'],
+    ['speed', 'Speed'], ['date', 'Date']
+];
+var TP3D_MDI_PREFIX = 'mdi:';
+// mm per MDI px at icon scale 1: text_objects._MDI_FONT_SIZE puts MDI's
+// 20 px live area at 4.84 mm, the height of the other.blend icons.
+var TP3D_MDI_MM_PER_PX = 4.84 / 20;
+// Shown, by theme, before anything is searched -- icons that suit trail maps.
+var TP3D_MDI_RECOMMENDED = [
+    ['Top Picks', ['account-group', 'medal', 'trophy', 'clock-outline', 'calendar', 'speedometer', 'heart-pulse',
+        'elevation-decline', 'elevation-rise', 'arrow-down-bold', 'arrow-up-bold', 'timer-outline', 'pine-tree',
+        'image-filter-hdr']],
+    ['Activities', ['hiking', 'walk', 'run', 'run-fast', 'bike', 'bike-fast', 'bicycle', 'bicycle-electric',
+        'swim', 'ski', 'ski-cross-country', 'ski-water', 'snowboard', 'snowshoeing', 'kayaking', 'rowing',
+        'sail-boat', 'surfing', 'horse-human', 'horse', 'dog-side', 'paragliding', 'skateboarding', 'roller-skate']],
+    ['Nature', ['image-filter-hdr-outline', 'summit', 'terrain', 'volcano', 'island', 'beach', 'pine-tree-variant', 'forest', 'tree', 'flower', 'leaf', 'sprout', 'butterfly', 'bird', 'fish',
+        'water', 'waves', 'waterfall', 'weather-sunny', 'weather-sunset', 'weather-sunset-up', 'weather-night',
+        'weather-partly-cloudy', 'weather-snowy', 'weather-rainy', 'snowflake', 'fire', 'campfire', 'tent']],
+    ['Trail & Navigation', ['map', 'map-outline', 'map-marker', 'map-marker-outline', 'map-marker-distance',
+        'map-marker-path', 'map-marker-radius', 'map-marker-star', 'map-legend', 'compass', 'compass-outline',
+        'compass-rose', 'navigation', 'crosshairs-gps', 'routes', 'road-variant', 'sign-direction', 'sign-caution',
+        'sign-pole', 'flag', 'flag-outline', 'flag-checkered', 'flag-triangle', 'flag-variant', 'shoe-print',
+        'foot-print']],
+    ['Stats', ['calendar-check', 'chart-line', 'chart-areaspline', 'ruler', 'counter', 'lightning-bolt',
+        'thermometer']],
+    ['Achievements', ['trophy-outline', 'crown', 'podium', 'star', 'star-outline', 'heart', 'heart-outline',
+        'numeric-1-circle', 'account-heart']],
+    ['Places & Travel', ['home', 'home-variant', 'church', 'castle', 'lighthouse', 'bridge', 'city',
+        'silverware-fork-knife', 'coffee', 'beer', 'glass-wine', 'parking', 'bus', 'car', 'airplane', 'train', 'ferry',
+        'gondola']]
+];
+
+// The icon picker's saved lists of "mdi:<name>" ids, shared by every page:
+// 'favorites' (starred) and 'recent' (last picked, newest first). GET
+// /icon_<list> & POST /save_icon_<list> (picker_server.py), since each
+// picker window gets a throwaway browser profile. null until loaded.
+var tp3dIconLists = { favorites: null, recent: null };
+var tp3dIconListPromises = {};
+var TP3D_ICON_RECENT_MAX = 24;  // picker_server._ICON_LISTS; one row is shown
+
+function tp3dLoadIconList(name) {
+    if (!tp3dIconListPromises[name]) {
+        tp3dIconListPromises[name] = fetch('/icon_' + name)
+            .then(function(r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+            .then(function(ids) { tp3dIconLists[name] = Array.isArray(ids) ? ids : []; return tp3dIconLists[name]; })
+            .catch(function() { tp3dIconListPromises[name] = null; return null; });
+    }
+    return tp3dIconListPromises[name];
+}
+
+// Replaces list *name* and saves it. The page's copy stays the truth, so
+// quick changes can't be undone by an older save's answer arriving late.
+function tp3dSaveIconList(name, list) {
+    tp3dIconLists[name] = list;
+    var body = {};
+    body[name] = list;
+    fetch('/save_icon_' + name, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+    }).catch(function() {});
+}
+
+function tp3dIsIconFavorite(id) {
+    return !!tp3dIconLists.favorites && tp3dIconLists.favorites.indexOf(id) >= 0;
+}
+
+// Stars/unstars *id* (newest favorite first).
+function tp3dToggleIconFavorite(id) {
+    var list = (tp3dIconLists.favorites || []).filter(function(f) { return f !== id; });
+    if (!tp3dIsIconFavorite(id)) list.unshift(id);
+    tp3dSaveIconList('favorites', list);
+}
+
+// *id* was just picked: moves it to the front of the recent list.
+function tp3dNoteRecentIcon(id) {
+    if (!tp3dIsMdiIcon(id)) return;
+    var list = (tp3dIconLists.recent || []).filter(function(f) { return f !== id; });
+    list.unshift(id);
+    tp3dSaveIconList('recent', list.slice(0, TP3D_ICON_RECENT_MAX));
+}
+
+var tp3dMdiIcons = null;        // {rows, byName} once loaded
+var tp3dMdiIconsPromise = null;
+
+// GET /mdi_icons (picker_server.py) once; resolves to tp3dMdiIcons, or null
+// if it couldn't be loaded.
+function tp3dLoadMdiIcons() {
+    if (!tp3dMdiIconsPromise) {
+        tp3dMdiIconsPromise = fetch('/mdi_icons')
+            .then(function(r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+            .then(function(data) {
+                var rows = (data.icons || []).map(function(r) {
+                    // Space-led word lists, so ' ' + word finds a word start.
+                    return { name: r[0], path: r[2], aliases: r[3] || '',
+                             nameWords: ' ' + r[0].replace(/-/g, ' '),
+                             aliasWords: ' ' + (r[3] || '').replace(/-/g, ' '),
+                             tagWords: ' ' + (r[4] || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ') };
+                });
+                var byName = {};
+                rows.forEach(function(r) {
+                    r.aliases.split(' ').forEach(function(a) { if (a && !byName[a]) byName[a] = r; });
+                });
+                rows.forEach(function(r) { byName[r.name] = r; });  // a real name beats an alias
+                tp3dMdiIcons = { rows: rows, byName: byName, version: data.version || '' };
+                return tp3dMdiIcons;
+            })
+            .catch(function() { tp3dMdiIconsPromise = null; return null; });
+    }
+    return tp3dMdiIconsPromise;
+}
+
+function tp3dIsMdiIcon(id) {
+    return typeof id === 'string' && id.indexOf(TP3D_MDI_PREFIX) === 0;
+}
+
+function tp3dMdiIconRow(id) {
+    if (!tp3dIsMdiIcon(id) || !tp3dMdiIcons) return null;
+    return tp3dMdiIcons.byName[id.slice(TP3D_MDI_PREFIX.length).trim().toLowerCase()] || null;
+}
+
+// Button text for an icon id.
+function tp3dTextIconLabel(id) {
+    if (!id || id === 'no') return 'No Icon';
+    if (tp3dIsMdiIcon(id)) return id.slice(TP3D_MDI_PREFIX.length);
+    var b = TP3D_BUILTIN_TEXT_ICONS.filter(function(i) { return i[0] === id; })[0];
+    return b ? b[1] : id;
+}
+
+// A small inline <svg> of the icon (currentColor), or '' when there's
+// nothing to draw (no icon, MDI data not loaded yet, a built-in icon on a
+// page without text_icons.js).
+function tp3dTextIconSvg(id, cls) {
+    var attrs = ' class="' + (cls || 'tp3d-icon-glyph') + '" aria-hidden="true" focusable="false"';
+    var row = tp3dMdiIconRow(id);
+    if (row) return '<svg viewBox="0 0 24 24"' + attrs + '><path fill="currentColor" d="' + row.path + '"/></svg>';
+    var shape = typeof TP3D_TEXT_ICON_SHAPES !== 'undefined' && TP3D_TEXT_ICON_SHAPES[id];
+    if (!shape) return '';
+    var w = shape.maxx - shape.minx, h = shape.maxy - shape.miny, m = Math.max(w, h);
+    var vb = [(shape.minx + shape.maxx) / 2 - m / 2, -(shape.miny + shape.maxy) / 2 - m / 2, m, m]
+        .map(function(v) { return v.toFixed(3); }).join(' ');
+    return '<svg viewBox="' + vb + '"' + attrs + '><path fill="currentColor" transform="scale(1 -1)" d="' + shape.d + '"/></svg>';
+}
+
+// The icon as the Backplate top view (shape_extras.js) draws it: {d, minx,
+// maxx} in mm at icon scale 1, origin where text_objects.appendTextIcon
+// puts the icon's origin, plus transform(s) -- the SVG transform drawing it
+// at scale s in the view's y-down frame. null for no icon / not loaded.
+function tp3dTextIconShape(id) {
+    var row = tp3dMdiIconRow(id);
+    if (!row) {
+        var shape = typeof TP3D_TEXT_ICON_SHAPES !== 'undefined' && id && TP3D_TEXT_ICON_SHAPES[id];
+        if (!shape) return null;
+        return { d: shape.d, minx: shape.minx, maxx: shape.maxx,
+                 transform: function(s) { return 'scale(' + s.toFixed(4) + ' ' + (-s).toFixed(4) + ')'; } };
+    }
+    if (!row.bbox) {
+        // Measured once: create_mdi_icon centers the glyph on its own width,
+        // and vertically on MDI's 24 px em box (y = 12).
+        var probe = document.getElementById('tp3dIconProbe');
+        if (!probe) {
+            probe = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+            probe.id = 'tp3dIconProbe';
+            probe.setAttribute('style', 'position:absolute;width:0;height:0;visibility:hidden;pointer-events:none');
+            document.body.appendChild(probe);
+        }
+        var p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+        p.setAttribute('d', row.path);
+        probe.appendChild(p);
+        var bb = p.getBBox();
+        probe.removeChild(p);
+        row.bbox = { x: bb.x, w: bb.width };
+    }
+    var k = TP3D_MDI_MM_PER_PX, cx = row.bbox.x + row.bbox.w / 2;
+    return { d: row.path, minx: -row.bbox.w / 2 * k, maxx: row.bbox.w / 2 * k,
+             transform: function(s) { return 'scale(' + (s * k).toFixed(5) + ') translate(' + (-cx).toFixed(3) + ' -12)'; } };
+}
+
+// Icons matching *query* (every word must match the name, an alias or a
+// tag), best first: exact name, name prefix, a word of the name, of an
+// alias, of a tag, then inside a name / alias ("sport" in "passport").
+function tp3dSearchMdiIcons(query, limit) {
+    var words = String(query || '').toLowerCase().split(/[\s,\-]+/).filter(Boolean);
+    if (!tp3dMdiIcons || !words.length) return [];
+    var q = words.join('-');
+    var hits = [];
+    tp3dMdiIcons.rows.forEach(function(r) {
+        var rank = 0;
+        for (var i = 0; i < words.length; i++) {
+            var w = words[i], ws = ' ' + w;
+            var wr = r.name.indexOf(w) === 0 ? 1 : r.nameWords.indexOf(ws) >= 0 ? 2
+                : r.aliasWords.indexOf(ws) >= 0 ? 3 : r.tagWords.indexOf(ws) >= 0 ? 4
+                : r.name.indexOf(w) >= 0 ? 5 : r.aliases.indexOf(w) >= 0 ? 6 : 0;
+            if (!wr) return;
+            rank += wr;
+        }
+        if (r.name === q) rank = 0;
+        hits.push([rank, r.name.length, r]);
+    });
+    hits.sort(function(a, b) { return a[0] - b[0] || a[1] - b[1] || (a[2].name < b[2].name ? -1 : 1); });
+    return hits.slice(0, limit || 240).map(function(h) { return h[2]; });
+}
+
+// The icon picker dialog. onPick(id) gets 'no', a built-in id or
+// 'mdi:<name>'; *current* is highlighted.
+function tp3dOpenTextIconPicker(current, onPick) {
+    var modal = document.getElementById('tp3dIconPicker');
+    if (!modal) {
+        modal = document.createElement('div');
+        modal.id = 'tp3dIconPicker';
+        modal.className = 'tp3d-modal tp3d-icon-picker';
+        modal.setAttribute('role', 'dialog');
+        modal.setAttribute('aria-modal', 'true');
+        modal.setAttribute('aria-labelledby', 'tp3dIconPickerTitle');
+        modal.innerHTML = '<div class="tp3d-modal-box"><div class="modal-header">'
+            + '<span id="tp3dIconPickerTitle">Choose Icon</span>'
+            + '<button type="button" class="tp3d-modal-close-btn" aria-label="Close">✕</button></div>'
+            + '<div class="icon-picker-builtins" role="group" aria-label="Built-in icons"></div>'
+            + '<input type="search" class="icon-picker-search" placeholder="Search 7000+ icons (bike, mountain, flag…)" aria-label="Search icons">'
+            + '<div class="icon-picker-caption" aria-live="polite"></div>'
+            + '<div class="icon-picker-grid" role="group" aria-label="Material Design Icons"></div>'
+            + '<div class="icon-picker-credit">Icons: <a href="https://pictogrammers.com/library/mdi/" target="_blank" rel="noopener">Material Design Icons</a> (Apache 2.0)</div>'
+            + '</div>';
+        document.body.appendChild(modal);
+        modal.querySelector('.tp3d-modal-close-btn').addEventListener('click', function() { modal.tp3dClose(); });
+        modal.addEventListener('click', function(ev) { if (ev.target === modal) modal.tp3dClose(); });
+        modal.addEventListener('keydown', function(ev) {
+            // Kept from the page's own Escape handling (e.g. the Backplate
+            // text editor underneath would close too).
+            if (ev.key === 'Escape') { ev.stopPropagation(); modal.tp3dClose(); }
+            if (ev.key === 'Enter' && ev.target.classList.contains('icon-picker-search')) {
+                var first = modal.querySelector('.icon-picker-grid .icon-tile');
+                if (first) { ev.preventDefault(); first.click(); }
+            }
+        });
+        modal.querySelector('.icon-picker-search').addEventListener('input', function() { modal.tp3dRenderGrid(); });
+        modal.tp3dClose = function() {
+            modal.classList.remove('open');
+            if (modal.tp3dReturnFocus && modal.tp3dReturnFocus.focus) modal.tp3dReturnFocus.focus();
+        };
+    }
+    var picked = function(id) { tp3dNoteRecentIcon(id); modal.tp3dClose(); onPick(id); };
+
+    function tile(id, title, inner, extraCls) {
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.className = (extraCls || 'icon-tile') + (id === current || (id === 'no' && !current) ? ' active' : '');
+        b.title = title;
+        b.setAttribute('aria-label', title);
+        b.setAttribute('aria-pressed', b.classList.contains('active') ? 'true' : 'false');
+        b.innerHTML = inner;
+        b.addEventListener('click', function() { picked(id); });
+        return b;
+    }
+
+    var builtins = modal.querySelector('.icon-picker-builtins');
+    builtins.innerHTML = '';
+    builtins.appendChild(tile('no', 'No Icon', '<span>No Icon</span>', 'icon-chip'));
+    TP3D_BUILTIN_TEXT_ICONS.forEach(function(b) {
+        var chip = tile(b[0], b[1], tp3dTextIconSvg(b[0]), 'icon-chip');
+        var label = document.createElement('span');
+        label.textContent = b[1];
+        chip.appendChild(label);
+        builtins.appendChild(chip);
+    });
+
+    var search = modal.querySelector('.icon-picker-search');
+    var grid = modal.querySelector('.icon-picker-grid');
+    var caption = modal.querySelector('.icon-picker-caption');
+    // An MDI icon's tile plus its favorite star. *section* tells the copies
+    // of one icon apart (it can be in Favorites and Recommended at once), so
+    // the star keeps focus across the redraw a toggle causes.
+    function mdiTile(r, section) {
+        var id = TP3D_MDI_PREFIX + r.name;
+        var wrap = document.createElement('div');
+        wrap.className = 'icon-tile-wrap';
+        wrap.appendChild(tile(id, r.name,
+            '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="' + r.path + '"/></svg>'));
+        var fav = tp3dIsIconFavorite(id);
+        var star = document.createElement('button');
+        star.type = 'button';
+        star.className = 'icon-fav-btn' + (fav ? ' on' : '');
+        star.textContent = fav ? '★' : '☆';
+        star.title = (fav ? 'Remove ' : 'Add ') + r.name + (fav ? ' from favorites' : ' to favorites');
+        star.setAttribute('aria-label', star.title);
+        star.setAttribute('aria-pressed', fav ? 'true' : 'false');
+        star.dataset.id = id;
+        star.dataset.section = section;
+        star.addEventListener('click', function(ev) {
+            ev.stopPropagation();
+            tp3dToggleIconFavorite(id);
+            var scroll = grid.scrollTop;
+            modal.tp3dRenderGrid();
+            grid.scrollTop = scroll;
+            var again = grid.querySelector('.icon-fav-btn[data-section="' + section + '"][data-id="' + id + '"]');
+            if (again) again.focus();
+        });
+        wrap.appendChild(star);
+        return wrap;
+    }
+
+    function heading(text) {
+        var h = document.createElement('div');
+        h.className = 'icon-picker-heading';
+        h.textContent = text;
+        return h;
+    }
+
+    modal.tp3dRenderGrid = function() {
+        grid.innerHTML = '';
+        if (!tp3dMdiIcons) { caption.textContent = 'Loading icons…'; return; }
+        var q = search.value.trim();
+        var frag = document.createDocumentFragment();
+        var rowsOf = function(names) {
+            return names.map(function(n) { return tp3dMdiIcons.byName[n]; }).filter(Boolean);
+        };
+        if (q) {
+            var rows = tp3dSearchMdiIcons(q, 240);
+            caption.textContent = rows.length ? (rows.length >= 240 ? 'First 240 matches' : rows.length + ' match' + (rows.length === 1 ? '' : 'es'))
+                : 'No icon matches “' + q + '”';
+            rows.forEach(function(r) { frag.appendChild(mdiTile(r, 'search')); });
+        } else {
+            caption.textContent = 'Search to see all ' + tp3dMdiIcons.rows.length + ' icons — ☆ adds one to your favorites';
+            var shown = {};
+            var namesOf = function(ids) { return rowsOf((ids || []).map(function(id) { return id.slice(TP3D_MDI_PREFIX.length); })); };
+            // At most one row of recent icons: as many as the grid has columns.
+            var cols = getComputedStyle(grid).gridTemplateColumns.split(' ').filter(Boolean).length || 10;
+            var recent = namesOf(tp3dIconLists.recent).slice(0, cols);
+            var favs = namesOf(tp3dIconLists.favorites);
+            recent.concat(favs).forEach(function(r) { shown[r.name] = true; });
+            TP3D_MDI_RECOMMENDED.forEach(function(g) { g[1].forEach(function(n) { shown[n] = true; }); });
+            // The current pick, if it's in neither list.
+            var cur = tp3dMdiIconRow(current);
+            if (cur && !shown[cur.name]) {
+                frag.appendChild(heading('Current'));
+                frag.appendChild(mdiTile(cur, 'current'));
+            }
+            if (recent.length) {
+                frag.appendChild(heading('Recently Used'));
+                recent.forEach(function(r) { frag.appendChild(mdiTile(r, 'recent')); });
+            }
+            if (favs.length) {
+                frag.appendChild(heading('★ Favorites'));
+                favs.forEach(function(r) { frag.appendChild(mdiTile(r, 'fav')); });
+            }
+            TP3D_MDI_RECOMMENDED.forEach(function(g, i) {
+                frag.appendChild(heading(i === 0 ? 'Recommended — ' + g[0] : g[0]));
+                rowsOf(g[1]).forEach(function(r) { frag.appendChild(mdiTile(r, 'rec' + i)); });
+            });
+        }
+        grid.appendChild(frag);
+    };
+
+    search.value = '';
+    modal.tp3dReturnFocus = document.activeElement;
+    modal.classList.add('open');  // first, so the grid's column count is known
+    modal.tp3dRenderGrid();
+    search.focus();
+    var redraw = function() { if (modal.classList.contains('open')) modal.tp3dRenderGrid(); };
+    if (!tp3dMdiIcons) {
+        tp3dLoadMdiIcons().then(function(data) {
+            if (!data) { caption.textContent = 'Could not load the icon list.'; return; }
+            redraw();
+        });
+    }
+    ['favorites', 'recent'].forEach(function(name) {
+        if (!tp3dIconLists[name]) tp3dLoadIconList(name).then(function(ids) { if (ids && tp3dMdiIcons) redraw(); });
+    });
+}

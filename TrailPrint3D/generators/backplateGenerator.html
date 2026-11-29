@@ -280,8 +280,8 @@ __COMMON_CSS__
                     <button id="textModalClose" class="tp3d-modal-close-btn" title="Close">✕</button>
                 </div>
                 <div class="text-entry">
-                    <button type="button" id="iconBtn" class="menu-btn" aria-haspopup="listbox" title="Icon in front of the text">
-                        <span id="iconBtnLabel">No Icon</span><span class="menu-caret" aria-hidden="true">▾</span>
+                    <button type="button" id="iconBtn" class="menu-btn tp3d-icon-btn" aria-haspopup="dialog" title="Icon in front of the text">
+                        <span id="iconBtnGlyph" style="display: contents"></span><span id="iconBtnLabel" class="tp3d-icon-name">No Icon</span><span class="menu-caret" aria-hidden="true">▾</span>
                     </button>
                     <div class="text-input-wrap">
                         <input type="text" id="textValue" maxlength="60" placeholder="e.g. Berlin Marathon 2026" aria-label="Text">
@@ -332,12 +332,6 @@ __COMMON_CSS__
             SQUARE: ['NONE', 'OUTER_EDGE', 'FRONT_FACE'],
         };
         const LAYOUT_LABELS = { NONE: 'None', OUTER_EDGE: 'Outer Edge', FRONT_FACE: 'Front Face', CURVED: 'Curved' };
-        // Same list as shape_extras.js / props.py's _TEXT_ICON_ITEMS; every
-        // text field (title and text 1-7) accepts every icon.
-        const ICONS = [['cycling', 'Cycling'], ['hiking', 'Hiking'], ['running', 'Running'], ['swimming', 'Swimming'],
-            ['skiing', 'Skiing'], ['snowboarding', 'Snowboarding'], ['kajak', 'Kayak'],
-            ['distance', 'Distance'], ['elevation', 'Elevation'], ['time', 'Time'],
-            ['speed', 'Speed'], ['date', 'Date'], ['no', 'No Icon']];
 
         let shape = 'HEXAGON';
         let textLayout = 'OUTER_EDGE';
@@ -772,27 +766,26 @@ __COMMON_CSS__
         });
 
         // ── Icon picker ────────────────────────────────────────────────
+        // picker_ui.js's shared picker: 'no', a built-in icon or
+        // 'mdi:<name>' (any Material Design Icon) -- sent as the text's
+        // icon, backplate._sanitize_text checks it.
         let editingIcon = 'no';
-        function iconList() {
-            return ICONS;
-        }
 
         function renderIconBtn() {
-            const btn = document.getElementById('iconBtn');
-            const ic = iconList(editingField).find(function(i) { return i[0] === editingIcon; });
-            document.getElementById('iconBtnLabel').textContent = PREMIUM ? (ic ? ic[1] : 'No Icon') : '🔒 Icon';
-            btn.disabled = !PREMIUM;
-            btn.title = PREMIUM ? 'Icon in front of the text' : 'Text icons are a Premium feature';
+            document.getElementById('iconBtnGlyph').innerHTML = tp3dTextIconSvg(editingIcon);
+            document.getElementById('iconBtnLabel').textContent = tp3dTextIconLabel(editingIcon);
+            if (tp3dIsMdiIcon(editingIcon) && !tp3dMdiIcons) {
+                tp3dLoadMdiIcons().then(function(data) { if (data) renderIconBtn(); });
+            }
         }
 
         document.getElementById('iconBtn').addEventListener('click', function() {
-            const list = iconList(editingField);
-            openPopMenu(this, list.map(function(ic) { return { label: ic[1], active: ic[0] === editingIcon }; }),
-                function(i) {
-                    editingIcon = list[i][0];
-                    renderIconBtn();
-                    readTextEditor();
-                });
+            closePopMenu();
+            tp3dOpenTextIconPicker(editingIcon, function(id) {
+                editingIcon = id;
+                renderIconBtn();
+                readTextEditor();
+            });
         });
 
         // ── Codes ──────────────────────────────────────────────────────
@@ -825,7 +818,7 @@ __COMMON_CSS__
             const spot = textSpots.find(function(s) { return s.field === field; });
             document.getElementById('textModalTitle').textContent = spot ? spot.label : 'Text';
             document.getElementById('textValue').value = spec.text || '';
-            editingIcon = PREMIUM ? (spec.icon || 'no') : 'no';
+            editingIcon = spec.icon || 'no';
             renderIconBtn();
             closePopMenu();
             const size = (field === 'titlefield' && readParams().textSizeTitle) || readParams().textSize;
@@ -846,7 +839,7 @@ __COMMON_CSS__
             if (!editingField) return;
             const text = document.getElementById('textValue').value;
             if (text.trim()) {
-                texts[editingField] = { text: text, icon: PREMIUM ? editingIcon : 'no' };
+                texts[editingField] = { text: text, icon: editingIcon };
             } else {
                 delete texts[editingField];
             }

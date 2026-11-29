@@ -467,17 +467,13 @@ def _draw_shape_extras(box, props):
         row.prop(props, "textSizeTitle")
         row.prop(props, "textSize")
 
-        premium = temp.PREMIUMVERSION
         row = box.row(align=True)
         row.label(text=_("Text Fields (Counter-Clockwise)"))
         row.label(text="", icon="RECOVER_LAST")
         col = box.column(align=True)
         for text_prop in fields_for_layout(props.textLayout, props.shape):
             split = col.split(factor=0.4, align=True)
-            if premium:
-                split.prop(props, _PROP_TO_ICON[text_prop], text="")
-            else:
-                split.operator("tp3d.terrain_dummy", text=_("Icon"), icon="LOCKED")
+            split.prop(props, _PROP_TO_ICON[text_prop], text="")
             split.prop(props, text_prop, text="")
 
     def _draw_handle_group(extras, props):

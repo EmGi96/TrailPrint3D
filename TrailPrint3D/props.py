@@ -58,6 +58,9 @@ _STAT_ICONS = [
 ]
 
 
+MDI_ICON = "mdi"
+
+
 def _icon_items(numbered_first: list) -> list[tuple]:
     """Enum items listing every icon (sports, stats, 'no'). Blender saves an
     enum as its number, so the numbers keep the order the prop originally had
@@ -66,7 +69,13 @@ def _icon_items(numbered_first: list) -> list[tuple]:
     rest = _STAT_ICONS if numbered_first is _SPORT_ICONS else _SPORT_ICONS
     numbers = {ident: i for i, (ident, _name) in enumerate(numbered_first + [("no", "")] + rest)}
     return [(ident, name, "", 'NONE', numbers[ident])
-            for ident, name in _SPORT_ICONS + _STAT_ICONS + [("no", _("No Icon"))]]
+            for ident, name in _SPORT_ICONS + _STAT_ICONS + [("no", _("No Icon"))]] + [
+        # The Material Design Icon named by the field's *Mdi string prop
+        # (titleIconMdi, iconText1Mdi, ...), picked in a generator page.
+        # Numbered apart from the rest so new built-in icons can't collide.
+        (MDI_ICON, _("Custom Icon"), _("Material Design Icon chosen in a generator page"),
+         'NONE', 100),
+    ]
 
 
 _TITLE_ICON_ITEMS = _icon_items(_SPORT_ICONS)
@@ -1028,6 +1037,16 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
         items=_TEXT_ICON_ITEMS,
         default="no",
     )  # type: ignore
+    # Material Design Icon names (e.g. "bike") the fields use while their
+    # icon enum above is "mdi" -- set from the generator pages' icon picker.
+    titleIconMdi: StringProperty(name=_("Title Icon Name"), default="")  # type: ignore
+    iconText1Mdi: StringProperty(name=_("Text 1 Icon Name"), default="")  # type: ignore
+    iconText2Mdi: StringProperty(name=_("Text 2 Icon Name"), default="")  # type: ignore
+    iconText3Mdi: StringProperty(name=_("Text 3 Icon Name"), default="")  # type: ignore
+    iconText4Mdi: StringProperty(name=_("Text 4 Icon Name"), default="")  # type: ignore
+    iconText5Mdi: StringProperty(name=_("Text 5 Icon Name"), default="")  # type: ignore
+    iconText6Mdi: StringProperty(name=_("Text 6 Icon Name"), default="")  # type: ignore
+    iconText7Mdi: StringProperty(name=_("Text 7 Icon Name"), default="")  # type: ignore
     svg_path: StringProperty(
         name="",
         description=_tip("Select a .SVG file"),

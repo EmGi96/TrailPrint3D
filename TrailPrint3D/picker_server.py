@@ -1111,6 +1111,9 @@ _SHAPE_EXTRAS_JS_PATH = _ASSETS_DIR / 'shape_extras.js'
 # Generated icon outlines (generate_text_icons.py) the Backplate top view in
 # shape_extras.js draws -- served as part of __SHAPE_EXTRAS_JS__.
 _TEXT_ICONS_JS_PATH = _ASSETS_DIR / 'text_icons.js'
+# Every Material Design Icon (generate_mdi_icons.py) for the pages' icon
+# picker (picker_ui.js) -- GET /mdi_icons, fetched only once a page needs it.
+_MDI_ICONS_JSON_PATH = _ASSETS_DIR / 'mdi' / 'mdi_icons.json'
 _HISTORY_PANEL_JS_PATH = _ASSETS_DIR / 'history_panel.js'
 _TUTORIAL_JS_PATH = _ASSETS_DIR / 'tutorial.js'
 _MAP_TUTORIALS_JS_PATH = _ASSETS_DIR / 'map_tutorials.js'
@@ -1221,6 +1224,47 @@ def _write_history(path: pathlib.Path, entries: list) -> None:
 
 
 _TUTORIAL_PROGRESS_PATH = pathlib.Path(const.tutorial_progress_path)
+_ICON_FAVORITES_PATH = pathlib.Path(const.icon_favorites_path)
+_ICON_RECENT_PATH = pathlib.Path(const.icon_recent_path)
+_ICON_ID_RE = re.compile(r'mdi:[a-z0-9][a-z0-9-]{0,79}')
+# The icon picker's (picker_ui.js) saved lists, shared by every picker page:
+# list name -> (module global holding its file, most ids kept). GET
+# /icon_<name> reads one, POST /save_icon_<name> ({<name>: [...]}) replaces it.
+_ICON_LISTS = {
+    'favorites': ('_ICON_FAVORITES_PATH', 500),  # starred icons
+    'recent': ('_ICON_RECENT_PATH', 24),         # last picked, newest first
+}
+
+
+def _clean_icon_list(ids, limit) -> list:
+    """*ids* as a list of unique "mdi:<name>" ids (anything else dropped),
+    in order, at most *limit*."""
+    out = []
+    for icon_id in ids if isinstance(ids, list) else []:
+        if isinstance(icon_id, str) and _ICON_ID_RE.fullmatch(icon_id) and icon_id not in out:
+            out.append(icon_id)
+    return out[:limit]
+
+
+def _read_icon_list(name) -> list:
+    path_global, limit = _ICON_LISTS[name]
+    try:
+        data = json.loads(globals()[path_global].read_text(encoding='utf-8'))
+    except (OSError, json.JSONDecodeError):
+        return []
+    return _clean_icon_list(data, limit)
+
+
+def _write_icon_list(name, ids) -> list:
+    path_global, limit = _ICON_LISTS[name]
+    path = globals()[path_global]
+    cleaned = _clean_icon_list(ids, limit)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(cleaned), encoding='utf-8')
+    except OSError as e:
+        print(f"[TP3D picker] Failed to write icon {name} {path}: {e}")
+    return cleaned
 
 # Sample files bundled with the addon (e.g. sample GPX tracks for tutorials),
 # served read-only by GET /get_sample_file?name=<file name>.
@@ -1743,6 +1787,20 @@ class _Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
+        if self.path == '/mdi_icons':
+            try:
+                body = _MDI_ICONS_JSON_PATH.read_bytes()
+            except OSError:
+                self.send_response(404)
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(body)))
+            self.send_header('Cache-Control', 'max-age=3600')
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if self.path.startswith('/font_file'):
             # The font file itself, so a page can draw text in the font
             # Blender will use (shape_extras.js's Backplate top view). An
@@ -1941,6 +1999,14 @@ class _Handler(BaseHTTPRequestHandler):
             return
         if self.path == '/get_page_defaults':
             body = json.dumps(_read_page_defaults(self.defaults_path)).encode('utf-8')
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if self.path.startswith('/icon_') and self.path[len('/icon_'):] in _ICON_LISTS:
+            body = json.dumps(_read_icon_list(self.path[len('/icon_'):])).encode('utf-8')
             self.send_response(200)
             self.send_header('Content-Type', 'application/json')
             self.send_header('Content-Length', str(len(body)))
@@ -2399,6 +2465,24 @@ class _Handler(BaseHTTPRequestHandler):
                 entries = None
             saved = (_write_page_defaults(self.defaults_path, entries) if isinstance(entries, list)
                      else _read_page_defaults(self.defaults_path))
+            resp = json.dumps(saved).encode('utf-8')
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(resp)))
+            self.end_headers()
+            self.wfile.write(resp)
+            return
+        if self.path.startswith('/save_icon_') and self.path[len('/save_icon_'):] in _ICON_LISTS:
+            # One of the icon picker's whole lists ({'favorites': [...]} /
+            # {'recent': [...]}); answers with what was actually saved.
+            list_name = self.path[len('/save_icon_'):]
+            length = int(self.headers.get('Content-Length', 0))
+            body = self.rfile.read(length)
+            try:
+                ids = json.loads(body).get(list_name)
+            except (json.JSONDecodeError, AttributeError):
+                ids = None
+            saved = _write_icon_list(list_name, ids) if isinstance(ids, list) else _read_icon_list(list_name)
             resp = json.dumps(saved).encode('utf-8')
             self.send_response(200)
             self.send_header('Content-Type', 'application/json')
