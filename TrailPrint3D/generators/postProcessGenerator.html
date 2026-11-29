@@ -1482,10 +1482,6 @@ __COMMON_CSS__
             input.addEventListener('keydown', function(e) { if (e.key === 'Enter') input.blur(); });
         }
 
-        function segValue(segEl, attr) {
-            const a = segEl.querySelector('.element-mode-btn.active');
-            return a ? a.dataset[attr] : null;
-        }
         function setSeg(segEl, attr, value) {
             segEl.querySelectorAll('.element-mode-btn').forEach(function(b) { b.classList.toggle('active', b.dataset[attr] === value); });
         }

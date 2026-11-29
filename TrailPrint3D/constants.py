@@ -18,7 +18,6 @@ from bpy.app.translations import (
 
 ADDON_NAME = "TrailPrint3D"
 ADDON_VERSION = (4, 0, 1)
-required_blender_version = (5, 1, 0)
 
 GENERATION_SNAPSHOT_PROPERTY = "_tp3d_generation_snapshot"
 GENERATION_SNAPSHOT_VERSION = 1
@@ -93,8 +92,6 @@ def __getattr__(name):
         ) % (__name__, name)
         raise AttributeError(msg) from None
 
-
-BUILDINGS_MIN_PRINT_MM = 0.15  # PRINTED footprint
 
 # -- Texture Constants --
 _KIND_MATERIAL_NAME = {

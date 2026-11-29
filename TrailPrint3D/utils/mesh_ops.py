@@ -4,7 +4,7 @@ import time
 import bmesh  # type: ignore
 import bpy  # type: ignore
 from bpy.app.translations import pgettext_iface as _  # type: ignore
-from mathutils import Matrix, Vector, bvhtree  # type: ignore
+from mathutils import Matrix, Vector  # type: ignore
 
 
 class TP3D_MeshSelectionError(Exception):
@@ -22,33 +22,6 @@ def applyModifier(obj, modifier):
     obj.modifiers.remove(modifier)
 
     bpy.data.meshes.remove(old_mesh)
-
-
-def dilate_copy(obj, distance, name_suffix="_dilated"):
-    """Return a new object -- a copy of ``obj`` pushed outward along vertex
-    normals by ``distance``. Used as a slightly-oversized throwaway cutter so
-    a boolean subtraction leaves clearance instead of an exact-fit recess
-    (e.g. roads' cutout tolerance). Returns ``obj`` itself if distance <= 0.
-    """
-    if distance <= 0:
-        return obj
-    dup = obj.copy()
-    dup.data = obj.data.copy()
-    dup.name = obj.name + name_suffix
-    if obj.users_collection:
-        for coll in obj.users_collection:
-            coll.objects.link(dup)
-    else:
-        bpy.context.collection.objects.link(dup)
-    bm = bmesh.new()
-    bm.from_mesh(dup.data)
-    bm.normal_update()
-    for v in bm.verts:
-        v.co += v.normal * distance
-    bm.to_mesh(dup.data)
-    bm.free()
-    dup.data.update()
-    return dup
 
 
 def recalculateNormals(obj, ins=False):
@@ -106,33 +79,6 @@ def selectBottomFaces(obj):
     bmesh.update_edit_mesh(obj.data, loop_triangles=False)
 
 
-def selectBottomFacesByZ(obj, tolerance=0.01):
-    bpy.ops.object.select_all(action="DESELECT")
-    obj.select_set(True)
-    bpy.context.view_layer.objects.active = obj
-
-    bpy.ops.object.mode_set(mode="OBJECT")
-    bottom_z = min(v.co.z for v in obj.data.vertices)
-
-    bpy.ops.object.mode_set(mode="EDIT")
-    bpy.ops.mesh.select_mode(type="VERT")
-    bm = bmesh.from_edit_mesh(obj.data)
-    bm.verts.ensure_lookup_table()
-    for v in bm.verts:
-        v.select = abs(v.co.z - bottom_z) <= tolerance
-    bmesh.update_edit_mesh(obj.data)
-
-
-def getBottomFacesArea(obj):
-    if obj is None or obj.type != "MESH":
-        return 0.0
-    bm = bmesh.new()
-    bm.from_mesh(obj.data)
-    area = sum(f.calc_area() for f in bm.faces if f.normal.normalized().z < -0.95)
-    bm.free()
-    return area
-
-
 def selectTopFaces(obj):
     if obj is None or obj.type != "MESH":
         raise TP3D_MeshSelectionError(_("Please select a mesh object."))
@@ -155,64 +101,6 @@ def selectTopFaces(obj):
 
     # Update the mesh
     bmesh.update_edit_mesh(obj.data, loop_triangles=False)
-
-
-def extrude_plane(obj, value=1.0, bydistance=True):
-
-    # bydistance = True: Extrudes by value
-    # bydistance = False: Extrudes and sets all vertices to the value
-
-    # Ensure we are working on a mesh
-    if obj.type != "MESH":
-        print("Not a mesh object.")
-        return
-
-    # Get mesh data and make an editable BMesh copy
-    mesh = obj.data
-    bm = bmesh.new()
-    bm.from_mesh(mesh)
-
-    # Select all faces (or you could select specific ones)
-    for f in bm.faces:
-        f.select = True
-
-    # Perform extrusion
-    ret = bmesh.ops.extrude_face_region(bm, geom=bm.faces)
-
-    # Move the newly extruded region along its normals
-    verts_extruded = [ele for ele in ret["geom"] if isinstance(ele, bmesh.types.BMVert)]
-
-    if bydistance == True:
-        bmesh.ops.translate(bm, verts=verts_extruded, vec=(0, 0, value))
-    if bydistance == False:
-        for v in verts_extruded:
-            v.co.z = value
-
-    # Write back to mesh
-    bm.to_mesh(mesh)
-    bm.free()
-
-    mesh.update()
-    bpy.context.view_layer.update()
-
-
-def merge_by_distance(obj, distance=0.01):
-    # Make sure we're in Object Mode
-    bpy.ops.object.mode_set(mode="OBJECT")
-
-    mesh = obj.data
-    bm = bmesh.new()
-    bm.from_mesh(mesh)
-
-    # Merge
-    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=distance)
-
-    # Write back
-    bm.to_mesh(mesh)
-    bm.free()
-
-    # Update mesh
-    mesh.update()
 
 
 def merge_objects(objects, name="MergedObject"):
@@ -245,75 +133,6 @@ def merge_objects(objects, name="MergedObject"):
     joined.name = name
 
     return joined
-
-
-def removeDoubles(obj):
-
-    bpy.ops.object.select_all(action="DESELECT")
-    obj.select_set(True)
-    bpy.context.view_layer.objects.active = obj
-
-    bpy.ops.object.mode_set(mode="EDIT")
-
-    bpy.ops.mesh.select_all(action="SELECT")
-    bpy.ops.mesh.remove_doubles(threshold=0.0001)
-
-    bpy.ops.object.mode_set(mode="OBJECT")
-
-
-def delete_non_manifold(object):
-
-    bpy.ops.object.select_all(action="DESELECT")
-
-    # if the mergeobject is a Text object -> Convert it into a mesh
-    object.select_set(True)
-    bpy.context.view_layer.objects.active = object
-
-    # Make sure you're in edit mode
-    bpy.ops.object.mode_set(mode="EDIT")
-
-    # Get the active mesh
-    obj = bpy.context.edit_object
-    me = obj.data
-
-    # Access the BMesh representation
-    bm = bmesh.from_edit_mesh(me)
-
-    # Ensure the mesh has up-to-date normals and edges
-    bm.normal_update()
-
-    # Deselect everything first (optional)
-    bpy.ops.mesh.select_all(action="DESELECT")
-
-    # Select non-manifold edges
-    bpy.ops.mesh.select_non_manifold()
-
-    # (Optional) Update the mesh to reflect selection in UI
-    bmesh.update_edit_mesh(me, loop_triangles=True)
-
-    bpy.ops.mesh.delete(type="VERT")
-
-    bpy.ops.object.mode_set(mode="OBJECT")
-
-
-def delete_selected_verts(obj):
-    # Must be in Edit Mode
-    if obj.mode != "EDIT":
-        bpy.ops.object.mode_set(mode="EDIT")
-
-    # Get the BMesh representation
-    me = obj.data
-    bm = bmesh.from_edit_mesh(me)
-
-    # Gather selected vertices
-    verts_to_delete = [v for v in bm.verts if v.select]
-
-    # Use bmesh.ops to delete them
-    # context='VERTS' also deletes connected edges and faces
-    bmesh.ops.delete(bm, geom=verts_to_delete, context="VERTS")
-
-    # Update the mesh and viewport
-    bmesh.update_edit_mesh(me)
 
 
 def is_mesh_manifold(obj):
@@ -420,36 +239,6 @@ def splitCurves(obj):
     bpy.data.objects.remove(obj, do_unlink=True)
 
     return new_objects
-
-
-def point_inside(obj, point, direction=(0, 0, -1), eps=1e-6):
-    """
-    Check if a world-space point is inside a mesh object using raycasting.
-    Handles global coordinates properly.
-    """
-    if not obj or obj.type != "MESH":
-        return False
-
-    deps = bpy.context.evaluated_depsgraph_get()
-    eval_obj = obj.evaluated_get(deps)
-
-    # Build BVH in **object-local space**
-    tree = bvhtree.BVHTree.FromObject(eval_obj, deps)
-    if not tree:
-        return False
-
-    # Convert world-space point and direction into **object local space**
-    inv_mat = eval_obj.matrix_world.inverted()
-    local_point = inv_mat @ Vector(point)
-    local_dir = inv_mat.to_3x3() @ Vector(direction)
-    local_dir.normalize()
-
-    # offset slightly backward to avoid starting exactly on geometry
-    origin = local_point - local_dir * eps
-
-    hit = tree.ray_cast(origin, local_dir, 1e12)
-
-    return bool(hit and hit[0])
 
 
 def RaycastPointToMeshZ(point, mesh_obj, offset_z=1000.0):

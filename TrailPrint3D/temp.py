@@ -5,6 +5,4 @@
 
 has3mf = False
 
-defaultExportFolder = ""
-
 PREMIUMVERSION = False

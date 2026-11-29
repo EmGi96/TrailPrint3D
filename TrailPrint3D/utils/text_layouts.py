@@ -265,26 +265,6 @@ def _attach_icons(text_objs, plate_obj, active_fields):
     return icons
 
 
-def _delete_icon_bottoms(icon_obj):
-    """Delete bottom faces of an icon by Z so it sits flush on the plate."""
-    import bmesh
-
-    bpy.ops.object.select_all(action="DESELECT")
-    icon_obj.select_set(True)
-    bpy.context.view_layer.objects.active = icon_obj
-    bpy.ops.object.origin_set(type="ORIGIN_GEOMETRY", center="MEDIAN")
-
-    bm = bmesh.new()
-    bm.from_mesh(icon_obj.data)
-    if bm.verts:
-        min_z = min(v.co.z for v in bm.verts)
-        faces_to_del = [f for f in bm.faces if f.calc_center_median().z < (min_z + 0.3)]
-        bmesh.ops.delete(bm, geom=faces_to_del, context="FACES")
-        bm.to_mesh(icon_obj.data)
-    bm.free()
-    icon_obj.data.update()
-
-
 def _finalize(text_objs, icons, plate_obj, modelname):
     """Join all text + icon objects into one, name it, apply plate rotation."""
     tp3d = bpy.context.scene.tp3d

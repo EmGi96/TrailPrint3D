@@ -10,21 +10,6 @@ from mathutils import Vector  # type: ignore
 
 from .mesh_ops import recalculateNormals
 
-try:
-    from ..premium.utils_pe import textIcon  # type: ignore[import]
-except ImportError:
-
-    def textIcon(*_):
-        return None
-
-
-try:
-    from ..premium.utils_pe import add_medal_handle  # type: ignore[import]
-except ImportError:
-
-    def add_medal_handle(*_args, **_kwargs):
-        return None
-
 
 def update_text_object(obj_name, new_text):
     """Updates the text of a Blender text object."""

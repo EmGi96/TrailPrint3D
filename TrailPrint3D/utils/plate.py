@@ -11,7 +11,6 @@ import math
 
 import bmesh  # type: ignore
 import bpy  # type: ignore
-from bpy.app.translations import pgettext_iface as _  # type: ignore
 from mathutils import Vector
 from shapely import wkt
 from shapely.affinity import rotate as shp_rotate

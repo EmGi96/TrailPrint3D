@@ -47,11 +47,9 @@ _pending_advanced_settings: 'queue.Queue[tuple]' = queue.Queue()
 
 # ── COLOR STYLES ─────────────────────────────────────────────────────
 # Color-style operations from the Settings popup's Other tab (POST
-# /update_color_setting, /apply_color_style, /save_color_style,
-# /delete_color_style, see settings_modal.js). A dedicated queue because
-# apply touches several tp3d properties at once, and save/delete need the
-# helpers from ui.color_styles that aren't on the generic /update_setting
-# whitelist. Drained on the main thread via drain_pending_color_styles and
+# /update_color_setting, /apply_color_style, see settings_modal.js). A
+# dedicated queue because apply touches several tp3d properties at once,
+# which the generic /update_setting whitelist doesn't cover. Drained on the main thread via drain_pending_color_styles and
 # utils.apply_color_update. Also carries the Other tab's "Reset All Settings"
 # ({'action': 'reset'}, POST /reset_settings) -- see that handler for why.
 _pending_color_styles: 'queue.Queue[dict]' = queue.Queue()
@@ -746,10 +744,9 @@ def drain_pending_color_styles() -> list:
     Each entry is a dict like:
         {'action': 'set',    'key': 'element_color_base', 'value': '#RRGGBB'}
         {'action': 'apply',  'style': 'FOREST' or 'USER:My Palette'}
-        {'action': 'save',   'name': 'My Palette'}
-        {'action': 'delete', 'style': 'USER:My Palette'}
+        {'action': 'reset', 'done': threading.Event}
     Applied on the main thread by utils.apply_color_update, then passed to
-    finish_color_style_updates. 'save'/'delete' entries also carry a 'done'
+    finish_color_style_updates. 'reset' entries carry a 'done'
     threading.Event their POST handler is waiting on.
     """
     updates = []
@@ -2233,18 +2230,13 @@ class _Handler(BaseHTTPRequestHandler):
             self.wfile.write(b'ok')
             return
         # ── COLOR STYLES ─────────────────────────────────────────────
-        if self.path in ('/update_color_setting', '/apply_color_style',
-                         '/save_color_style', '/delete_color_style'):
+        if self.path in ('/update_color_setting', '/apply_color_style'):
             length = int(self.headers.get('Content-Length', 0))
             body = self.rfile.read(length)
             try:
                 data = json.loads(body) if body else {}
             except json.JSONDecodeError:
                 data = {}
-            # Save/delete change the style list the page re-fetches right
-            # after -- hold the response until the main thread has applied
-            # the change and rebuilt the snapshot (finish_color_style_updates).
-            done = threading.Event()
             if self.path == '/update_color_setting':
                 key = data.get('key')
                 value = data.get('value')
@@ -2254,16 +2246,6 @@ class _Handler(BaseHTTPRequestHandler):
                 style_id = data.get('style')
                 if style_id:
                     _pending_color_styles.put({'action': 'apply', 'style': style_id})
-            elif self.path == '/save_color_style':
-                name = data.get('name')
-                if name:
-                    _pending_color_styles.put({'action': 'save', 'name': name, 'done': done})
-                    done.wait(timeout=3)
-            elif self.path == '/delete_color_style':
-                style_id = data.get('style')
-                if style_id:
-                    _pending_color_styles.put({'action': 'delete', 'style': style_id, 'done': done})
-                    done.wait(timeout=3)
             self.send_response(200)
             self.send_header('Content-Type', 'text/plain')
             self.send_header('Content-Length', '2')

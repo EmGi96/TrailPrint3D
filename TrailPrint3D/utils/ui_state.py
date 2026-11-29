@@ -527,8 +527,7 @@ def apply_color_update(tp3d, update: dict) -> None:
     *update* is a dict like picker_server._pending_color_styles entries:
         {'action': 'set',    'key': 'element_color_base', 'value': '#RRGGBB'}
         {'action': 'apply',  'style': 'FOREST' or 'USER:My Palette'}
-        {'action': 'save',   'name': 'My Palette'}
-        {'action': 'delete', 'style': 'USER:My Palette'}
+        {'action': 'reset'}
     """
     from . import color_styles
 
@@ -554,25 +553,6 @@ def apply_color_update(tp3d, update: dict) -> None:
             return
         color_styles.set_scene_colors(tp3d, colors)
         tp3d.color_style = style_id
-    elif action == 'save':
-        name = update.get('name')
-        if not name:
-            return
-        colors = color_styles.scene_colors(tp3d)
-        try:
-            tp3d.color_style = color_styles.save_user_style(name, colors)
-        except ValueError:
-            return
-    elif action == 'delete':
-        style_id = update.get('style')
-        if not style_id:
-            return
-        try:
-            color_styles.delete_user_style(style_id)
-        except (OSError, ValueError):
-            return
-        if tp3d.color_style == style_id:
-            tp3d.color_style = color_styles.DEFAULT_STYLE
     elif action == 'reset':
         # "Reset All Settings" -- not just colors, but it rides this queue
         # because its POST handler waits for the main thread and its finish

@@ -9,7 +9,6 @@ from bpy.app.translations import pgettext as _
 from bpy.app.translations import pgettext_rpt as _rpt
 from shapely import make_valid
 
-from ...progress import WarningsOverlay as warning
 from .. import geometry2d as g2d
 from ..dataclasses import GenerationContext, GenerationError
 

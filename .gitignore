@@ -27,3 +27,5 @@ tests/.wheel_cache/
 .vscode/settings.json
 tp3d-translation-audit.ods
 *.bak
+
+out.log

@@ -9,7 +9,6 @@ from bpy.app.translations import pgettext_rpt as _rpt
 from ... import constants as const
 from ... import progress as _progress
 from ... import temp
-from ...utils.plate import _expand_outline
 from ..dataclasses import GenerationContext, GenerationError
 from ..osm import extras as _extras
 from ..terrain import _ColoringTextureResult
