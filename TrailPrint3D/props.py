@@ -950,28 +950,28 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
     )  # type: ignore
     textfield1: StringProperty(
         name="",
-        default="{length}",
+        default="",
         description=_tip(
             "Codes = | {name} | {length} | {elevation} |{date} | {speed} | {scale}"
         ),
     )  # type: ignore
     textfield2: StringProperty(
         name="",
-        default="{elevation}",
+        default="{length}",
         description=_tip(
             "Codes = | {name} | {length} | {elevation} |{date} | {speed} | {scale}"
         ),
     )  # type: ignore
     textfield3: StringProperty(
         name="",
-        default="{duration}",
+        default="{elevation}",
         description=_tip(
             "Codes = | {name} | {length} | {elevation} |{date} | {speed} | {scale}"
         ),
     )  # type: ignore
     textfield4: StringProperty(
         name="",
-        default="",
+        default="{duration}",
         description=_tip(
             "Codes = | {name} | {length} | {elevation} |{date} | {speed} | {scale}"
         ),
@@ -1005,22 +1005,22 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
     iconText1: EnumProperty(
         name=_("Text 1 Icon"),
         items=_TEXT_ICON_ITEMS,
-        default="distance",
+        default="no",
     )  # type: ignore
     iconText2: EnumProperty(
         name=_("Text 2 Icon"),
         items=_TEXT_ICON_ITEMS,
-        default="elevation",
+        default="distance",
     )  # type: ignore
     iconText3: EnumProperty(
         name=_("Text 3 Icon"),
         items=_TEXT_ICON_ITEMS,
-        default="time",
+        default="elevation",
     )  # type: ignore
     iconText4: EnumProperty(
         name=_("Text 4 Icon"),
         items=_TEXT_ICON_ITEMS,
-        default="no",
+        default="time",
     )  # type: ignore
     iconText5: EnumProperty(
         name=_("Text 5 Icon"),

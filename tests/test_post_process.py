@@ -582,6 +582,152 @@ def test_dovetails_and_bottom_mark():
     session.dispose()
 
 
+def _backplate_map(name="PlateMap", offset=(30.0, 20.0), shape="SQUARE"):
+    m = _terrain_map(name, offset=offset, shape=shape)
+    m["map_polygon_wkt"] = m["outline_wkt"]
+    m["Resolution"] = 6
+    return m
+
+
+_BACKPLATE_SETTINGS = {
+    "plateThickness": 4.0, "outerBorderSize": 20, "plateInsertValue": 1.5, "plateBevel": 0.0,
+    "textFont": "", "textSize": 5, "textSizeTitle": 0, "textPlacement": False,
+    "titlefield": "Hello", "titleIcon": "no",
+    "textfield1": "", "textfield2": "", "textfield3": "",
+}
+
+
+def test_backplate_solid_plate_apply_and_undo():
+    m = _backplate_map()
+    trail_name = _element("PlateTrail", m).name
+    trail_z = bpy.data.objects[trail_name].location.z
+    session = _session([m])
+    info = session.info(bpy.context)["maps"][0]
+    assert info["backplateReason"] is None, info["backplateReason"]
+    assert info["outlineSize"] == [100.0, 100.0], info["outlineSize"]
+    assert not info["backplate"]
+
+    result = session.apply(bpy.context, "backplate", {
+        "plateMode": "SOLID_PLATE", "textLayout": "OUTER_EDGE", "settings": _BACKPLATE_SETTINGS})
+    assert result["rebuild"] and result["messages"][0]["level"] == "INFO", _messages_text(result)
+    m = bpy.data.objects["PlateMap"]
+    plates = [o for o in bpy.context.scene.objects if o.get("Object type") == "PLATE"]
+    texts = [o for o in bpy.context.scene.objects if o.get("Object type") == "TEXT"]
+    assert len(plates) == 1 and len(texts) == 1, (plates, texts)
+    plate = plates[0]
+    assert plate["Shape"] == "SQUARE" and plate["plateMode"] == "SOLID_PLATE"
+    # Centered on the map, wider than it by the border, on the ground.
+    minx, miny, minz, maxx, maxy, _maxz = post_process._world_bounds(plate)
+    assert abs((minx + maxx) / 2 - 30.0) < 0.5 and abs((miny + maxy) / 2 - 20.0) < 0.5, (minx, maxx, miny, maxy)
+    assert maxx - minx > 110.0, maxx - minx
+    assert abs(minz) < 1e-3, minz
+    # The map (and what's on it) sits in the plate's pocket.
+    lift = 4.0 - 1.5
+    assert abs(m.location.z - lift) < 1e-4, m.location.z
+    assert abs(bpy.data.objects[trail_name].location.z - (trail_z + lift)) < 1e-4
+    assert bpy.context.scene.tp3d.plateThickness == 4.0  # the page's values became the scene's
+    info = session.info(bpy.context)["maps"][0]
+    assert info["backplate"] and info["backplateReason"] is None, info
+    assert info["backplateSettings"]["plateMode"] == "SOLID_PLATE", info["backplateSettings"]
+    assert info["backplateSettings"]["settings"]["titlefield"] == "Hello"
+    assert info["base"] == plate.name  # magnets / dovetails now go into the plate
+
+    # Applying again replaces it: new height, no text this time.
+    thicker = dict(_BACKPLATE_SETTINGS, plateThickness=6.0)
+    again = session.apply(bpy.context, "backplate", {"plateMode": "SOLID_PLATE", "textLayout": "NONE",
+                                                      "settings": thicker})
+    assert again["messages"][0]["level"] == "INFO", _messages_text(again)
+    m = bpy.data.objects["PlateMap"]
+    plates = [o for o in bpy.context.scene.objects if o.get("Object type") == "PLATE"]
+    assert len(plates) == 1 and not [o for o in bpy.context.scene.objects if o.get("Object type") == "TEXT"]
+    assert abs(post_process._world_bounds(plates[0])[2]) < 1e-3
+    assert abs(m.location.z - (6.0 - 1.5)) < 1e-4, m.location.z
+    assert abs(bpy.data.objects[trail_name].location.z - (trail_z + 6.0 - 1.5)) < 1e-4
+
+    # Nothing chosen removes it.
+    removed = session.apply(bpy.context, "backplate", {"plateMode": "NONE", "textLayout": "NONE"})
+    assert removed["messages"][0]["level"] == "INFO", _messages_text(removed)
+    m = bpy.data.objects["PlateMap"]
+    assert abs(m.location.z) < 1e-6 and not session.info(bpy.context)["maps"][0]["backplate"]
+    assert abs(bpy.data.objects[trail_name].location.z - trail_z) < 1e-6
+    assert not [o for o in bpy.context.scene.objects if o.get("Object type") == "PLATE"]
+
+    session.undo(bpy.context)  # the removal
+    session.undo(bpy.context)  # the replacement
+    m = bpy.data.objects["PlateMap"]
+    assert abs(m.location.z - (4.0 - 1.5)) < 1e-4, m.location.z
+    assert len([o for o in bpy.context.scene.objects if o.get("Object type") == "TEXT"]) == 1
+
+    result = session.undo(bpy.context)
+    assert result["rebuild"], _messages_text(result)
+    m = bpy.data.objects["PlateMap"]
+    assert abs(m.location.z) < 1e-6 and not m.get(post_process.BACKPLATE_PROP)
+    assert abs(bpy.data.objects[trail_name].location.z - trail_z) < 1e-6
+    assert not [o for o in bpy.context.scene.objects if o.get("Object type") in {"PLATE", "TEXT"}]
+    session.dispose()
+
+
+def test_backplate_codes_use_the_maps_own_trail():
+    from TrailPrint3D.utils.metadata import stamp_trail_stats
+    from TrailPrint3D.utils.text_objects import SHAPE_TEXT_CODES
+
+    tp3d = bpy.context.scene.tp3d
+    tp3d.total_length, tp3d.modelname, tp3d.sTime_str = 99.0, "Scene Trail", "9h 9m"
+    m = _backplate_map("CodeMap")
+    m["Horizontal Scale"] = 1.0
+    stamp_trail_stats(m, "Lake Loop", length=12.3456, elevation=420.0, hours=2.5, date="2026-05-01")
+    session = _session([m])
+    codes = session.info(bpy.context)["maps"][0]["textCodes"]
+    assert set(codes) == set(SHAPE_TEXT_CODES), codes
+    assert codes["{length}"] == "12.35km", codes
+    assert codes["{elevation}"] == "420.00m", codes
+    assert codes["{duration}"] == "2h 30m", codes
+    assert codes["{speed}"] == "4.94 km/h", codes
+    assert codes["{date}"] == "2026-05-01" and codes["{name}"] == "Lake Loop", codes
+    # The scene keeps the last generation's.
+    assert tp3d.total_length == 99.0 and tp3d.modelname == "Scene Trail" and tp3d.sTime_str == "9h 9m"
+
+    # A map generated without a trail: only its name, no stale trail values.
+    _clear_scene()
+    bare = _backplate_map("BareMap")
+    stamp_trail_stats(bare, "Somewhere")
+    codes = _session([bare]).info(bpy.context)["maps"][0]["textCodes"]
+    assert codes["{length}"] == "0.00km" and codes["{duration}"] == "" and codes["{name}"] == "Somewhere", codes
+
+    # An older map without stats: the scene's, as before.
+    _clear_scene()
+    old = _backplate_map("OldMap")
+    codes = _session([old]).info(bpy.context)["maps"][0]["textCodes"]
+    assert codes["{length}"] == "99.00km" and codes["{name}"] == "Scene Trail", codes
+    session.dispose()
+
+
+def test_backplate_refused_where_it_cannot_go():
+    svg = _backplate_map("SvgMap", shape="SVG")
+    session = _session([svg])
+    assert session.info(bpy.context)["maps"][0]["backplateReason"]
+    result = session.apply(bpy.context, "backplate", {"plateMode": "SOLID_PLATE", "textLayout": "NONE"})
+    assert result["messages"][0]["level"] == "WARNING", _messages_text(result)
+    session.dispose()
+
+    _clear_scene()
+    a = _backplate_map("TileA", offset=(0.0, 0.0))
+    b = _backplate_map("TileB", offset=(100.0, 0.0))
+    session = _session([a, b])
+    result = session.apply(bpy.context, "backplate", {"plateMode": "SOLID_PLATE", "textLayout": "NONE"})
+    assert "one map at a time" in _messages_text(result), _messages_text(result)
+    # Nothing chosen.
+    result = session.apply(bpy.context, "backplate", {"plateMode": "NONE", "textLayout": "NONE"}, disabled=["TileB"])
+    assert result["messages"][0]["level"] == "WARNING", _messages_text(result)
+    assert not [o for o in bpy.context.scene.objects if o.get("Object type") == "PLATE"]
+    # Outer Edge text needs a plate -- without one it's dropped, and with
+    # nothing else chosen there's nothing to build.
+    result = session.apply(bpy.context, "backplate", {"plateMode": "NONE", "textLayout": "OUTER_EDGE"},
+                           disabled=["TileB"])
+    assert result["messages"][0]["level"] == "WARNING", _messages_text(result)
+    session.dispose()
+
+
 def test_undo_stack_is_bounded():
     a = _terrain_map("TileA")
     _select([a])
@@ -1682,7 +1828,8 @@ def test_trees_placed_by_hand():
 
 
 def test_trees_refused_where_they_would_be_too_small():
-    m = _tree_map(scale_mm_per_km=20.0)  # 1:50,000
+    assert _session([_tree_map(scale_mm_per_km=20.0)]).info(bpy.context)["maps"][0]["treesReason"] is None  # 1:50,000
+    m = _tree_map("TreeMapFar", scale_mm_per_km=10.0)  # 1:100,000
     session = _session([m])
     reason = session.info(bpy.context)["maps"][0]["treesReason"]
     assert reason and "too small" in reason, reason

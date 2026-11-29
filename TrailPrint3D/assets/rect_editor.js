@@ -1467,3 +1467,44 @@ function clearSvgShapeImport() {
     updateSendState();
     saveState();
 }
+
+// Map generator pages only (map_generator.html, premium/map_generator_pe.html,
+// which also define geojsonPaths, svgShapePath, #importGeojson,
+// #importSvgShape and #clearGeojson). What's actually selected: an imported
+// GeoJSON boundary replaces the drawn shape outright (operators.py builds the
+// tile from it whenever one is loaded), otherwise the current shape -- 'svg'
+// after an SVG import.
+function tp3dSelectedShape() {
+    return (geojsonPaths && geojsonPaths.length) ? 'geojson' : currentShape;
+}
+
+// Highlights whichever of the shape buttons / Import GeoJSON / Import SVG
+// Shape is the current selection -- only one at a time, like the shape row.
+// Call whenever the shape or the GeoJSON/SVG import changes.
+function tp3dSyncShapeSelection() {
+    var sel = tp3dSelectedShape();
+    document.querySelectorAll('.shape-btn[data-shape]').forEach(function(b) {
+        b.classList.toggle('active', b.getAttribute('data-shape') === sel);
+    });
+    document.getElementById('importGeojson').classList.toggle('import-shape-active', sel === 'geojson');
+    document.getElementById('importSvgShape').classList.toggle('import-shape-active', sel === 'svg');
+}
+
+// The page's own shape-button handlers change currentShape first; this runs
+// right after them. Picking a shape drops any imported GeoJSON boundary / SVG
+// shape, since only one shape is selected at a time: the boundary would
+// otherwise keep winning over the picked shape at Send time, and the SVG
+// would stay listed in the sidebar after its outline already left the map.
+// Both clears refresh on their own (via updateStatus); clearSvgShapeImport
+// leaves currentShape alone since it's no longer 'svg'. Call once.
+function tp3dInstallShapeSelection() {
+    document.querySelectorAll('.shape-btn[data-shape]').forEach(function(btn) {
+        btn.addEventListener('click', function() {
+            setTimeout(function() {
+                if (svgShapePath && currentShape !== 'svg') clearSvgShapeImport();
+                if (geojsonPaths && geojsonPaths.length) document.getElementById('clearGeojson').click();
+                tp3dSyncShapeSelection();
+            }, 0);
+        });
+    });
+}

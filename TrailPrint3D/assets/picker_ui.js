@@ -862,7 +862,7 @@ var TP3D_GENERATOR_ICONS = (function() {
 })();
 
 // ── Text icons ──────────────────────────────────────────────────────────
-// The icon in front of a Shape Extras text (map generator pages' Text
+// The icon in front of a Shape Extras text (Post-processing page's Backplate
 // Settings, shape_extras.js; Backplate Generator's text editor). An icon id
 // is a built-in one (props.py's _TEXT_ICON_ITEMS, meshes in other.blend),
 // 'no', or 'mdi:<name>' -- any Material Design Icon. Blender side, an MDI

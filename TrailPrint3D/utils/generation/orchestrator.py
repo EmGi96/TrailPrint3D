@@ -25,6 +25,7 @@ from .output import (
     _rg_export,
     _rg_finalize_metadata,
     _rg_set_material_preview,
+    _rg_stamp_trail_stats,
 )
 from .terrain_gen import (
     _cleanup_build_area,
@@ -211,6 +212,7 @@ def runGeneration(type, locked_scale=None):
         # 0.97+: single color mode's own remesh steps span 0.95-0.97.
         overlay.update(0.97, "Finalizing", "Assigning materials…")
         _rg_assign_materials(gen)
+        _rg_stamp_trail_stats(gen)
 
         # --- Phase 17: Rasterise OSM polygons into UV texture ---
         # Not gated on elementChoice: with Map Elements off the texture still

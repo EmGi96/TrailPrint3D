@@ -225,42 +225,41 @@ def textIcon(iconString, tobj, MapObject, merge=False, scaleMo=1):
     return icon
 
 
-def replaceShapeText(textfield, textobj):
+# The Shape Extras text codes, in the order they're looked for -- only the
+# first one found in a field is filled in (replaceShapeText).
+SHAPE_TEXT_CODES = ("{length}", "{elevation}", "{duration}", "{date}", "{speed}", "{scale}", "{name}")
 
-    total_elevation = bpy.context.scene.tp3d.total_elevation
-    total_length = bpy.context.scene.tp3d.total_length
-    time_str = bpy.context.scene.tp3d.sTime_str
-    average_speed = bpy.context.scene.tp3d.average_speed
-    trail_date = bpy.context.scene.tp3d.trail_date
 
-    if "{length}" in textfield:
-        textfield = textfield.replace("{length}", f"{total_length:.2f}km")
-        update_text_object(textobj.name, textfield)
-    elif "{elevation}" in textfield:
-        textfield = textfield.replace("{elevation}", f"{total_elevation:.2f}m")
-        update_text_object(textobj.name, textfield)
-    elif "{duration}" in textfield:
-        textfield = textfield.replace("{duration}", f"{time_str}")
-        update_text_object(textobj.name, textfield)
-    elif "{date}" in textfield:
-        textfield = textfield.replace("{date}", trail_date)
-        update_text_object(textobj.name, textfield)
-    elif "{speed}" in textfield:
-        textfield = textfield.replace("{speed}", f"{average_speed:.2f} km/h")
-        update_text_object(textobj.name, textfield)
-    elif "{scale}" in textfield:
+def shape_text_value(code):
+    """What *code* stands for, from the scene's trail stats (the last
+    generated trail; a backplate on an existing map swaps that map's own in,
+    see post_process._map_scene_values)."""
+    tp3d = bpy.context.scene.tp3d
+    if code == "{length}":
+        return f"{tp3d.total_length:.2f}km"
+    if code == "{elevation}":
+        return f"{tp3d.total_elevation:.2f}m"
+    if code == "{duration}":
+        return f"{tp3d.sTime_str}"
+    if code == "{date}":
+        return tp3d.trail_date
+    if code == "{speed}":
+        return f"{tp3d.average_speed:.2f} km/h"
+    if code == "{scale}":
         from .geo import map_scale_ratio  # deferred to avoid circular import at load time
 
-        textfield = textfield.replace("{scale}", map_scale_ratio())
-        update_text_object(textobj.name, textfield)
-    elif "{name}" in textfield:
-        nm = bpy.context.scene.tp3d.modelname
-        print(f"Name: {nm}")
-        textfield = textfield.replace("{name}", f"{nm}")
-        update_text_object(textobj.name, textfield)
-    else:
-        update_text_object(textobj.name, textfield)
+        return map_scale_ratio()
+    if code == "{name}":
+        return f"{tp3d.modelname}"
+    raise KeyError(code)
 
+
+def replaceShapeText(textfield, textobj):
+    for code in SHAPE_TEXT_CODES:
+        if code in textfield:
+            textfield = textfield.replace(code, shape_text_value(code))
+            break
+    update_text_object(textobj.name, textfield)
     return textfield
 
 

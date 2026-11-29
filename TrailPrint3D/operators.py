@@ -4929,34 +4929,6 @@ class TP3D_OT_map_generator(bpy.types.Operator):
             _progress.WarningsOverlay.get().show()
 
     @staticmethod
-    def _apply_shape_extra(props, data):
-        """The picker's Plate/Shell + Text Layout dropdowns (assets/
-        shape_extras.js) -- called after props.shape is set, since both item
-        lists depend on it. Anything the shape (or current plate mode)
-        doesn't offer -- or Shell on a free build -- falls back to None, same
-        as props.plate_mode_update/text_layout_update. Setting plateMode/
-        textLayout runs those update callbacks, so cache-syncing is handled
-        there; shapeExtrasActive is inferred since the web picker has no
-        separate master toggle."""
-        from . import temp
-        from .utils.shape_capabilities import PLATE_MODES_BY_SHAPE, valid_layouts
-
-        plate_mode = data.get("plate_mode") or "NONE"
-        valid_plates = PLATE_MODES_BY_SHAPE.get(props.shape, ("NONE",))
-        if plate_mode not in valid_plates or (
-            plate_mode == "SHELL" and not temp.PREMIUMVERSION
-        ):
-            plate_mode = "NONE"
-        props.plateMode = plate_mode
-
-        text_layout = data.get("text_layout") or "NONE"
-        if text_layout not in valid_layouts(props.shape, props.plateMode):
-            text_layout = "NONE"
-        props.textLayout = text_layout
-
-        props.shapeExtrasActive = plate_mode != "NONE" or text_layout != "NONE"
-
-    @staticmethod
     def _cut_riders_to_outline(riders, cutter_obj, outline_ws):
         """INTERSECT each element/trail object with the rotated-shape cutter.
         outline_ws is the cutter's footprint in world space -- objects whose
@@ -5036,7 +5008,7 @@ class TP3D_OT_map_generator(bpy.types.Operator):
             props.file_path = saved_path
         per_file = [pts for pts in per_file if len(pts) >= 2]
         if not per_file:
-            return
+            return False
 
         length = sum(calculate_total_length(pts) for pts in per_file)
         elevation = sum(calculate_total_elevation(pts) for pts in per_file)
@@ -5047,6 +5019,7 @@ class TP3D_OT_map_generator(bpy.types.Operator):
         props.sTime_str = f"{int(hours)}h {int((hours - int(hours)) * 60)}m"
         props.average_speed = length / hours if hours > 0 else 0
         props.trail_date = calculate_date(per_file[0])
+        return True
 
     def _apply_result_body(self, context, data):
         props = context.scene.tp3d
@@ -5151,7 +5124,6 @@ class TP3D_OT_map_generator(bpy.types.Operator):
             # geojson_path, not customFilePath (that's the SVG shape's file)
             # -- Shape=GEOJSON reads geojson_path on the next sidebar Generate.
             props.geojson_path = geojson_paths[0]
-            self._apply_shape_extra(props, data)
         else:
             if data.get("shapeRotation") is not None:
                 props.shapeRotation = max(
@@ -5159,7 +5131,6 @@ class TP3D_OT_map_generator(bpy.types.Operator):
                 )
             shape_name = data.get("type", "rectangle")
             props.shape = self._TYPE_MAP.get(shape_name, "SQUARE")
-            self._apply_shape_extra(props, data)
 
             south, north = bounds["south"], bounds["north"]
             west, east = bounds["west"], bounds["east"]
@@ -5410,8 +5381,7 @@ class TP3D_OT_map_generator(bpy.types.Operator):
         blank.select_set(True)
         bpy.context.view_layer.objects.active = blank
         # Everything generated from here on (element meshes, trail pieces)
-        # sits on this tile -- the Shape Extras step below lifts it together
-        # with the map when a plate raises the map.
+        # sits on this tile -- the rotated-shape cut below trims it with the map.
         objs_before = set(bpy.data.objects)
         # skip_bottom_recess: this blank is always a fresh single tile with
         # additionalExtrusion locked to its OWN lowest point (set just
@@ -5481,7 +5451,6 @@ class TP3D_OT_map_generator(bpy.types.Operator):
 
             shape_name = data.get("type", "rectangle")
             props.shape = self._TYPE_MAP.get(shape_name, "SQUARE")
-            self._apply_shape_extra(props, data)
 
             south, north = bounds["south"], bounds["north"]
             west, east = bounds["west"], bounds["east"]
@@ -5541,28 +5510,25 @@ class TP3D_OT_map_generator(bpy.types.Operator):
                 "square": "SQUARE",
             }.get(shape_name, "SQUARE")
 
-        # Shape Extras (text/plate/shell) -- only now, once the tile has its
-        # final outline (see _rtg_add_shape_extras for why this can't run
-        # inside runTileGeneration the way runGeneration does it).
+        # The map's own trail stats, for the text codes ({name}, {length},
+        # ...) of a backplate added later (Post-processing page) -- see
+        # _apply_trail_stats and metadata.stamp_trail_stats.
         if tile_gen is not None:
-            overlay.update(0.98, "Shape Overlays", "Adding text and plate elements…")
-            riders = [
-                o for o in bpy.data.objects if o not in objs_before and o is not blank
-            ]
-            try:
-                tile_gen.settings.shapeRotation = requested_shape_rotation
-                if tile_gen.settings.shape.endswith(" TEXT") and gpx_paths:
-                    self._apply_trail_stats(
-                        props, gpx_paths, data.get("gpx_names") or []
-                    )
-                utils._rtg_add_shape_extras(tile_gen, blank, riders)
-            except Exception:  # noqa: BLE001 - the tile itself is done; still export it
-                import traceback
+            has_stats = False
+            if gpx_paths:
+                try:
+                    has_stats = self._apply_trail_stats(props, gpx_paths, data.get("gpx_names") or [])
+                except Exception:  # noqa: BLE001 - best-effort stats; the map is done, still export it
+                    import traceback
 
-                traceback.print_exc()
-                _progress.WarningsOverlay.add_warning(
-                    _rpt("Shape Extras failed, check console for details"), "error"
+                    traceback.print_exc()
+            if has_stats:
+                utils.stamp_trail_stats(
+                    blank, props.modelname, length=props.total_length,
+                    elevation=props.total_elevation, hours=props.total_time, date=props.trail_date,
                 )
+            else:
+                utils.stamp_trail_stats(blank, props.modelname)
 
         # The map picker always produces a single, finished map tile (never
         # a multi-tile result awaiting manual arrangement/export like the

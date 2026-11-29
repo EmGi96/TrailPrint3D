@@ -125,6 +125,25 @@ def _rg_assign_materials(gen: GenerationContext):
     _rg_assign_extra_materials(gen)
 
 
+def _rg_stamp_trail_stats(gen: GenerationContext):
+    """The map's own trail stats (metadata.TRAIL_STATS_PROP), from this
+    run's GPX -- gen.runtime.gpx_stats, which the scene's copy isn't always
+    updated from (input._rg_compute_trail_stats skips a trail without
+    timestamps)."""
+    from ..metadata import stamp_trail_stats  # deferred to avoid circular import at load time
+
+    if gen.runtime.mapObject is None:
+        return
+    if "stats" not in gen.settings.flags:
+        stamp_trail_stats(gen.runtime.mapObject, gen.settings.modelname)
+        return
+    stats = gen.runtime.gpx_stats
+    stamp_trail_stats(
+        gen.runtime.mapObject, gen.settings.modelname,
+        length=stats.length, elevation=stats.elevation, hours=stats.time or 0.0, date=stats.date,
+    )
+
+
 def _rg_assign_extra_materials(gen: GenerationContext):
     """Metadata + materials for the shape-extra objects (text, plate, shell).
     Split out of _rg_assign_materials so the map generator, which only adds

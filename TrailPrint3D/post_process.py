@@ -9,7 +9,9 @@ The page works on maps that already exist in the scene -- the selected maps,
 or else the last generated one (tp3d.currentMap). Jigsaw and sliding puzzle
 pieces never count. Every tool the sidebar's Post-Process section offers
 (Color by Height, Contour Lines, Magnet Holes, Dovetails, Bottom Mark,
-Text / SVG import, 2D Heightmap) can be applied from the page; each Apply
+Text / SVG import, 2D Heightmap) -- plus the Backplate (the Shape Extras
+plate / shell / text, built around the finished map) -- can be applied from
+the page; each Apply
 changes the real objects right away and re-sends the scene as GLB for the
 page's 3D viewer.
 
@@ -26,8 +28,11 @@ operators.TP3D_OT_post_process_generator.modal().
 import inspect
 import json
 import math
+import os
 import struct
 import time
+from contextlib import contextmanager
+from types import SimpleNamespace
 
 import bpy  # type: ignore
 import numpy as np
@@ -53,14 +58,38 @@ _FALLBACK_SRGB = (200, 200, 200)
 # STL / OBJ (one color).
 EXPORT_FORMATS = ("3mf", "stl", "obj")
 
-# Trees: real-world sized, so only maps at 1:10,000 or closer -- a 10 m wide
-# tree prints 1 mm wide there; any smaller and it's a speck, not a tree.
-TREE_MIN_MM_PER_M = 0.1
+# Trees: real-world sized, so only maps at 1:50,000 or closer -- a 40 m wide
+# crown prints 0.8 mm wide there; any smaller and it's a speck, not a tree.
+TREE_MIN_MM_PER_M = 0.02
 # A tree narrower than this (two 0.4 mm nozzle lines) can't print as one.
 TREE_MIN_PRINT_MM = 0.8
 # Upper bound per Apply -- each tree is ~25 vertices.
 MAX_TREES = 30000
 TREE_SHAPES = ("pine", "round", "mixed")
+
+# Backplate (the Shape Extras: plate / shell, text layout, medal handle) goes
+# around these map shapes only -- the regular outlines its builders are made
+# for. An imported GeoJSON / SVG outline is often concave, which the Shell
+# can't follow.
+BACKPLATE_SHAPES = {"SQUARE", "HEXAGON", "OCTAGON", "CIRCLE"}
+# Set on a map once it has its backplate (an On Map text adds no plate that
+# base_object could find).
+BACKPLATE_PROP = "Backplate"
+# Also on the map: how far the backplate lifted it (mm) and the choices it
+# was built with (JSON, post_process.backplate_settings) -- so a new Apply
+# can replace it.
+BACKPLATE_LIFT_PROP = "BackplateLift"
+BACKPLATE_SETTINGS_PROP = "BackplateSettings"
+# The scene settings the Backplate popup (assets/shape_extras.js) sends with
+# its Apply, set through ui_state.apply_setting_update (same keys, same
+# whitelist as the generator pages' /update_setting).
+_TEXT_FIELD_KEYS = ("titlefield",) + tuple(f"textfield{i}" for i in range(1, 8))
+_ICON_KEYS = ("titleIcon",) + tuple(f"iconText{i}" for i in range(1, 8))
+BACKPLATE_SETTING_KEYS = (
+    "plateThickness", "outerBorderSize", "plateInsertValue", "plateBevel",
+    "shellWallThickness", "handleStyle", "textFont", "textSize", "textSizeTitle",
+    "textPlacement",
+) + _TEXT_FIELD_KEYS + _ICON_KEYS + tuple(k + "Mdi" for k in _ICON_KEYS)
 
 
 # ── Which maps the page works on ─────────────────────────────────────────
@@ -774,11 +803,161 @@ def map_palette(map_obj, companions):
     return colors
 
 
+def backplate_parts(map_obj, companions):
+    """The backplate around *map_obj* -- its plate / shell and the Shape
+    Extras text (only those get Object type TEXT) -- whether this page's
+    Backplate tool or the map's generation built it."""
+    return [o for o in companions
+            if o.type in {"MESH", "CURVE", "FONT"} and o.get("Object type") in {"PLATE", "SHELL", "TEXT"}
+            and tile_of(o, [map_obj], companions) == map_obj.name]
+
+
+def _backplate_lift(map_obj, parts):
+    """How far the backplate raised the map: recorded by the Backplate tool,
+    else (built during generation) what that plate / shell raises a map by
+    (elements._rg_create_text_and_overlays)."""
+    if BACKPLATE_LIFT_PROP in map_obj:
+        return float(map_obj[BACKPLATE_LIFT_PROP])
+    for part in parts:
+        if part.get("Object type") == "PLATE":
+            return float(part.get("plateThickness", 0.0)) - float(part.get("plateInsertValue", 0.0))
+        if part.get("Object type") == "SHELL":
+            return float(part.get("floorThickness", 0.0))
+    return 0.0
+
+
+def _remove_backplate(map_obj, companions, parts, messages):
+    """Take the backplate *parts* away and lower the map and everything on it
+    back down. Returns the companions left."""
+    lift = _backplate_lift(map_obj, parts)
+    if any(p.get("MagnetHoles") or p.get("Dovetail") for p in parts):
+        messages.append({"level": "WARNING", "text": _rpt(
+            "The old backplate's magnet holes / dovetails went with it. Add them again if you need them.")})
+    gone = {p.as_pointer() for p in parts}
+    rest = [o for o in companions if o.as_pointer() not in gone]
+    for part in parts:
+        _remove_object(part)
+    if lift:
+        for obj in [map_obj] + rest:
+            obj.location.z -= lift
+    for key in (BACKPLATE_PROP, BACKPLATE_LIFT_PROP, BACKPLATE_SETTINGS_PROP):
+        if key in map_obj:
+            del map_obj[key]
+    return rest
+
+
+def backplate_settings(map_obj):
+    """The choices the Backplate tool last applied to *map_obj*, or None."""
+    try:
+        data = json.loads(map_obj.get(BACKPLATE_SETTINGS_PROP) or "null")
+    except (TypeError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def backplate_ineligible_reason(map_obj, companions):
+    """Why the Backplate tool can't go around *map_obj*, or None. A map that
+    already has one can: Apply replaces it."""
+    if map_obj.get("Shape") not in BACKPLATE_SHAPES:
+        return _rpt("A backplate needs a Rectangle, Square, Hexagon, Octagon or Circle map")
+    if backplate_outline_size(map_obj) is None:
+        return _rpt("This map has no stored outline. Generate it again to add a backplate.")
+    return None
+
+
+def backplate_outline_size(map_obj):
+    """[width, height] (mm) of the map's outline before its shape rotation --
+    what the Backplate popup's top view draws -- or None without one."""
+    from shapely import wkt
+    from shapely.errors import ShapelyError
+
+    try:
+        minx, miny, maxx, maxy = wkt.loads(map_obj["map_polygon_wkt"]).bounds
+    except (KeyError, TypeError, ValueError, ShapelyError):
+        return None
+    if maxx - minx <= 0 or maxy - miny <= 0:
+        return None
+    return [maxx - minx, maxy - miny]
+
+
+def _trail_stat_values(map_obj):
+    """The scene's trail-stat properties (what the text codes read,
+    text_objects.shape_text_value) set to *map_obj*'s own trail
+    (metadata.TRAIL_STATS_PROP) -- {} for an older map without them, which
+    keeps the scene's."""
+    from .utils.metadata import read_trail_stats
+
+    stats = read_trail_stats(map_obj)
+    if stats is None:
+        return {}
+    values = {"modelname": str(stats.get("name") or "")}
+    hours = float(stats.get("hours") or 0.0)
+    length = float(stats.get("length") or 0.0)
+    values.update(
+        total_length=length,
+        total_elevation=float(stats.get("elevation") or 0.0),
+        total_time=hours,
+        sTime_str=f"{int(hours)}h {int((hours - int(hours)) * 60)}m" if "length" in stats else "",
+        average_speed=length / hours if hours > 0 else 0.0,
+        trail_date=str(stats.get("date") or ""),
+    )
+    return values
+
+
+def map_text_codes(context, map_obj):
+    """{code: text} -- what each Shape Extras text code turns into on a
+    backplate around *map_obj* (the Backplate popup's top view shows these)."""
+    from .utils.text_objects import SHAPE_TEXT_CODES, shape_text_value
+
+    tp3d = context.scene.tp3d
+    codes = {}
+    with _map_scene_values(tp3d, map_obj, int(map_obj.get("shapeRotation", 0) or 0)):
+        for code in SHAPE_TEXT_CODES:
+            try:
+                codes[code] = shape_text_value(code)
+            except (ValueError, ZeroDivisionError, OverflowError):  # {scale} without a usable scale
+                codes[code] = ""
+    return codes
+
+
+@contextmanager
+def _map_scene_values(tp3d, map_obj, rotation):
+    """The scene settings the Shape Extras builders read that belong to the
+    map rather than to the backplate (its size, resolution, rotation, scale
+    and trail stats -- the scene holds the last generation's), swapped in
+    for the duration of the build."""
+    values = {"shapeRotation": rotation}
+    if "objSize" in map_obj:
+        values["objSize"] = int(map_obj["objSize"])
+    if "Resolution" in map_obj:
+        values["num_subdivisions"] = int(map_obj["Resolution"])
+    if map_obj.get("Horizontal Scale"):
+        values["sScaleHor"] = float(map_obj["Horizontal Scale"])
+    # {scale} reads the map's center (as _rtg_add_shape_extras sets it).
+    values["o_centerx"] = map_obj.location.x
+    values["o_centery"] = map_obj.location.y
+    values.update(_trail_stat_values(map_obj))
+    saved = {k: getattr(tp3d, k) for k in values}
+    try:
+        for k, v in values.items():
+            setattr(tp3d, k, v)
+        yield
+    finally:
+        for k, v in saved.items():
+            try:
+                setattr(tp3d, k, v)
+            except (TypeError, ValueError) as exc:
+                print(f"[TrailPrint3D] backplate: could not restore {k}: {exc!r}")
+
+
 def map_info(context, map_obj, companions, index):
     from . import operators
 
     tp3d = context.scene.tp3d
     base = base_object(map_obj, companions)
+    # Puzzle pieces never get a backplate (no Backplate tool in puzzle mode).
+    backplate_reason = (_rpt("Not for puzzle pieces") if "PuzzleRow" in map_obj
+                        else backplate_ineligible_reason(map_obj, companions))
     minx, miny, minz, maxx, maxy, maxz = _world_bounds(map_obj)
     bminz = _world_bounds(base)[2]
     shape = base.get("Shape") or map_obj.get("Shape")
@@ -848,6 +1027,14 @@ def map_info(context, map_obj, companions, index):
         "dovetailReason": dovetail_reason,
         "dovetailSpots": [] if dovetail_reason else _dovetail_spots(base),
         "bottomMark": None if "BottomMark" not in map_obj else bool(map_obj["BottomMark"]),
+        # Backplate popup (assets/shape_extras.js): what it's drawn around.
+        "backplate": bool(backplate_parts(map_obj, companions)),
+        "backplateSettings": backplate_settings(map_obj),
+        "backplateReason": backplate_reason,
+        # The text codes' values on this map ({"{length}": "12.30km", ...}).
+        "textCodes": map_text_codes(context, map_obj) if backplate_reason is None else None,
+        "outlineSize": backplate_outline_size(map_obj),
+        "shapeRotation": int(map_obj.get("shapeRotation", 0) or 0),
     }
 
 
@@ -1269,6 +1456,7 @@ class PostProcessSession:
         "trees": "Trees",
         "snow": "Snow",
         "colors": "Colors",
+        "backplate": "Backplate",
     }
 
     def apply(self, context, action, params, disabled=()):
@@ -1479,6 +1667,128 @@ class PostProcessSession:
             obj["BottomMark"] = True
         return True
 
+    def _apply_backplate(self, context, maps, companions, params, messages):
+        """The Shape Extras (plate or shell, text layout, medal handle) around
+        a finished map -- the same builders the Map Generator used to run as
+        its last step (tile_orchestrator._rtg_add_shape_extras), so the map
+        and everything on it are lifted onto the plate the same way.
+
+        *params*: "plateMode", "textLayout" and "settings" ({key: value} for
+        BACKPLATE_SETTING_KEYS) -- those become the scene's own values, like
+        every other tool's settings here.
+
+        A map that already has a backplate (from this tool or its generation)
+        gets it replaced: the old parts go and the map is lowered back first.
+        Nothing chosen removes it."""
+        from .utils import _rtg_add_shape_extras
+        from .utils.shape_capabilities import PLATE_MODES_BY_SHAPE, valid_layouts
+        from .utils.ui_state import _SETTINGS_ROW_FIELDS, apply_setting_update
+
+        if len(maps) > 1:
+            messages.append({"level": "WARNING", "text": _rpt(
+                "A backplate goes around one map at a time. Click the other tiles "
+                "in the 3D view to switch them off.")})
+            return False
+        map_obj = maps[0]
+        reason = backplate_ineligible_reason(map_obj, companions)
+        if reason:
+            messages.append({"level": "WARNING", "text": reason})
+            return False
+        shape = map_obj["Shape"]
+        old_parts = backplate_parts(map_obj, companions)
+        plate_mode = str(params.get("plateMode") or "NONE")
+        if plate_mode not in PLATE_MODES_BY_SHAPE.get(shape, ()) or (
+            plate_mode == "SHELL" and not temp.PREMIUMVERSION
+        ):
+            plate_mode = "NONE"
+        text_layout = str(params.get("textLayout") or "NONE")
+        if text_layout not in valid_layouts(shape, plate_mode):
+            text_layout = "NONE"
+        if plate_mode == "NONE" and text_layout == "NONE" and not old_parts:
+            messages.append({"level": "WARNING", "text": _rpt(
+                "Choose a plate, a shell or a text layout first.")})
+            return False
+
+        if old_parts:
+            companions = _remove_backplate(map_obj, companions, old_parts, messages)
+            if plate_mode == "NONE" and text_layout == "NONE":
+                messages.append({"level": "INFO", "text": _rpt("Removed the backplate.")})
+                return True
+
+        tp3d = context.scene.tp3d
+        settings = params.get("settings") if isinstance(params.get("settings"), dict) else {}
+        for key in BACKPLATE_SETTING_KEYS:
+            if key in settings:
+                apply_setting_update(tp3d, key, settings[key])
+        if not temp.PREMIUMVERSION:
+            tp3d.handleStyle = "NONE"
+        # A font file that's gone would make the text builder fail.
+        if tp3d.textFont and not os.path.isfile(bpy.path.abspath(tp3d.textFont)):
+            messages.append({"level": "WARNING", "text": _rpt(
+                "The font {font} wasn't found, the default font is used.").format(font=tp3d.textFont)})
+            tp3d.textFont = ""
+
+        rotation = int(map_obj.get("shapeRotation", 0) or 0)
+        # Only the parts of the gen the Shape Extras builders read
+        # (elements._rg_create_text_and_overlays, output._rg_assign_extra_materials).
+        gen = SimpleNamespace(
+            settings=SimpleNamespace(
+                flags=frozenset(), shapeExtrasActive=True, shape=shape,
+                plateMode=plate_mode, textLayout=text_layout,
+                textPlacement=tp3d.textPlacement, outerBorderSize=tp3d.outerBorderSize,
+                plateThickness=tp3d.plateThickness, plateBevel=tp3d.plateBevel,
+                plateInsertValue=tp3d.plateInsertValue, shellWallThickness=tp3d.shellWallThickness,
+                tolerance=tp3d.tolerance, shapeRotation=rotation,
+                xTerrainOffset=0.0, yTerrainOffset=0.0,
+            ),
+            runtime=SimpleNamespace(
+                mapObject=map_obj, curveObjs=None, roadObj=None, elements=None,
+                # No pre-element terrain snapshot here: a Shell reads the map as it is.
+                shellHeightBVH=None, textObj=None, plateObj=None, shellObj=None,
+            ),
+        )
+        _select_only(context, [map_obj])
+        map_z = map_obj.location.z
+        with _map_scene_values(tp3d, map_obj, rotation):
+            # Everything else on the map (trail, elements, contour lines,
+            # trees...) is lifted with it onto the plate.
+            _rtg_add_shape_extras(gen, map_obj, riders=companions)
+
+        built = [o for o in (gen.runtime.plateObj, gen.runtime.shellObj, gen.runtime.textObj) if o is not None]
+        lift = map_obj.location.z - map_z
+        if plate_mode == "SOLID_PLATE" and gen.runtime.plateObj is None:
+            messages.append({"level": "ERROR", "text": _rpt("Could not build the plate")})
+            return False
+        if plate_mode == "SHELL" and gen.runtime.shellObj is None:
+            messages.append({"level": "ERROR", "text": _rpt("Could not build the shell")})
+            return False
+        if text_layout != "NONE" and gen.runtime.textObj is None:
+            messages.append({"level": "WARNING", "text": _rpt(
+                "No text was added: every text field of that layout is empty.")})
+        if not built:
+            return False
+        # writeMetadata stamped the scene's own shape / modes, which needn't
+        # be this map's.
+        for obj in built:
+            obj["Shape"] = shape
+            obj["plateMode"] = plate_mode
+            obj["textLayout"] = text_layout
+            obj["shapeExtrasActive"] = True
+        map_obj[BACKPLATE_PROP] = True
+        # What a later Apply needs to replace it: how far everything went up,
+        # and the choices, which the page's popup starts from.
+        map_obj[BACKPLATE_LIFT_PROP] = lift
+        map_obj[BACKPLATE_SETTINGS_PROP] = json.dumps({
+            "plateMode": plate_mode, "textLayout": text_layout,
+            "settings": {key: getattr(tp3d, _SETTINGS_ROW_FIELDS[key][0]) for key in BACKPLATE_SETTING_KEYS},
+        })
+        if gen.runtime.plateObj is not None or gen.runtime.shellObj is not None:
+            if map_obj.get("MagnetHoles") or map_obj.get("Dovetail"):
+                messages.append({"level": "WARNING", "text": _rpt(
+                    "The map's magnet holes / dovetails now sit inside the backplate. "
+                    "Undo, and add them after the backplate to get them in the plate.")})
+        return True
+
     def _placement(self, params, map_obj):
         x = float(params.get("x", map_obj.location.x))
         y = float(params.get("y", map_obj.location.y))
@@ -1607,7 +1917,7 @@ class PostProcessSession:
     @staticmethod
     def _tree_params(params):
         """(crown width m, spacing m, shape, seed) from a page request."""
-        size_m = min(max(float(params.get("size", 8.0)), 2.0), 30.0)
+        size_m = min(max(float(params.get("size", 8.0)), 2.0), 100.0)
         spacing_m = min(max(float(params.get("spacing", 10.0)), 1.0), 200.0)
         shape = params.get("shape", "mixed")
         try:
@@ -2695,7 +3005,7 @@ def settings_state(context) -> dict:
     """SETTINGS_STATE for the page: the scene's own post-process values, so
     the page starts where the sidebar is."""
     from .export import is_3mf_extension_installed
-    from .utils.ui_state import build_online_access_state
+    from .utils.ui_state import _SETTINGS_ROW_FIELDS, build_online_access_state
 
     tp3d = context.scene.tp3d
     gpx = tp3d.get("file_path", "") or ""
@@ -2723,8 +3033,14 @@ def settings_state(context) -> dict:
         "magnetMargin": tp3d.magnetMargin,
         "magnetCount": tp3d.magnetCount,
         "bottomMarkCutout": tp3d.bottomMarkCutout,
-        # Also what lets GET /font_file serve the scene's own text font.
-        "textFont": tp3d.textFont,
+        # Backplate popup (assets/shape_extras.js) -- textFont is also what
+        # lets GET /font_file serve the scene's own text font.
+        **{key: getattr(tp3d, _SETTINGS_ROW_FIELDS[key][0]) for key in BACKPLATE_SETTING_KEYS},
+        "plateMode": tp3d.plateMode,
+        "textLayout": tp3d.textLayout,
+        # The top/side views' pocket gap and map base.
+        "singleColorModeTolerance": tp3d.tolerance,
+        "minThickness": tp3d.minThickness,
         "gpxPath": bpy.path.abspath(gpx) if gpx else "",
         "addonVersion": const.ADDON_VERSION,
     }

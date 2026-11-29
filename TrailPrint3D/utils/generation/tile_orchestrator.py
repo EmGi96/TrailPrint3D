@@ -559,26 +559,6 @@ def _rtg_process_tile(
         gen.fetch.fetchThread = None
         gen.fetch.fetchResult = None
 
-    # --- Phase 3b: Snapshot the terrain for a later Shell ---
-    # runGeneration builds its shell before the elements, reading the
-    # untouched terrain surface. The map generator can only build it at the
-    # very end (_rtg_add_shape_extras), after Single/Multi Extruder Mode has
-    # cut element recesses -- with their tolerance gaps -- into the border,
-    # which would notch the shell wall. Keep a world-space BVH of the surface
-    # as it is now for build_map_shell to read instead.
-    gen.runtime.shellHeightBVH = None
-    if gen.settings.shapeExtrasActive and gen.settings.plateMode == "SHELL":
-        import bmesh  # type: ignore
-        from mathutils.bvhtree import BVHTree  # type: ignore
-
-        _bm = bmesh.new()
-        try:
-            _bm.from_mesh(zobj.data)
-            _bm.transform(zobj.matrix_world)
-            gen.runtime.shellHeightBVH = BVHTree.FromBMesh(_bm)
-        finally:
-            _bm.free()
-
     # --- Phase 4: Terrain overlay elements (water, forest, city, glacier, buildings, roads) ---
     _elem_start = base_pct + step * 0.70
     _elem_end = base_pct + step * 0.85
@@ -640,21 +620,20 @@ def _rtg_process_tile(
 
 def _rtg_add_shape_extras(gen: GenerationContext, map_obj, riders=()):
     """Add the Shape Extras (text/plate/shell, gated on gen.settings.shapeExtrasActive)
-    to an already finished map-generator tile.
+    to an already finished map -- the Post-processing page's Backplate tool
+    (post_process.PostProcessSession._apply_backplate).
 
     runGeneration builds these right after the terrain and BEFORE its
     elements, so everything after it is simply built on the map's final
-    (plate-raised) height. The map generator can't do the same: its tile
-    only gets its final outline after runTileGeneration + the imported
-    trail merge + the shapeRotation cut (operators.py), and a plate insert
-    or shell needs that final outline. So this runs last instead, and lifts
-    *riders* -- every other object generated on top of this tile (trail
-    pieces, separate element meshes) -- together with the map whenever a
-    plate raises it by plateThickness.
+    (plate-raised) height. A finished map already has everything on it, so
+    this lifts *riders* -- every other object on top of the map (trail
+    pieces, separate element meshes, contour lines...) -- together with the
+    map whenever a plate raises it by plateThickness. A Shell reads its wall
+    height from the map as it is now (elements already cut into it).
 
     The text builders (text_objects.py) place everything around the scene's
     o_centerx/o_centery plus xTerrainOffset -- runGeneration's own trail
-    center and map offset. Those are pointed at this tile's own center (and
+    center and map offset. Those are pointed at this map's own center (and
     the offset zeroed) for the duration, then restored.
     """
     if not gen.settings.shapeExtrasActive:
@@ -667,10 +646,6 @@ def _rtg_add_shape_extras(gen: GenerationContext, map_obj, riders=()):
     saved_road = gen.runtime.roadObj
     saved_elements = gen.runtime.elements
     map_z = map_obj.location.z
-    # Pre-element terrain snapshot taken by _rtg_process_tile -- the shell
-    # reads its wall height from it, same surface runGeneration's shell sees.
-    shell_height_bvh = gen.runtime.shellHeightBVH
-    gen.runtime.shellHeightBVH = None
     try:
         tp3d.o_centerx = map_obj.location.x
         tp3d.o_centery = map_obj.location.y
@@ -681,17 +656,17 @@ def _rtg_add_shape_extras(gen: GenerationContext, map_obj, riders=()):
         bpy.context.scene.cursor.location = (map_obj.location.x, map_obj.location.y, 0)
         gen.runtime.mapObject = map_obj
         # Riders are lifted below instead -- _rg_create_text_and_overlays
-        # would otherwise lift runTileGeneration's own curveObjs, road mesh
-        # and element meshes a second time (floating roads in SEM).
+        # would otherwise lift the gen's own curveObjs, road mesh and
+        # element meshes a second time (floating roads in SEM).
         gen.runtime.curveObjs = None
         gen.runtime.roadObj = None
         gen.runtime.elements = None
-        _rg_create_text_and_overlays(gen, shell_height_bvh=shell_height_bvh)
+        _rg_create_text_and_overlays(gen)
     finally:
         for k, v in saved.items():
             setattr(tp3d, k, v)
         bpy.context.scene.cursor.location = saved_cursor
-        # _rg_export still selects these for the export that follows.
+        # The caller's gen keeps its own.
         gen.runtime.curveObjs = saved_curves
         gen.runtime.roadObj = saved_road
         gen.runtime.elements = saved_elements

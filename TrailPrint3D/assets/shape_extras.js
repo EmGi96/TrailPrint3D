@@ -1,47 +1,46 @@
-// Shape Extras (Plate/Shell + Text Layout + medal handle), shared by the map
-// generator pages (map_generator.html, premium/map_generator_pe.html): a
-// "Backplate" button in the sidebar opens a popup with the settings and a 2D
-// top view of the result (see tp3dBuildShapeExtrasSection). Mirrors panels.py's own "Shape Extras" box
-// and utils.shape_capabilities' PLATE_MODES_BY_SHAPE/TEXT_LAYOUTS_BY_SHAPE/
-// valid_layouts -- which extras a shape offers, and which text layouts a
-// given plate/shell mode can host, comes from those tables.
+// Backplate -- the Shape Extras (Plate/Shell + Text Layout + medal handle)
+// around a finished map, on the Post-processing page
+// (generators/postProcessGenerator.html): its Backplate tool card holds a
+// "Backplate settings" button (see tp3dBuildShapeExtrasSection) that opens a
+// popup with the settings and a 2D top/side view of the result. Mirrors
+// panels.py's own "Shape Extras" box and utils.shape_capabilities'
+// PLATE_MODES_BY_SHAPE/TEXT_LAYOUTS_BY_SHAPE/valid_layouts -- which extras a
+// shape offers, and which text layouts a given plate/shell mode can host,
+// comes from those tables.
 //
-// The two selections are page state (saved with the page's own saveState
-// snapshot and sent in the /confirm payload as 'plate_mode'/'text_layout',
-// applied Blender-side only once props.shape is set -- both item lists
-// depend on it, see operators.py's TP3D_OT_map_generator._apply_shape_extra).
-// Every popup field is a plain scene property instead, pushed live through
-// /update_setting (utils.ui_state._SETTINGS_ROW_FIELDS) and read back from
-// SETTINGS_STATE, same as the Settings popup's Map tab.
+// Nothing is sent to Blender while editing: plateMode/textLayout and every
+// popup field (kept in SETTINGS_STATE, under the scene property names of
+// utils.ui_state._SETTINGS_ROW_FIELDS) go with the tool's Apply
+// (post_process.PostProcessSession._apply_backplate), see
+// tp3dBackplateParams.
 //
-// Expects the page to define currentShape, geojsonPaths, svgShapePath, PORT,
-// SETTINGS_STATE, saveState(), clearSvgShapeImport() (rect_editor.js) and
+// Expects the page to define PORT, SETTINGS_STATE and
 // TP3D_SHAPE_EXTRAS_PREMIUM before this runs, plus an empty
-// #shapeExtrasSection, #importGeojson, #clearGeojson and #importSvgShape in
-// the sidebar. Call tp3dRefreshShapeExtras() whenever the shape or the
-// GeoJSON/SVG import changes -- it also updates which shape is highlighted.
+// #shapeExtrasSection in the tool card and these hooks:
+//   tp3dBackplateTarget() -> {shape: 'HEXAGON'|'OCTAGON'|'CIRCLE'|'SQUARE',
+//       width, height (mm, the map's outline before its rotation), rotation
+//       (deg)} for the map the backplate goes around, or null for none.
+//   tp3dBackplateChanged() -- after every change (the page saves its state).
+// Call tp3dRefreshShapeExtras() whenever the target map changes.
 
-// Keyed by the page's own data-shape values ('rectangle'/'square' both map
-// to SQUARE Blender-side, see TP3D_OT_map_generator._TYPE_MAP). An imported
-// 'svg' / 'geojson' outline (see tp3dSelectedShape) has no entry, so the
-// section hides for it: the text/plate extras are drawn for one specific
-// regular shape, and Shell (utils_pe.build_map_shell) only supports convex
-// outlines, which an imported one often isn't.
+// Keyed by the map's own Shape (post_process.BACKPLATE_SHAPES). An imported
+// GeoJSON / SVG outline has no entry, so the tool is off for it: the
+// text/plate extras are drawn for one specific regular shape, and Shell
+// (utils_pe.build_map_shell) only supports convex outlines, which an
+// imported one often isn't.
 // Mirrors utils.shape_capabilities.PLATE_MODES_BY_SHAPE.
 var PLATE_MODES_BY_SHAPE = {
-    hexagon: ['NONE', 'SOLID_PLATE', 'SHELL'],
-    octagon: ['NONE', 'SOLID_PLATE', 'SHELL'],
-    circle: ['NONE', 'SOLID_PLATE', 'SHELL'],
-    square: ['NONE', 'SOLID_PLATE', 'SHELL'],
-    rectangle: ['NONE', 'SOLID_PLATE', 'SHELL']
+    HEXAGON: ['NONE', 'SOLID_PLATE', 'SHELL'],
+    OCTAGON: ['NONE', 'SOLID_PLATE', 'SHELL'],
+    CIRCLE: ['NONE', 'SOLID_PLATE', 'SHELL'],
+    SQUARE: ['NONE', 'SOLID_PLATE', 'SHELL']
 };
 // Mirrors utils.shape_capabilities.TEXT_LAYOUTS_BY_SHAPE.
 var TEXT_LAYOUTS_BY_SHAPE = {
-    hexagon: ['NONE', 'ON_MAP', 'OUTER_EDGE', 'FRONT_FACE'],
-    octagon: ['NONE', 'OUTER_EDGE', 'FRONT_FACE'],
-    circle: ['NONE', 'CURVED'],
-    square: ['NONE', 'OUTER_EDGE', 'FRONT_FACE'],
-    rectangle: ['NONE', 'OUTER_EDGE', 'FRONT_FACE']
+    HEXAGON: ['NONE', 'ON_MAP', 'OUTER_EDGE', 'FRONT_FACE'],
+    OCTAGON: ['NONE', 'OUTER_EDGE', 'FRONT_FACE'],
+    CIRCLE: ['NONE', 'CURVED'],
+    SQUARE: ['NONE', 'OUTER_EDGE', 'FRONT_FACE']
 };
 // Mirrors utils.shape_capabilities._LAYOUTS_BY_PLATE_MODE.
 var LAYOUTS_BY_PLATE_MODE = {
@@ -104,47 +103,70 @@ function tp3dFieldIconShape(st, textProp) {
     return tp3dTextIconShape(id);
 }
 
-var plateMode = 'NONE';
-var textLayout = 'NONE';
+var plateMode = SETTINGS_STATE.plateMode || 'NONE';
+var textLayout = SETTINGS_STATE.textLayout || 'NONE';
 
-// What's actually selected: an imported GeoJSON boundary replaces the drawn
-// shape outright (operators.py builds the tile from it whenever one is
-// loaded), otherwise the current shape -- 'svg' after an SVG import.
-function tp3dSelectedShape() {
-    return (geojsonPaths && geojsonPaths.length) ? 'geojson' : currentShape;
-}
-
+// The target map's shape (PLATE_MODES_BY_SHAPE's keys), '' for none.
 function tp3dShapeExtraBase() {
-    var s = tp3dSelectedShape();
-    if (s === 'rectangle') s = 'square';
-    return String(s || '').toUpperCase();
+    var t = tp3dBackplateTarget();
+    return t ? String(t.shape || '').toUpperCase() : '';
 }
 
 // Mirrors utils.shape_capabilities.valid_layouts.
 function tp3dValidLayouts(shape, mode) {
-    var shapeLayouts = TEXT_LAYOUTS_BY_SHAPE[String(shape).toLowerCase()] || ['NONE'];
+    var shapeLayouts = TEXT_LAYOUTS_BY_SHAPE[shape] || ['NONE'];
     var allowed = LAYOUTS_BY_PLATE_MODE[mode] || LAYOUTS_BY_PLATE_MODE.NONE;
     return shapeLayouts.filter(function(layout) { return allowed[layout]; });
 }
 
-// Highlights whichever of the shape buttons / Import GeoJSON / Import SVG
-// Shape is the current selection -- only one at a time, like the shape row.
-function tp3dSyncShapeSelection() {
-    var sel = tp3dSelectedShape();
-    document.querySelectorAll('.shape-btn[data-shape]').forEach(function(b) {
-        b.classList.toggle('active', b.getAttribute('data-shape') === sel);
-    });
-    document.getElementById('importGeojson').classList.toggle('import-shape-active', sel === 'geojson');
-    document.getElementById('importSvgShape').classList.toggle('import-shape-active', sel === 'svg');
+function tp3dBackplateNotify() {
+    tp3dUpdateBackplateSummary();
+    if (typeof tp3dBackplateChanged === 'function') tp3dBackplateChanged();
 }
 
 function tp3dPushShapeSetting(key, value) {
     SETTINGS_STATE[key] = value;
     tp3dDrawBackplatePreview();
-    fetch('http://127.0.0.1:' + PORT + '/update_setting', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ key: key, value: value })
-    }).catch(function() {});
+    tp3dBackplateNotify();
+}
+
+// What the tool's Apply sends (post_process._apply_backplate): the two
+// selections plus every popup field (post_process.BACKPLATE_SETTING_KEYS).
+var BACKPLATE_SETTING_KEYS = [
+    'plateThickness', 'outerBorderSize', 'plateInsertValue', 'plateBevel', 'shellWallThickness',
+    'handleStyle', 'textFont', 'textSize', 'textSizeTitle', 'textPlacement',
+    'titlefield', 'textfield1', 'textfield2', 'textfield3', 'textfield4', 'textfield5', 'textfield6', 'textfield7',
+    'titleIcon', 'iconText1', 'iconText2', 'iconText3', 'iconText4', 'iconText5', 'iconText6', 'iconText7',
+    'titleIconMdi', 'iconText1Mdi', 'iconText2Mdi', 'iconText3Mdi', 'iconText4Mdi', 'iconText5Mdi',
+    'iconText6Mdi', 'iconText7Mdi'
+];
+function tp3dBackplateParams() {
+    var settings = {};
+    BACKPLATE_SETTING_KEYS.forEach(function(key) {
+        if (SETTINGS_STATE[key] != null) settings[key] = SETTINGS_STATE[key];
+    });
+    return { plateMode: plateMode, textLayout: textLayout, settings: settings };
+}
+
+// Puts the popup back to what a map's backplate was built with
+// (post_process.backplate_settings: {plateMode, textLayout, settings}).
+// Call tp3dRefreshShapeExtras() afterwards.
+function tp3dLoadBackplateSettings(data) {
+    if (!data || typeof data !== 'object') return;
+    if (typeof data.plateMode === 'string') plateMode = data.plateMode;
+    if (typeof data.textLayout === 'string') textLayout = data.textLayout;
+    var settings = data.settings && typeof data.settings === 'object' ? data.settings : {};
+    BACKPLATE_SETTING_KEYS.forEach(function(key) {
+        if (settings[key] != null) SETTINGS_STATE[key] = settings[key];
+    });
+}
+
+// A summary for the tool card, '' when nothing is chosen.
+function tp3dBackplateSummaryText() {
+    var parts = [];
+    if (plateMode !== 'NONE') parts.push(PLATE_LABELS[plateMode]);
+    if (textLayout !== 'NONE') parts.push(LAYOUT_LABELS[textLayout] + ' text');
+    return parts.join(' \u00b7 ');
 }
 
 // Installed fonts ([{name, path}]) from /list_fonts, fetched once per page
@@ -159,11 +181,11 @@ function tp3dLoadFontList() {
     return _tp3dFontList;
 }
 
-// The sidebar only holds a "Backplate" button (with a one-line summary); the
-// settings themselves live in a popup: plate/shell + handle on the left, a 2D
-// top view of the result in the middle (tp3dDrawBackplatePreview), text
-// layout + texts on the right. Every field still applies immediately, same
-// as before -- the popup is just where they're shown.
+// The tool card only holds a "Backplate settings" button (with a one-line
+// summary); the settings themselves live in a popup: plate/shell + handle on
+// the left, a 2D top view of the result in the middle
+// (tp3dDrawBackplatePreview), text layout + texts on the right. Its Apply
+// button is the tool card's.
 function tp3dBuildShapeExtrasSection() {
     var section = document.getElementById('shapeExtrasSection');
     section.innerHTML = '';
@@ -172,8 +194,8 @@ function tp3dBuildShapeExtrasSection() {
     openBtn.type = 'button';
     openBtn.id = 'backplateBtn';
     openBtn.className = 'btn-plate-settings backplate-open-btn';
-    openBtn.innerHTML = '<span class="backplate-btn-title">Backplate</span><span class="backplate-btn-summary" id="backplateSummary"></span>';
-    openBtn.title = 'Plate, shell, text and medal handle around the map';
+    openBtn.innerHTML = '<span class="backplate-btn-title">Backplate settings\u2026</span><span class="backplate-btn-summary" id="backplateSummary"></span>';
+    openBtn.title = 'Choose the plate, shell, text and medal handle around the map';
     openBtn.addEventListener('click', tp3dOpenBackplateModal);
     section.appendChild(openBtn);
 
@@ -196,14 +218,22 @@ function tp3dBuildShapeExtrasSection() {
                     '<div class="backplate-caption" id="backplateCaption"></div></div>' +
                 '<div class="backplate-col" id="backplateRight"></div>' +
             '</div>' +
-            '<div class="backplate-footer"><span class="se-hint">Changes apply right away. Texts show sample values for codes.</span>' +
-                '<button type="button" class="btn-send backplate-done">Done</button></div>' +
+            '<div class="backplate-footer"><span class="se-hint"><span class="backplate-note" id="backplateNote"></span>' +
+                'Codes show this map’s own values. The map only changes once you apply.</span>' +
+                '<span class="backplate-footer-btns"><button type="button" class="small-btn backplate-done">Close</button>' +
+                '<button type="button" class="btn-send backplate-apply">Apply Backplate</button></span></div>' +
         '</div>';
     modal.addEventListener('click', function(ev) {
         if (ev.target === modal) modal.classList.remove('open');  // dimmed backdrop
     });
     modal.querySelector('.tp3d-modal-close-btn').addEventListener('click', function() { modal.classList.remove('open'); });
     modal.querySelector('.backplate-done').addEventListener('click', function() { modal.classList.remove('open'); });
+    // Same as the tool card's own Apply button.
+    modal.querySelector('.backplate-apply').addEventListener('click', function() {
+        modal.classList.remove('open');
+        var apply = document.querySelector('[data-apply="backplate"]');
+        if (apply && !apply.disabled) apply.click();
+    });
     document.body.appendChild(modal);
 
     var left = modal.querySelector('#backplateLeft');
@@ -247,24 +277,22 @@ function tp3dOpenBackplateModal() {
 function tp3dUpdateBackplateSummary() {
     var el = document.getElementById('backplateSummary');
     if (!el) return;
-    var parts = [];
-    if (plateMode !== 'NONE') parts.push(PLATE_LABELS[plateMode]);
-    if (textLayout !== 'NONE') parts.push(LAYOUT_LABELS[textLayout] + ' text');
-    el.textContent = parts.length ? parts.join(' · ') : 'Off';
-    document.getElementById('backplateBtn').classList.toggle('backplate-on', parts.length > 0);
+    var summary = tp3dBackplateSummaryText();
+    el.textContent = summary || 'Nothing chosen yet';
+    document.getElementById('backplateBtn').classList.toggle('backplate-on', !!summary);
 }
 
-// Rebuilds both option groups for the current shape, keeping each selection if
-// still valid (else None -- same rule as props.shape_update/plate_mode_update),
-// and shows the Text Settings button only when a text layout is active.
+// Rebuilds both option groups for the target map's shape, keeping each
+// selection if still valid (else None -- same rule as
+// props.shape_update/plate_mode_update). Hides the button when there's no
+// map a backplate can go around.
 function tp3dRefreshShapeExtras() {
-    tp3dSyncShapeSelection();
     var section = document.getElementById('shapeExtrasSection');
     if (!section) return;
     if (!document.getElementById('plateModeOptions')) tp3dBuildShapeExtrasSection();
 
     var shape = tp3dShapeExtraBase();
-    var validPlates = PLATE_MODES_BY_SHAPE[tp3dSelectedShape()];
+    var validPlates = PLATE_MODES_BY_SHAPE[shape];
     section.style.display = validPlates ? 'flex' : 'none';
     if (!validPlates) {
         var modal = document.getElementById('backplateModal');
@@ -301,7 +329,7 @@ function tp3dRefreshShapeExtras() {
     renderOptions(document.getElementById('plateModeOptions'), validPlates, plateMode, PLATE_LABELS, function(value) {
         plateMode = value;
         tp3dRefreshShapeExtras();
-        saveState();
+        tp3dBackplateNotify();
     }, TP3D_SHAPE_EXTRAS_PREMIUM ? null : { SHELL: true });
 
     renderOptions(document.getElementById('textLayoutOptions'), validLayouts, textLayout, LAYOUT_LABELS, function(value) {
@@ -309,7 +337,7 @@ function tp3dRefreshShapeExtras() {
         // Auto-upgrade only for layouts that need a plate to sit on.
         if (LAYOUTS_REQUIRING_PLATE[textLayout] && plateMode === 'NONE') plateMode = 'SOLID_PLATE';
         tp3dRefreshShapeExtras();
-        saveState();
+        tp3dBackplateNotify();
     });
 
     tp3dRenderPlateSettings(document.getElementById('plateModeSettings'));
@@ -467,6 +495,9 @@ function tp3dRenderTextSettings(body) {
             var textInput = document.createElement('input');
             textInput.type = 'text';
             textInput.value = SETTINGS_STATE[textProp] != null ? SETTINGS_STATE[textProp] : '';
+            // Same name the top view writes at the field's spot while empty.
+            textInput.placeholder = BACKPLATE_FIELD_LABELS[textProp];
+            textInput.setAttribute('aria-label', BACKPLATE_FIELD_LABELS[textProp]);
             textInput.title = 'Codes = {name} | {length} | {elevation} | {duration} | {date} | {speed} | {scale}';
             textInput.addEventListener('change', function() { tp3dPushShapeSetting(textProp, this.value); });
             textInput.addEventListener('input', function() {
@@ -570,25 +601,31 @@ var BACKPLATE_FIELD_LABELS = {
     titlefield: 'Title', textfield1: 'Text 1', textfield2: 'Text 2', textfield3: 'Text 3',
     textfield4: 'Text 4', textfield5: 'Text 5', textfield6: 'Text 6', textfield7: 'Text 7'
 };
-// Example values for the codes -- the real ones come from the trail. Like
-// text_objects.replaceShapeText, only the first code found (in this order)
-// is filled in.
+// Example values for the codes, used where the target map has none of its
+// own (tp3dBackplateTarget().codes: post_process.map_text_codes -- exactly
+// what Blender writes). Like text_objects.replaceShapeText, only the first
+// code found (in this order, its SHAPE_TEXT_CODES) is filled in.
 var BACKPLATE_CODE_SAMPLES = [
     ['{length}', '42.20km'], ['{elevation}', '1250.00m'], ['{duration}', '3:45:12'], ['{date}', '2026-05-17'],
     ['{speed}', '11.25 km/h'], ['{scale}', '1:50000'], ['{name}', 'My Trail']
 ];
 
 function tp3dSampleText(text) {
+    var target = tp3dBackplateTarget();
+    var codes = (target && target.codes) || {};
     for (var i = 0; i < BACKPLATE_CODE_SAMPLES.length; i++) {
-        if (text.indexOf(BACKPLATE_CODE_SAMPLES[i][0]) !== -1) {
-            return text.split(BACKPLATE_CODE_SAMPLES[i][0]).join(BACKPLATE_CODE_SAMPLES[i][1]);
+        var code = BACKPLATE_CODE_SAMPLES[i][0];
+        if (text.indexOf(code) !== -1) {
+            var value = typeof codes[code] === 'string' ? codes[code] : BACKPLATE_CODE_SAMPLES[i][1];
+            // Python's str.replace: every occurrence of that one code.
+            return text.split(code).join(value);
         }
     }
     return text;
 }
 
 // The map's outline in mm, centered, y up -- same construction per shape as
-// utils.primitives. A drawn rectangle keeps its aspect, long side = Size.
+// utils.primitives. A rectangle (SQUARE) has the target map's own width/height.
 function tp3dBackplateMapOutline(base, size) {
     var pts = [], i, a, h = size / 2;
     if (base === 'HEXAGON') {
@@ -599,15 +636,8 @@ function tp3dBackplateMapOutline(base, size) {
     } else if (base === 'CIRCLE') {
         for (i = 0; i < 96; i++) { a = 2 * Math.PI * i / 96; pts.push([h * Math.cos(a), h * Math.sin(a)]); }
     } else {
-        var w = size, ht = size;
-        if (tp3dSelectedShape() === 'rectangle' && typeof coords !== 'undefined' && coords) {
-            var midLat = (coords.north + coords.south) / 2 * Math.PI / 180;
-            var dx = Math.abs(coords.east - coords.west) * Math.cos(midLat);
-            var dy = Math.abs(coords.north - coords.south);
-            if (dx > 0 && dy > 0) {
-                if (dx >= dy) ht = size * dy / dx; else w = size * dx / dy;
-            }
-        }
+        var target = tp3dBackplateTarget();
+        var w = (target && target.width) || size, ht = (target && target.height) || size;
         pts = [[-w / 2, -ht / 2], [w / 2, -ht / 2], [w / 2, ht / 2], [-w / 2, ht / 2]];
     }
     return pts;
@@ -695,12 +725,12 @@ function tp3dSvgPoints(pts) {
     return pts.map(function(p) { return p[0].toFixed(2) + ',' + (-p[1]).toFixed(2); }).join(' ');
 }
 
-// The page's shape rotation (deg, CCW), as Blender applies it -- 0 where the
-// page has none or can't rotate the current shape (circle, GeoJSON).
+// The target map's shape rotation (deg, CCW), as Blender applied it -- 0 for
+// a circle.
 function tp3dPreviewRotation() {
-    if (typeof TP3D_SHAPE_ROTATION_DEG === 'undefined') return 0;
-    if (typeof tp3dCanRotateShape === 'function' && !tp3dCanRotateShape()) return 0;
-    return Number(TP3D_SHAPE_ROTATION_DEG) || 0;
+    var target = tp3dBackplateTarget();
+    if (!target || target.shape === 'CIRCLE') return 0;
+    return Number(target.rotation) || 0;
 }
 
 function tp3dRotatePts(pts, deg) {
@@ -716,8 +746,8 @@ function tp3dDrawBackplatePreview() {
     if (!svg || !modal || !modal.classList.contains('open')) return;
     var NS = 'http://www.w3.org/2000/svg';
     var base = tp3dShapeExtraBase();
-    var sizeInput = document.getElementById('objSizeInput');
-    var size = parseFloat(sizeInput && sizeInput.value) || parseFloat(SETTINGS_STATE.objSize) || 100;
+    var target = tp3dBackplateTarget();
+    var size = (target && Math.max(target.width, target.height)) || 100;
     var st = SETTINGS_STATE;
     var num = function(key, dflt) { var v = parseFloat(st[key]); return isFinite(v) ? v : dflt; };
 
@@ -1037,21 +1067,3 @@ function tp3dDrawBackplateSide(v) {
             (shell ? ' — walls rise with the map\'s edge' : '') + (plateMode === 'NONE' ? ' — no plate' : '');
     }
 }
-
-// The page's own shape-button handlers change currentShape first; refresh
-// right after them. Registered here so the pages don't each need a hook.
-// Picking a shape drops any imported GeoJSON boundary / SVG shape, since
-// only one shape is selected at a time: the boundary would otherwise keep
-// winning over the picked shape at Send time, and the SVG would stay listed
-// in the sidebar after its outline already left the map. Both clears
-// refresh on their own (via updateStatus); clearSvgShapeImport
-// (rect_editor.js) leaves currentShape alone since it's no longer 'svg'.
-document.querySelectorAll('.shape-btn[data-shape]').forEach(function(btn) {
-    btn.addEventListener('click', function() {
-        setTimeout(function() {
-            if (svgShapePath && currentShape !== 'svg') clearSvgShapeImport();
-            if (geojsonPaths && geojsonPaths.length) document.getElementById('clearGeojson').click();
-            tp3dRefreshShapeExtras();
-        }, 0);
-    });
-});

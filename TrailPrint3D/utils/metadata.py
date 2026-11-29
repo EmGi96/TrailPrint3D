@@ -401,3 +401,36 @@ def set_multitile_index(objects, index: int) -> None:
                 )
         except ReferenceError:
             pass
+
+
+# The trail a map was generated from, for the Shape Extras text codes
+# ({name}, {length}, {elevation}, {duration}, {date}, {speed} --
+# text_objects.shape_text_values): JSON {"name", and with a trail "length"
+# (km), "elevation" (m), "hours", "date"}. Stamped once the map is finished,
+# so a backplate added later (Post-processing page) writes this map's values,
+# not those of whatever trail the scene generated last.
+TRAIL_STATS_PROP = "TrailStats"
+
+
+def stamp_trail_stats(obj, name, length=None, elevation=None, hours=None, date=None):
+    """Record *obj*'s trail stats -- only *name* for a map without a trail."""
+    if obj is None:
+        return
+    stats = {"name": str(name or "")}
+    if length is not None:
+        stats.update(
+            length=float(length or 0.0),
+            elevation=float(elevation or 0.0),
+            hours=float(hours or 0.0),
+            date=str(date or ""),
+        )
+    obj[TRAIL_STATS_PROP] = json.dumps(stats)
+
+
+def read_trail_stats(obj):
+    """What stamp_trail_stats recorded on *obj*, or None (an older map)."""
+    try:
+        stats = json.loads(obj.get(TRAIL_STATS_PROP) or "null")
+    except (TypeError, ValueError):
+        return None
+    return stats if isinstance(stats, dict) else None

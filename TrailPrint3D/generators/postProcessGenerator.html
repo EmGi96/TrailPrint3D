@@ -470,7 +470,7 @@ __COMMON_CSS__
                     <span class="tool-title">Trees</span><span class="tool-badge" id="badge_trees"></span>
                 </button>
                 <div class="tool-body">
-                    <p class="tool-intro">Spreads miniature trees evenly over the forest, at their real size for the map's scale, printed in the forest color. Click open ground in the preview to add a tree by hand, or a tree to switch it off. Only for close-up maps (1:10,000 or closer) — on anything smaller they'd be too tiny to print.</p>
+                    <p class="tool-intro">Spreads miniature trees evenly over the forest, at their real size for the map's scale, printed in the forest color. Click open ground in the preview to add a tree by hand, or a tree to switch it off. Only for maps at 1:50,000 or closer — on anything smaller they'd be too tiny to print. On smaller-scale maps, widen the crowns so the trees are thick enough to print.</p>
                     <div class="field-row"><span>Shape</span>
                         <div class="seg" id="tr_shape">
                             <button type="button" class="element-mode-btn" data-shape="pine" title="Conifers: pointed cones">Pine</button>
@@ -480,7 +480,7 @@ __COMMON_CSS__
                     </div>
                     <div class="slider-row">
                         <div class="slider-top"><label for="tr_size">Crown width (m)</label>
-                            <input type="number" id="tr_size" min="2" max="30" step="0.5" value="8" aria-label="Crown width in meters"></div>
+                            <input type="number" id="tr_size" min="2" max="100" step="0.5" value="8" aria-label="Crown width in meters"></div>
                     </div>
                     <div class="slider-row">
                         <div class="slider-top"><label for="tr_spacing">Spacing (m)</label>
@@ -514,6 +514,20 @@ __COMMON_CSS__
                     <div class="field-row"><label for="sn_seed" title="Another seed gives other patches with the same settings">Seed</label><input type="number" id="sn_seed" min="0" max="9999" step="1" value="0"></div>
                     <div class="note" id="sn_info"></div>
                     <button type="button" class="apply-btn" data-apply="snow">Apply Snow</button>
+                </div>
+            </section>
+
+            <!-- Backplate (Shape Extras, assets/shape_extras.js) -->
+            <section class="tool" data-tool="backplate">
+                <button class="tool-head" type="button">
+                    <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 13.5 10 17l8-3.5-8-3.5z"/><path d="M2 13.5V15l8 3.5 8-3.5v-1.5"/><path d="M5.5 11.5 8 6l2.5 3 2-2 2.5 4.5"/></svg>
+                    <span class="tool-title">Backplate</span><span class="tool-badge" id="badge_backplate"></span>
+                </button>
+                <div class="tool-body">
+                    <p class="tool-intro">A plate or shell under the map, with text around it and an optional medal handle. The map and everything on it are lifted onto it. Applying again replaces it. Add it before Magnet Holes and Dovetails, so those go into the plate.</p>
+                    <div id="shapeExtrasSection" style="display:none;"></div>
+                    <div class="note" id="bp_info"></div>
+                    <button type="button" class="apply-btn" data-apply="backplate">Apply Backplate</button>
                 </div>
             </section>
 
@@ -784,16 +798,26 @@ __COMMON_CSS__
         }
     }
     </script>
+    <script>
+        // A classic script, not part of the module below: the Backplate popup
+        // (assets/shape_extras.js) and the text icon outlines it draws
+        // (text_icons.js, read by picker_ui.js) need real globals. The
+        // module reaches these, and gives shape_extras.js its hooks
+        // (window.tp3dBackplateTarget / tp3dBackplateChanged).
+        // The scene's own post-process values (post_process.settings_state).
+        __SETTINGS_STATE_JS__
+        var PORT = __PORT__;
+        var TP3D_SHAPE_EXTRAS_PREMIUM = !!SETTINGS_STATE.premium;
+        __SHAPE_EXTRAS_JS__
+    </script>
     <script type="module">
         import * as THREE from 'three';
         import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
         import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
         import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
-        const PORT = __PORT__;
         const BASE = 'http://127.0.0.1:' + PORT;
-        // The scene's own post-process values (post_process.settings_state).
-        __SETTINGS_STATE_JS__
+        // SETTINGS_STATE: set by the classic script above.
         const S = SETTINGS_STATE || {};
         const $ = function(id) { return document.getElementById(id); };
 
@@ -1054,6 +1078,7 @@ __COMMON_CSS__
             updateBottomMarkUI();
             updateTreesUI();
             document.querySelector('[data-apply="snow"]').disabled = !info.maps.some(function(m) { return !m.snow && tileEnabled(m.name); });
+            updateBackplateUI();
             refreshPreviews();
         }
 
@@ -1416,6 +1441,7 @@ __COMMON_CSS__
             updateTreesUI();
             document.querySelector('[data-apply="snow"]').disabled = !info.maps.some(function(m) { return !m.snow && tileEnabled(m.name); });
             updateDovetailUI();
+            updateBackplateUI();
             renderPalette();
         }
 
@@ -1435,6 +1461,7 @@ __COMMON_CSS__
             setBadge('bottom_mark', all(function(m) { return m.bottomMark === true; }) ? 'Added' : '', 'done');
             setBadge('trees', all(function(m) { return m.trees; }) ? 'Added' : some(function(m) { return m.trees; }) ? 'Some' : '', 'done');
             setBadge('snow', all(function(m) { return m.snow; }) ? 'Added' : some(function(m) { return m.snow; }) ? 'Some' : '', 'done');
+            setBadge('backplate', all(function(m) { return m.backplate; }) ? 'Added' : some(function(m) { return m.backplate; }) ? 'Some' : '', 'done');
             setBadge('heightmap', info.premium ? '' : 'Premium', 'locked');
         }
 
@@ -1447,6 +1474,14 @@ __COMMON_CSS__
             toolBodies.set(tool, tool.querySelector('.tool-body'));
             const head = tool.querySelector('.tool-head');
             head.setAttribute('aria-controls', 'toolPanel');
+            // Backplate: straight into its settings popup (shape_extras.js)
+            // -- its card body is never shown.
+            if (tool.dataset.tool === 'backplate') {
+                head.setAttribute('aria-controls', 'backplateModal');
+                head.setAttribute('aria-haspopup', 'dialog');
+                head.addEventListener('click', openBackplate);
+                return;
+            }
             head.addEventListener('click', function() {
                 setOpenTool(openTool === tool.dataset.tool ? null : tool.dataset.tool);
             });
@@ -2237,6 +2272,65 @@ __COMMON_CSS__
             btn.disabled = !possible || !chosen;
         }
 
+        // ══ Backplate (assets/shape_extras.js) ════════════════════════════
+        // The one switched-on map it goes around -- null when there isn't
+        // exactly one, or that one can't take a backplate (backplateReason).
+        function backplateMap() {
+            const maps = enabledMaps();
+            return maps.length === 1 && !maps[0].backplateReason && maps[0].outlineSize ? maps[0] : null;
+        }
+        // shape_extras.js's hooks (it's a classic script, see the top).
+        window.tp3dBackplateTarget = function() {
+            const m = backplateMap();
+            return m ? { shape: m.shape, width: m.outlineSize[0], height: m.outlineSize[1], rotation: m.shapeRotation || 0,
+                         codes: m.textCodes || null } : null;
+        };
+        window.tp3dBackplateChanged = function() { updateBackplateNote(); };
+        // The note and Apply button only -- a popup edit lands here, and
+        // rebuilding the popup's fields then would take the focus away.
+        function updateBackplateNote() {
+            const maps = enabledMaps();
+            const m = backplateMap();
+            const chosen = !!tp3dBackplateSummaryText();
+            let note = '';
+            if (maps.length > 1) note = 'A backplate goes around one map. Click the other tiles in the 3D view to switch them off.';
+            else if (maps.length && !m) note = maps[0].backplateReason || 'This map can\'t take a backplate.';
+            else if (m && m.backplate) note = chosen ? 'This map has a backplate: Apply replaces it with these settings.'
+                                                     : 'Nothing chosen: Apply removes the map\'s backplate.';
+            else if (m && !chosen) note = 'Open the settings to choose a plate, a shell or a text layout.';
+            $('bp_info').textContent = note;
+            const disabled = !m || (!chosen && !m.backplate);
+            document.querySelector('[data-apply="backplate"]').disabled = disabled;
+            // The popup (assets/shape_extras.js) shows the same.
+            if ($('backplateNote')) $('backplateNote').textContent = note ? note + ' ' : '';
+            const popupApply = document.querySelector('#backplateModal .backplate-apply');
+            if (popupApply) popupApply.disabled = disabled;
+        }
+        // The Backplate card's head: open its settings popup right away.
+        function openBackplate() {
+            setOpenTool(null);
+            updateBackplateUI();
+            if (!backplateMap()) {
+                setStatus($('bp_info').textContent || 'There\'s no map to put a backplate around.', 'warn');
+                return;
+            }
+            tp3dOpenBackplateModal();
+        }
+        // After the map (or which tiles are on) changed: the popup follows
+        // the target map's shape too.
+        // The map (and its backplate) the popup was last started from.
+        let backplateLoadedFor = null;
+        function updateBackplateUI() {
+            const m = backplateMap();
+            // Another map, or its backplate changed: start from what its
+            // backplate was built with.
+            const key = m ? m.name + '|' + JSON.stringify(m.backplateSettings || null) : null;
+            if (m && key !== backplateLoadedFor && m.backplateSettings) tp3dLoadBackplateSettings(m.backplateSettings);
+            backplateLoadedFor = key;
+            tp3dRefreshShapeExtras();
+            updateBackplateNote();
+        }
+
         // ── Bottom Mark ────────────────────────────────────────────────
         $('bm_cutout').addEventListener('change', saveState);
         function updateBottomMarkUI() {
@@ -2764,7 +2858,11 @@ __COMMON_CSS__
                     ' — each tree prints about ' + fmtMm(w) + ' mm wide and ' + h + ' mm tall, ' +
                     fmtMm(num('tr_spacing', 12) * mmpm) + ' mm apart.';
             } else if (thin) {
-                el.textContent = 'At this crown width the trees would be thinner than ' + TREE_MIN_PRINT_MM + ' mm — make them wider.';
+                const minMmpm = Math.min.apply(null, info.maps.filter(function(m) {
+                    return tileEnabled(m.name) && !m.trees && !m.treesReason;
+                }).map(function(m) { return m.groundMmPerMeter; }));
+                el.textContent = 'At this crown width the trees would be thinner than ' + TREE_MIN_PRINT_MM +
+                    ' mm — make them at least ' + Math.ceil(TREE_MIN_PRINT_MM / minMmpm) + ' m wide.';
             } else {
                 el.textContent = info.maps.length ? 'Nothing to plant on.' : '';
             }
@@ -3310,6 +3408,7 @@ __COMMON_CSS__
                 return { sides: sides };
             },
             bottom_mark: function() { return { cutout: $('bm_cutout').checked }; },
+            backplate: function() { return tp3dBackplateParams(); },
             snow: function() { return snowParams(); },
             trees: function() {
                 const skip = {};
@@ -3327,6 +3426,9 @@ __COMMON_CSS__
         };
 
         function checkBeforeApply(action) {
+            if (action === 'backplate' && !tp3dBackplateSummaryText() && !(backplateMap() || {}).backplate) {
+                return 'Choose a plate, a shell or a text layout first.';
+            }
             const key = PLACEMENT_TOOLS[action];
             if (key) {
                 if (key === 'tx' && !$('tx_text').value.trim()) return 'Enter some text first.';

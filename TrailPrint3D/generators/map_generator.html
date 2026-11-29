@@ -70,7 +70,6 @@
         <input type="file" id="svgShapeInput" accept=".svg" style="display: none;">
         <div class="import-list" id="svgShapeList" style="display:none;"></div>
         <button class="btn-clear" id="clearSvgShape" style="display:none;">Clear SVG Shape</button>
-        <div id="shapeExtrasSection" style="display:none;"></div>
         <div id="prefetchInfo"></div>
         <button class="btn-clear" id="clearPrefetch" style="display:none;">Clear Prefetch</button>
         <hr class="sidebar-divider">
@@ -178,10 +177,6 @@
         var svgShapeOverlay = null;
 
         __LOCATION_PANEL_JS__
-
-        // Shell, text icons and medal handles are Premium-only here.
-        var TP3D_SHAPE_EXTRAS_PREMIUM = false;
-        __SHAPE_EXTRAS_JS__
 
         function updateGpxList() {
             // The free map generator only ever holds one trail at a time
@@ -317,8 +312,6 @@
                 guideVisible: window.tp3dGetGuideVisible ? window.tp3dGetGuideVisible() : true,
                 shape: currentShape,
                 shapeRotation: TP3D_SHAPE_ROTATION_DEG,
-                plateMode: plateMode,
-                textLayout: textLayout,
                 drawMode: drawMode,
                 shapeCenter: shapeCenter,
                 resolution: document.getElementById('resolutionSlider').value,
@@ -404,10 +397,6 @@
                         });
                     }
                     if (s.shapeRotation != null) tp3dSetShapeRotation(s.shapeRotation);
-                    // Re-validated against the restored shape by
-                    // tp3dRefreshShapeExtras (via updateStatus below).
-                    if (s.plateMode) plateMode = s.plateMode;
-                    if (s.textLayout) textLayout = s.textLayout;
                     if (s.drawMode) {
                         drawMode = s.drawMode;
                         document.querySelectorAll('.draw-mode-btn').forEach(function(b) {
@@ -695,9 +684,8 @@
         }
 
         function updateStatus() {
-            // Runs after every shape/GeoJSON/SVG change, so the Shape Extras
-            // option groups piggyback on it to follow the current shape.
-            tp3dRefreshShapeExtras();
+            // Runs after every shape/GeoJSON/SVG change.
+            tp3dSyncShapeSelection();
             var nGpx = gpxPaths.length;
             var nGeojson = geojsonPaths.length;
             var extraSuffix = nGpx ? (' + ' + nGpx + ' trail(s)') : '';
@@ -734,6 +722,7 @@
         }
 
         __RECT_EDITOR_JS__
+        tp3dInstallShapeSelection();
         var drawControl = makeDrawControl();
         map.addControl(drawControl);
         map.on('moveend', saveState);
@@ -1209,7 +1198,7 @@
             var payload = {
                 gpx_paths: gpxPaths,
                 // Original file names (gpxPaths are temp copies) -- the model
-                // name for the Shape Extras' {name} text code.
+                // name for the {name} text code (Post-processing's Backplate).
                 gpx_names: gpxNames,
                 geojson_paths: geojsonPaths,
                 svg_path: svgShapePath,
@@ -1236,9 +1225,6 @@
                 payload.center = boundsCenter(payload.bounds);
                 payload.type = currentShape;
             }
-            // Also for a GeoJSON boundary (no drawn area) -- it takes extras too.
-            payload.plate_mode = plateMode;
-            payload.text_layout = textLayout;
 
             // No "remove overlapping maps?" prompt: every generation clears
             // the earlier ones itself (utils/scene.py generation_collection).
