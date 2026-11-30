@@ -311,21 +311,28 @@ def dovetail_height(p):
     return max(0.0, min(_DOVETAIL_HEIGHT, p['thickness'] - _BACK_POCKET_FLOOR))
 
 
+def _edge_radius(p, index):
+    """How far edge *index* is from the centre: the inradius, plus that
+    edge's own shift when *p* has 'shifts' (the Backplate Generator's
+    sides moved in or out, mm, in _dovetail_angles order)."""
+    shifts = p.get('shifts') or ()
+    return _inradius(p) + (shifts[index] if index < len(shifts) else 0.0)
+
+
 def dovetail_spots(p):
     """Every possible dovetail position, for the preview's clickable markers:
     [{'index', 'x', 'y', 'angle'}] with x/y on the edge's midpoint."""
-    r = _inradius(p)
-    return [
-        {'index': i, 'x': math.cos(a) * r, 'y': math.sin(a) * r, 'angle': a}
-        for i, a in enumerate(_dovetail_angles(p['shape']))
-    ]
+    spots = []
+    for i, a in enumerate(_dovetail_angles(p['shape'])):
+        r = _edge_radius(p, i)
+        spots.append({'index': i, 'x': math.cos(a) * r, 'y': math.sin(a) * r, 'angle': a})
+    return spots
 
 
 def _dovetail_cutter_geometry(p):
     """(verts, faces) of one tapered triangular prism per chosen dovetail."""
     size = dovetail_size(p['objSize'])
     height = dovetail_height(p)
-    center_r = _inradius(p) - size / 2
     angles = _dovetail_angles(p['shape'])
     # Extended 1 mm below the back face (keeping the same taper slope) so the
     # boolean never meets a coplanar face; z=0..height matches dovetail_cutout.
@@ -335,6 +342,7 @@ def _dovetail_cutter_geometry(p):
     verts, faces = [], []
     for idx in p['dovetails']:
         a = angles[idx]
+        center_r = _edge_radius(p, idx) - size / 2
         cx, cy = math.cos(a) * center_r, math.sin(a) * center_r
         base = len(verts)
         for z in (z_lo, z_hi):

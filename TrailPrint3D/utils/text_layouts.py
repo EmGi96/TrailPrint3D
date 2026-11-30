@@ -168,8 +168,10 @@ def _ring_radii(map_obj, plate_obj, shape):
             print(f"[TrailPrint3D] text ring inner-radius fallback: {exc!r}")
 
     outer = None
+    # plate_full_wkt: one tile of a tiled backplate, measured by its uncut
+    # outline (plate.create_generic_plate's clip).
     outer_wkt_str = (
-        plate_obj.get("shell_outer_wkt") or plate_obj.get("plate_wkt")
+        plate_obj.get("shell_outer_wkt") or plate_obj.get("plate_full_wkt") or plate_obj.get("plate_wkt")
         if plate_obj
         else None
     )

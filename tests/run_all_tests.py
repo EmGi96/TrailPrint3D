@@ -77,6 +77,7 @@ _RUN_INTEGRATION = "--integration" in _script_args
 
 _TEST_FILES = [
     "test_accessory_materials.py",
+    "test_backplate_side_shift.py",
     "test_color_by_height.py",
     "test_element_colors.py",
     "test_online_access.py",

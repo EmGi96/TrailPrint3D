@@ -138,6 +138,8 @@ def _rg_create_text_and_overlays(gen: GenerationContext):
             thickness=gen.settings.plateThickness,
             bevel=gen.settings.plateBevel,
             shape_rotation=gen.settings.shapeRotation,
+            # One tile of a tiled backplate (post_process's Backplate tool).
+            clip=getattr(gen.settings, "plateClip", None),
         )
         if plateobj is not None:
             tp3d = bpy.context.scene.tp3d
@@ -200,6 +202,9 @@ def _rg_create_text_and_overlays(gen: GenerationContext):
             shape,
             inset=inset,
             inset_depth=gen.settings.plateInsertValue or 0.8,
+            # Only these fields (one tile of a tiled backplate, whose
+            # border is cut away where it faces another tile).
+            only_fields=getattr(gen.settings, "textFields", None),
         )
         if (
             textobj is not None

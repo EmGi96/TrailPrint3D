@@ -5764,6 +5764,9 @@ class TP3D_OT_backplate_generator(bpy.types.Operator):
     _timer = None
     _result_path: str = ""
     _server = None
+    # The selected backplate the page opened on ({name, location, objects}),
+    # which its Generate replaces -- see invoke.
+    _edit = None
 
     # Set when another page switches its window here (Post-processing's
     # "Back to Configuration", the header's generator dropdown).
@@ -5878,6 +5881,20 @@ class TP3D_OT_backplate_generator(bpy.types.Operator):
         settings_state["premium"] = bool(temp.PREMIUMVERSION)
         settings_state["has3mf"] = temp.has3mf  # read by threemf_promo.js
         settings_state.update(utils.build_online_access_state())
+        # A backplate selected: the page opens on its settings. One made
+        # here is replaced by the page's Generate (_apply_result); a map's
+        # plate is only the starting point for a new backplate.
+        self._edit = None
+        target = backplate.edit_target(context)
+        if target is not None:
+            plate, text, params, own = target
+            settings_state["editBackplate"] = {"name": plate.name, "params": params, "replace": own}
+            if own:
+                self._edit = {
+                    "name": plate.name,
+                    "location": tuple(plate.location),
+                    "objects": [o.name for o in (plate, text) if o is not None],
+                }
         self._server = mp.start_picker(
             self._result_path, html_path=html_path, settings_state=settings_state,
             open_browser=not self.reuse_window,
@@ -5897,11 +5914,21 @@ class TP3D_OT_backplate_generator(bpy.types.Operator):
         from .utils.accessories import backplate
 
         params = backplate.sanitize_params(data, context.scene.tp3d.textFont)
-        name = str(data.get("name") or "").strip()[:60] or "Backplate"
-        cursor = context.scene.cursor.location.copy()
+        edit = self._edit
+        name = str(data.get("name") or "").strip()[:60] or (edit["name"] if edit else "Backplate")
+        location = Vector(edit["location"]) if edit else context.scene.cursor.location.copy()
+        if edit:
+            # The edited backplate makes way (unless the new generation's
+            # clean-up already took it) -- the new one takes its place and name.
+            for old_name in edit["objects"]:
+                old = bpy.data.objects.get(old_name)
+                if old is not None:
+                    backplate.remove_object(old)
         plate, text = backplate.build_objects(params, name=name)
         objs = [plate] + ([text] if text is not None else [])
-        backplate.place_at(objs, cursor)
+        backplate.place_at(objs, location)
+        # What a later Backplate Generator opens it with (edit_target).
+        plate[backplate.PARAMS_PROP] = json.dumps(params)
 
         for obj in context.selected_objects:
             obj.select_set(False)
@@ -6042,13 +6069,20 @@ class TP3D_OT_post_process_generator(bpy.types.Operator):
             return
         job.update(status="running", seq=seq)
         try:
+            started = time.perf_counter()
             result = self._session.handle(context, request)
             if result.pop("rebuild", False):
+                handled = time.perf_counter()
                 result["triangles"] = self._session.write_glb(
                     context, str(mp.post_process_glb_path())
                 )
+                written = time.perf_counter()
                 result["info"] = self._session.info(context)
                 job.update(version=job.get("version", 0) + 1)
+                # Where a slow action's time went, in Blender's console.
+                print(f"[TP3D post-process] {request.get('kind')} {request.get('action') or ''}: "
+                      f"{handled - started:.1f}s, 3D view {written - handled:.1f}s, "
+                      f"page info {time.perf_counter() - written:.1f}s")
             elif result.pop("refresh_info", False):
                 # Same 3D model, new page info (Save).
                 result["info"] = self._session.info(context)

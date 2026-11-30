@@ -388,14 +388,18 @@ class generation_collection:
 
     *clear_previous*: first take the earlier generations out of the scene
     (clear_previous_generations -- the saved ones stay in "My Maps"). Off
-    for runs that build on what's there (Multi Tile Extend). Nothing is
-    saved to "My Maps" here: that's the Post-processing page's Save."""
+    for runs that build on what's there (Multi Tile Extend). *into*: an
+    existing generation collection the new objects join instead of a
+    collection of their own (Extend adds its tiles to the map it extends --
+    one map, saved and post-processed as a whole). Nothing is saved to
+    "My Maps" here: that's the Post-processing page's Save."""
 
-    def __init__(self, context, kind, label, clear_previous=True, history_id=None):
+    def __init__(self, context, kind, label, clear_previous=True, history_id=None, into=None):
         self.scene = context.scene
         self.kind = kind
         self.label = label
         self.clear_previous = clear_previous
+        self.into = into
         # The page's history entry for this run (its /confirm history_id).
         self.history_id = history_id
         self.before = set()
@@ -410,6 +414,16 @@ class generation_collection:
         return self
 
     def __exit__(self, exc_type, exc, tb):
+        if exc_type is None and self._into_alive():
+            for obj in self.scene.objects:
+                if (obj.as_pointer(), obj.name) in self.before:
+                    continue
+                if any(c.name in _KEEP_COLLECTIONS for c in obj.users_collection):
+                    continue
+                move_to_collection(obj, self.into)
+            remove_empty_generation_collections(self.scene)
+            self.collection = self.into
+            return False
         if exc_type is None:
             self.collection = collect_new_objects(self.scene, self.before, self.kind, self.label)
             if self.collection is not None:
@@ -422,6 +436,15 @@ class generation_collection:
                 except (OSError, RuntimeError, ValueError, KeyError) as e:
                     print(f"[TP3D] no default name for {self.collection.name}: {e}")
         return False
+
+    def _into_alive(self):
+        """*into* is given and still a collection of this scene."""
+        if self.into is None:
+            return False
+        try:
+            return self.into in self.scene.collection.children_recursive
+        except ReferenceError:
+            return False
 
     def _remember_settings(self):
         """Keep which generator made it, and its settings, on the collection

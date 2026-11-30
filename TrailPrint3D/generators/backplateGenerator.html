@@ -120,6 +120,14 @@ __COMMON_CSS__
         #layoutSwitch .element-mode-btn, #handleSwitch .element-mode-btn { font-size: 11px; padding: 4px 6px; }
         #advancedSection .adv-body { padding: 4px 10px 10px; display: flex; flex-direction: column; gap: 10px; }
         #textSettings { display: flex; flex-direction: column; gap: 10px; }
+        #shiftSection { display: flex; flex-direction: column; gap: 8px; }
+        #shiftPanel { display: flex; flex-direction: column; gap: 8px; }
+        #shiftPanel[hidden], #shiftSection[hidden], .shift-actions[hidden], #shiftRow[hidden],
+        #shiftResetAll[hidden] { display: none; }
+        .shift-actions { display: flex; gap: 6px; }
+        .shift-actions .element-mode-btn, #shiftResetAll { font-size: 11px; padding: 4px 6px; }
+        #shiftModeBtn.active { border-color: #ff9f1a; color: #ff9f1a; }
+        .hint-shift { color: #ff9f1a; font-weight: bold; }
         #status.warn { color: #e0b050; }
         #status.error { color: #e07070; }
         /* Top center, between the two top panels. */
@@ -179,6 +187,26 @@ __COMMON_CSS__
         <div class="field-row">
             <label for="plateBevel" title="Bevel the top and bottom edges of the plate (0 to disable)">Plate Bevel</label>
             <input type="number" id="plateBevel" min="0" max="25" step="0.1" value="0">
+        </div>
+
+        <!-- Shift Sides: single sides of the plate moved in or out (e.g.
+             to meet a neighbouring plate halfway, like tiled backplates). -->
+        <div id="shiftSection">
+            <button type="button" id="shiftModeBtn" class="element-mode-btn" aria-pressed="false"
+                    title="Move single sides of the plate in or out">Shift Sides</button>
+            <div id="shiftPanel" hidden>
+                <div class="field-hint" id="shiftHint">Click an <span class="hint-shift">orange</span> ball on a side.</div>
+                <div class="field-row" id="shiftRow" hidden>
+                    <label for="shiftValue" id="shiftLabel" title="How far this side moves: + out, − in">Side (mm)</label>
+                    <input type="number" id="shiftValue" step="1" value="0">
+                </div>
+                <div class="shift-actions" id="shiftActions" hidden>
+                    <button type="button" id="shiftHalf" class="element-mode-btn"
+                            title="Half the border in (to the nearest mm): meets the same side of a neighbouring plate halfway">½ border in</button>
+                    <button type="button" id="shiftReset" class="element-mode-btn" title="Put this side back">Reset</button>
+                </div>
+                <button type="button" id="shiftResetAll" class="element-mode-btn" hidden>Reset all sides</button>
+            </div>
         </div>
 
         <details id="advancedSection">
@@ -262,6 +290,7 @@ __COMMON_CSS__
                 <div class="help-tip" role="tooltip">
                     <div><b>Dovetails:</b> click a <span class="hint-accent">blue</span> ball to add a dovetail cutout on that edge, a <span class="hint-danger">red</span> one to remove it.</div>
                     <div><b>Text:</b> click a <span class="hint-success">green</span> ball to add text at that spot; click the text itself to edit it.</div>
+                    <div><b>Shift Sides:</b> click an <span class="hint-shift">orange</span> ball to pick a side, then set how far it moves (+ out, − in).</div>
                 </div>
             </div>
         </div>
@@ -340,6 +369,11 @@ __COMMON_CSS__
         // Edge indices (medal_holder._dovetail_angles order) that get a
         // dovetail. Only meaningful for the current shape -- cleared on change.
         let dovetails = new Set();
+        // Shift Sides: mm per side (same edge order as dovetails), + out,
+        // - in (backplate.sideShifts). Cleared on a shape change too.
+        let sideShifts = [];
+        let shiftMode = false;     // the preview shows the side balls only
+        let selectedSide = null;   // edge index being edited
         // Per text field (titlefield, textfield1, ...): {text, icon}. Kept
         // across layout changes -- only the current layout's fields are built.
         let texts = {};
@@ -500,6 +534,8 @@ __COMMON_CSS__
             free:  { color: 0x2f8cff, opacity: 0.45, hover: 0.8 },
             added: { color: 0xff4a3d, opacity: 0.55, hover: 0.85 },
             text:  { color: 0x2ecc71, opacity: 0.6, hover: 0.9 },
+            side:  { color: 0xff9f1a, opacity: 0.55, hover: 0.9 },
+            sideOn: { color: 0xffd24a, opacity: 0.95, hover: 1.0 },
         };
         const TEXT_HOVER_GLOW = 0x1f8f4f;
         const TEXT_BALL_R = 3;
@@ -508,6 +544,9 @@ __COMMON_CSS__
         let textRoom = 0;
         let plateSize = 0;
         let markerDovetailSize = 15;
+        let sideSpots = [];          // job.sideSpots: each side's middle
+        let shiftRange = [-10, 40];  // job.shiftRange: mm a side may move
+        let borderWidth = 10;        // job.borderWidth: the border, mm
         let hoveredMarker = null;
 
         function styleMarker(m) {
@@ -516,6 +555,7 @@ __COMMON_CSS__
                 return;
             }
             const st = m.userData.kind === 'text' ? MARKER_STYLE.text
+                : m.userData.kind === 'side' ? (m.userData.index === selectedSide ? MARKER_STYLE.sideOn : MARKER_STYLE.side)
                 : dovetails.has(m.userData.index) ? MARKER_STYLE.added : MARKER_STYLE.free;
             m.material.color.setHex(st.color);
             m.material.opacity = m === hoveredMarker ? st.hover : st.opacity;
@@ -544,6 +584,16 @@ __COMMON_CSS__
             markerRoot.clear();
             hoveredMarker = null;
             const ballR = Math.max(2.5, markerDovetailSize * 0.25);
+            if (shiftMode) {
+                // Only the side balls: on each side wall, half way up.
+                const half = (parseFloat(document.getElementById('plateThickness').value) || 5) / 2;
+                sideSpots.forEach(function(s) {
+                    const out = ballR * 0.6;
+                    addMarker(ballR, s.x + Math.cos(s.angle) * out, s.y + Math.sin(s.angle) * out, half,
+                              { kind: 'side', index: s.index }, false);
+                });
+                return;
+            }
             dovetailSpots.forEach(function(s) {
                 // On the back rim (dovetails are cut into the back face),
                 // pushed half a ball outward so it sits on the edge.
@@ -575,6 +625,10 @@ __COMMON_CSS__
             textSpots = job.textSpots || [];
             textRoom = job.textRoom || 0;
             plateSize = job.plateSize || 0;
+            sideSpots = job.sideSpots || [];
+            if (Array.isArray(job.shiftRange)) shiftRange = job.shiftRange;
+            if (typeof job.borderWidth === 'number') borderWidth = job.borderWidth;
+            renderShiftPanel();
             rebuildMarkers();
             refreshStatus(readParams());
         }
@@ -603,6 +657,8 @@ __COMMON_CSS__
             // Text balls drawn on top win ties.
             const onTop = hits.find(function(h) { return h.object.material.depthTest === false; });
             if (onTop) return { object: onTop.object };
+            // Shift Sides: only its own balls react.
+            if (shiftMode) return hits[0] ? { object: hits[0].object } : null;
             // Existing text -- only when it's the nearest solid under the pointer.
             const solids = modelTextMeshes();
             modelRoot.traverse(function(o) { if (o.isMesh && o.userData.part === 'plate') solids.push(o); });
@@ -636,6 +692,10 @@ __COMMON_CSS__
             const t = targetAt(ev);
             if (!t) return;
             const m = t.object;
+            if (shiftMode) {
+                if (m.userData.kind === 'side') selectSide(m.userData.index);
+                return;
+            }
             if (t.field) { openTextEditor(t.field); return; }
             if (m.userData.kind === 'text') { openTextEditor(m.userData.field); return; }
             const idx = m.userData.index;
@@ -872,6 +932,7 @@ __COMMON_CSS__
                 textPlacement: document.getElementById('textPlacement').checked,
                 handleStyle: PREMIUM ? handleStyle : 'NONE',
                 dovetails: Array.from(dovetails).sort(function(a, b) { return a - b; }),
+                sideShifts: sideShifts.slice(),
                 texts: JSON.parse(JSON.stringify(texts)),
             };
             NUMBER_FIELDS.forEach(function(id) {
@@ -891,6 +952,9 @@ __COMMON_CSS__
             if (typeof p.textPlacement === 'boolean') document.getElementById('textPlacement').checked = p.textPlacement;
             if (typeof p.handleStyle === 'string') handleStyle = p.handleStyle;
             if (Array.isArray(p.dovetails)) dovetails = new Set(p.dovetails);
+            sideShifts = Array.isArray(p.sideShifts)
+                ? p.sideShifts.map(function(v) { return isFinite(v) ? Number(v) : 0; }) : [];
+            selectedSide = null;
             if (p.texts && typeof p.texts === 'object') {
                 texts = {};
                 Object.keys(p.texts).forEach(function(k) {
@@ -902,6 +966,7 @@ __COMMON_CSS__
             renderShape();
             renderLayouts();
             renderHandles();
+            renderShiftPanel();
         }
 
         function validate(p) {
@@ -932,7 +997,10 @@ __COMMON_CSS__
         function refreshStatus(p) {
             const issue = validate(p);
             if (issue) setStatus(issue.text, issue.level);
-            else setStatus('Ready — ' + p.objSize + ' mm map' + (plateSize ? ', ' + plateSize.toFixed(0) + ' mm plate' : ''));
+            else setStatus((!SETTINGS_STATE.editBackplate ? 'Ready — '
+                            : (SETTINGS_STATE.editBackplate.replace === false ? 'From ' : 'Editing ')
+                              + SETTINGS_STATE.editBackplate.name + ' — ')
+                           + p.objSize + ' mm map' + (plateSize ? ', ' + plateSize.toFixed(0) + ' mm plate' : ''));
             document.getElementById('confirmBtn').disabled = !!(issue && issue.level === 'error');
         }
 
@@ -1044,13 +1112,90 @@ __COMMON_CSS__
             });
         }
 
+        // ── Shift Sides ────────────────────────────────────────────────
+        function sideShift(i) { return sideShifts[i] || 0; }
+        function setSideShift(i, value) {
+            // Whole millimetres, within the range Blender allows.
+            const lo = Math.ceil(shiftRange[0]), hi = Math.floor(shiftRange[1]);
+            const v = Math.max(lo, Math.min(hi, Math.round(Number(value) || 0)));
+            while (sideShifts.length <= i) sideShifts.push(0);
+            sideShifts[i] = v;
+            if (!sideShifts.some(function(s) { return s; })) sideShifts = [];
+            renderShiftPanel();
+            schedulePreview();
+        }
+        function selectSide(i) {
+            selectedSide = i;
+            const input = document.getElementById('shiftValue');
+            // Not focused: ready to drag (focus means typing).
+            if (document.activeElement === input) input.blur();
+            renderShiftPanel();
+            markerRoot.children.forEach(styleMarker);
+        }
+        function renderShiftPanel() {
+            // A round plate has no sides.
+            document.getElementById('shiftSection').hidden = shape === 'CIRCLE';
+            if (shape === 'CIRCLE') shiftMode = false;
+            const btn = document.getElementById('shiftModeBtn');
+            btn.classList.toggle('active', shiftMode);
+            btn.setAttribute('aria-pressed', shiftMode ? 'true' : 'false');
+            btn.textContent = shiftMode ? 'Done Shifting' : 'Shift Sides';
+            document.getElementById('shiftPanel').hidden = !shiftMode;
+            const picked = selectedSide !== null && selectedSide < sideSpots.length;
+            document.getElementById('shiftHint').hidden = picked;
+            document.getElementById('shiftRow').hidden = !picked;
+            document.getElementById('shiftActions').hidden = !picked;
+            document.getElementById('shiftResetAll').hidden = !sideShifts.some(function(s) { return s; });
+            if (picked) {
+                document.getElementById('shiftLabel').textContent = 'Side ' + (selectedSide + 1) + ' (mm)';
+                const input = document.getElementById('shiftValue');
+                input.min = Math.ceil(shiftRange[0]);
+                input.max = Math.floor(shiftRange[1]);
+                if (document.activeElement !== input) input.value = sideShift(selectedSide);
+            }
+        }
+        document.getElementById('shiftModeBtn').addEventListener('click', function() {
+            shiftMode = !shiftMode;
+            if (!shiftMode) selectedSide = null;
+            renderShiftPanel();
+            rebuildMarkers();
+        });
+        document.getElementById('shiftValue').addEventListener('input', function() {
+            if (selectedSide === null || this.value === '' || !isFinite(parseFloat(this.value))) return;
+            setSideShift(selectedSide, parseFloat(this.value));
+        });
+        document.getElementById('shiftValue').addEventListener('change', function() {
+            if (selectedSide !== null) this.value = sideShift(selectedSide);  // show the clamped value
+        });
+        document.getElementById('shiftHalf').addEventListener('click', function() {
+            if (selectedSide === null) return;
+            setSideShift(selectedSide, -borderWidth / 2);
+            document.getElementById('shiftValue').value = sideShift(selectedSide);
+        });
+        document.getElementById('shiftReset').addEventListener('click', function() {
+            if (selectedSide === null) return;
+            setSideShift(selectedSide, 0);
+            document.getElementById('shiftValue').value = 0;
+        });
+        document.getElementById('shiftResetAll').addEventListener('click', function() {
+            sideShifts = [];
+            renderShiftPanel();
+            document.getElementById('shiftValue').value = 0;
+            schedulePreview();
+        });
+
         document.querySelectorAll('#shapeToggle .shape-btn').forEach(function(btn) {
             btn.addEventListener('click', function() {
                 // Edge indices mean different edges on a different shape.
-                if (btn.dataset.shape !== shape) dovetails.clear();
+                if (btn.dataset.shape !== shape) {
+                    dovetails.clear();
+                    sideShifts = [];
+                    selectedSide = null;
+                }
                 shape = btn.dataset.shape;
                 renderShape();
                 renderLayouts();
+                renderShiftPanel();
                 schedulePreview();
             });
         });
@@ -1069,6 +1214,9 @@ __COMMON_CSS__
             document.getElementById(id).addEventListener('input', schedulePreview);
         });
         document.getElementById('textPlacement').addEventListener('change', schedulePreview);
+        // Every number field works like Blender's: drag left/right to change
+        // it, click to type (picker_ui.js).
+        document.querySelectorAll('input[type=number]').forEach(tp3dDragNumber);
 
         function saveState() {
             const s = readParams();
@@ -1259,10 +1407,23 @@ __COMMON_CSS__
             .then(function(r) { return r.json(); })
             .then(function(list) { savedDefaults = Array.isArray(list) ? list : []; })
             .catch(function() {});
+        // Opened with a backplate made here selected in Blender
+        // (operators.TP3D_OT_backplate_generator.invoke): its settings,
+        // and Generate replaces it.
+        const EDIT = SETTINGS_STATE.editBackplate && SETTINGS_STATE.editBackplate.params
+            ? SETTINGS_STATE.editBackplate : null;
+        // replace: made here, so Generate replaces it; else (a map's plate)
+        // its settings are only where the page starts.
+        if (EDIT && EDIT.replace !== false) {
+            document.getElementById('confirmBtn').textContent = 'Update ' + EDIT.name;
+            document.getElementById('confirmBtn').title = 'Replace "' + EDIT.name + '" in Blender with these settings';
+        }
         fetch(BASE + '/get_state', { cache: 'no-store' })
             .then(function(r) { return r.json(); })
             .then(function(s) {
-                if (s && s.shape) {
+                if (EDIT) {
+                    applyParams(EDIT.params);
+                } else if (s && s.shape) {
                     applyParams(s);
                     if (typeof s._default === 'string') {
                         loadedDefault = s._default;
@@ -1270,7 +1431,7 @@ __COMMON_CSS__
                     }
                 }
             })
-            .catch(function() {})
+            .catch(function() { if (EDIT) applyParams(EDIT.params); })
             .then(function() { return defaultsLoaded; })
             .then(function() {
                 renderDefaults();

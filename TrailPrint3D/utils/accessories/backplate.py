@@ -70,6 +70,10 @@ TEXT_FIELDS = {
 }
 _TEXT_MAX_CHARS = 60
 
+# On a generated plate: the sanitize_params() it was built from (JSON), so
+# the Backplate Generator can open it again for editing (edit_target).
+PARAMS_PROP = "tp3d_backplate_params"
+
 _PREVIEW_PLATE_RGBA = (0.05, 0.05, 0.055, 1.0)
 _PREVIEW_TEXT_RGBA = (0.9, 0.9, 0.9, 1.0)
 
@@ -122,6 +126,7 @@ def sanitize_params(raw: dict | None, scene_font: str = '') -> dict:
     p['texts'] = {prop: _sanitize_text(prop, texts.get(prop)) for prop in TEXT_FIELDS}
 
     n_spots = len(medal_holder._dovetail_angles(_dovetail_shape(p)))
+    p['sideShifts'] = _sanitize_shifts(p, raw.get('sideShifts'), n_spots)
     dovetails = raw.get('dovetails')
     p['dovetails'] = sorted({
         int(i) for i in (dovetails if isinstance(dovetails, list) else [])
@@ -131,6 +136,30 @@ def sanitize_params(raw: dict | None, scene_font: str = '') -> dict:
     handle = str(raw.get('handleStyle') or 'NONE').upper()
     p['handleStyle'] = handle if handle in HANDLE_STYLES and temp.PREMIUMVERSION else 'NONE'
     return p
+
+
+def shift_range(p):
+    """(lowest, highest) shift of one side, mm: inward no further than
+    leaves the map's pocket a 0.4 mm wall, outward up to another border."""
+    border = p['objSize'] * p['outerBorderSize'] / 200.0
+    return -max(0.0, border - p['tolerance'] - 0.4), max(border, 1.0) * 4
+
+
+def _sanitize_shifts(p, raw, n_sides):
+    """One shift per side (whole mm, + outward, - inward; dovetail edge
+    order), or [] for a circle or when every side stays put."""
+    if p['shape'] == 'CIRCLE' or not isinstance(raw, list):
+        return []
+    lo, hi = shift_range(p)
+    lo, hi = math.ceil(lo), math.floor(hi)
+    shifts = []
+    for i in range(n_sides):
+        try:
+            v = float(raw[i]) if i < len(raw) else 0.0
+        except (TypeError, ValueError):
+            v = 0.0
+        shifts.append(float(max(lo, min(hi, round(v)))) if math.isfinite(v) else 0.0)
+    return shifts if any(shifts) else []
 
 
 def _sanitize_text(prop, raw):
@@ -171,6 +200,62 @@ def plate_outline(p):
     return _expand_outline(map_outline(p), p['objSize'] * p['outerBorderSize'] / 200.0, shape=p['shape'])
 
 
+def shifted_outline(p):
+    """plate_outline with every side moved along its outward normal by its
+    'sideShifts' (mm) -- the neighbouring corners follow, so the sides stay
+    straight. The plain plate_outline when nothing is shifted."""
+    from shapely.geometry import Polygon
+
+    outline = plate_outline(p)
+    shifts = p.get('sideShifts') or []
+    if not shifts:
+        return outline
+    angles = medal_holder._dovetail_angles(_dovetail_shape(p))
+    coords = list(outline.exterior.coords)[:-1]
+    if outline.exterior.is_ccw is False:
+        coords.reverse()
+    minx, miny, maxx, maxy = outline.bounds
+    far = 4 * (max(maxx - minx, maxy - miny) + max(abs(s) for s in shifts) + 10)
+    result = Polygon([(-far, -far), (far, -far), (far, far), (-far, far)])
+    for k, (x0, y0) in enumerate(coords):
+        x1, y1 = coords[(k + 1) % len(coords)]
+        length = math.hypot(x1 - x0, y1 - y0)
+        if length < 1e-9:
+            continue
+        nx, ny = (y1 - y0) / length, -(x1 - x0) / length  # outward (counter-clockwise ring)
+        shift = 0.0
+        normal = math.atan2(ny, nx)
+        for i, a in enumerate(angles):
+            if i < len(shifts) and abs(math.remainder(normal - a, math.tau)) < math.radians(1):
+                shift = shifts[i]
+                break
+        # This side's half plane, its edge moved by *shift*.
+        ox, oy = x0 + nx * shift, y0 + ny * shift
+        dx, dy = (x1 - x0) / length, (y1 - y0) / length
+        result = result.intersection(Polygon([
+            (ox - dx * far, oy - dy * far), (ox + dx * far, oy + dy * far),
+            (ox + dx * far - nx * far, oy + dy * far - ny * far),
+            (ox - dx * far - nx * far, oy - dy * far - ny * far),
+        ]))
+    return result
+
+
+def side_spots(p):
+    """[{'index', 'x', 'y', 'angle', 'shift'}] -- the middle of every side
+    (on the shifted plate), for the page's Shift Sides markers. [] for a
+    circle."""
+    if p['shape'] == 'CIRCLE':
+        return []
+    shifts = p.get('sideShifts') or []
+    _inner, outer = _ring_radii(p)
+    spots = []
+    for i, a in enumerate(medal_holder._dovetail_angles(_dovetail_shape(p))):
+        shift = shifts[i] if i < len(shifts) else 0.0
+        spots.append({'index': i, 'x': math.cos(a) * (outer + shift), 'y': math.sin(a) * (outer + shift),
+                      'angle': a, 'shift': shift})
+    return spots
+
+
 def _ring_radii(p):
     """(map, plate) inradius -- what text_layouts._ring_radii measures from
     the built objects, here from the outlines directly."""
@@ -191,7 +276,11 @@ def text_spots(p):
     clickable markers: [{'field', 'label', 'x', 'y', 'z', 'angle', 'face'}].
     face 'top' = flat on the front ring (Outer Edge, Curved), 'side' = on
     the side wall (Front Face). Same angles/radii as text_layouts places
-    the text itself (text_angle_preset is always 0 here)."""
+    the text itself (text_angle_preset is always 0 here) -- on the
+    unshifted plate, so a field whose spot a shifted side moved off the
+    plate (or, for Front Face, away from its wall) is left out."""
+    from shapely.geometry import Point
+
     from .. import text_layouts as tl
 
     layout = p['textLayout']
@@ -205,6 +294,7 @@ def text_spots(p):
         return []
     inner, outer = _ring_radii(p)
     t = p['plateThickness']
+    shifted = shifted_outline(p) if p.get('sideShifts') else None
     spots = []
     for row in rows:
         field = tl._FIELD_TO_PROP[row[0]]
@@ -215,6 +305,12 @@ def text_spots(p):
             r, z, face = (inner + outer) / 2, t, 'top'
         else:
             r, z, face = tl._polygon_radius_at_angle((inner + outer) / 2, p['shape'], a), t, 'top'
+        if shifted is not None:
+            point = Point(math.cos(a) * r, math.sin(a) * r)
+            if face == 'side' and shifted.exterior.distance(point) > 0.05:
+                continue
+            if face == 'top' and not shifted.contains(point.buffer((outer - inner) * 0.3)):
+                continue
         spots.append({'field': field, 'label': _FIELD_LABELS[field],
                       'x': math.cos(a) * r, 'y': math.sin(a) * r, 'z': z, 'angle': a, 'face': face})
     return spots
@@ -245,7 +341,9 @@ def _dovetail_params(p):
     _inner, outer = _ring_radii(p)
     size = 2 * outer / 0.866 if p['shape'] == 'HEXAGON' else 2 * outer
     return {'shape': _dovetail_shape(p), 'objSize': size,
-            'thickness': p['plateThickness'], 'dovetails': p['dovetails']}
+            'thickness': p['plateThickness'], 'dovetails': p['dovetails'],
+            # A dovetail moves with its shifted side.
+            'shifts': p.get('sideShifts') or []}
 
 
 def _cut_dovetails(p, plate):
@@ -355,13 +453,16 @@ def build_objects(p, name='Backplate', keep_selection=False):
                 map_stub, 'SOLID_PLATE', shape=p['shape'],
                 outer_border_pct=p['outerBorderSize'], thickness=t,
                 bevel=p['plateBevel'], name=name,
+                outline=shifted_outline(p) if p.get('sideShifts') else None,
             )
             if plate is None:
                 raise ValueError(_rpt("Could not build the plate"))
             # Sit it on the ground: local [-t, 0] -> world [0, t].
             plate.location.z += t
 
-            fields = {prop for prop, spec in p['texts'].items() if spec}
+            # Only the fields whose spot is still on the (shifted) plate.
+            room = {s['field'] for s in text_spots(p)}
+            fields = {prop for prop, spec in p['texts'].items() if spec and prop in room}
             if p['textLayout'] != 'NONE' and fields:
                 inset = p['textPlacement']
                 text = apply_text_layout(
@@ -419,11 +520,17 @@ def preview_info(p):
         'textSpots': text_spots(p),
         'textRoom': text_room(p),
         'plateSize': _plate_width(p),
+        'sideSpots': side_spots(p),
+        'sideShifts': p.get('sideShifts') or [],
+        'shiftRange': list(shift_range(p)),
+        # The page's "Half in" preset: halfway to a neighbour as close as
+        # this plate's border (like tiled backplates meet).
+        'borderWidth': p['objSize'] * p['outerBorderSize'] / 200.0,
     }
 
 
 def _plate_width(p):
-    minx, _miny, maxx, _maxy = plate_outline(p).bounds
+    minx, _miny, maxx, _maxy = shifted_outline(p).bounds
     return maxx - minx
 
 
@@ -440,6 +547,103 @@ def write_preview_glb(p, path):
         for obj in (plate, text):
             if obj is not None:
                 remove_object(obj)
+
+
+def edit_target(context):
+    """(plate, text or None, params, own) of the backplate selected in
+    Blender -- the active object first, its text counts too -- or None.
+    *own*: made by the Backplate Generator (its stored PARAMS_PROP), which
+    the page's Generate then replaces; otherwise a map's Solid Plate (Shape
+    Extras, Post-processing's Backplate), read from its metadata
+    (_plate_params) as a starting point only."""
+    import json
+
+    candidates = [context.view_layer.objects.active] + list(context.selected_objects)
+    for obj in candidates:
+        if obj is None:
+            continue
+        plate = obj
+        if PARAMS_PROP not in plate and obj.name.endswith("_Text"):
+            plate = bpy.data.objects.get(obj.name[:-len("_Text")]) or obj
+        raw = plate.get(PARAMS_PROP)
+        if raw:
+            try:
+                params = json.loads(raw)
+            except (TypeError, ValueError):
+                params = None
+            if isinstance(params, dict):
+                return plate, bpy.data.objects.get(f"{plate.name}_Text"), params, True
+        params = _plate_params(plate)
+        if params is not None:
+            return plate, None, params, False
+    return None
+
+
+def _plate_params(plate):
+    """Backplate Generator params for a map's Solid Plate, from the
+    metadata the Shape Extras builders stamp on it -- its shape, sizes,
+    text settings, the texts of its map's Post-processing backplate, and a
+    tiled plate's cut sides as side shifts. None for anything else."""
+    from shapely import wkt
+    from shapely.affinity import rotate as shp_rotate
+    from shapely.errors import ShapelyError
+
+    if plate.get("Object type") != "PLATE" or plate.get("plateMode") != "SOLID_PLATE":
+        return None
+    shape = str(plate.get("Shape") or "")
+    if shape not in SHAPES:
+        return None
+    params = {"shape": shape}
+    for key in ("objSize", "plateThickness", "outerBorderSize", "plateInsertValue", "plateBevel",
+                "textSize", "textSizeTitle"):
+        try:
+            if key in plate:
+                params[key] = float(plate[key])
+        except (TypeError, ValueError):
+            pass
+    for key in ("textLayout", "textFont"):
+        if isinstance(plate.get(key), str):
+            params[key] = plate[key]
+    if "textPlacement" in plate:
+        params["textPlacement"] = bool(plate["textPlacement"])
+
+    # The map it's under: its Post-processing backplate's texts.
+    map_obj = bpy.data.objects.get(plate.name[:-len("_Plate")]) if plate.name.endswith("_Plate") else None
+    if map_obj is not None and map_obj.get("Object type") == "MAP":
+        from ...post_process import backplate_settings, edge_texts
+
+        data = backplate_settings(map_obj) or {}
+        settings = data.get("settings") or {}
+        for key in ("textSize", "textSizeTitle", "textFont", "textPlacement", "handleStyle"):
+            if key in settings:
+                params[key] = settings[key]
+        texts = edge_texts(map_obj)
+        if texts:
+            params["texts"] = texts
+            params["textLayout"] = data.get("textLayout") or params.get("textLayout")
+
+    # A tiled plate's cut sides: how much closer each side is than on the
+    # uncut plate, in the map's own (unrotated) frame.
+    try:
+        if plate.get("plate_full_wkt") and plate.get("plate_wkt"):
+            rotation = float(plate.get("shapeRotation", 0) or 0)
+            full = wkt.loads(plate["plate_full_wkt"])
+            cut = wkt.loads(plate["plate_wkt"])
+            if rotation:
+                full = shp_rotate(full, -rotation, origin=(0, 0))
+                cut = shp_rotate(cut, -rotation, origin=(0, 0))
+
+            def reach(geom, a):
+                import shapely
+
+                xy = shapely.get_coordinates(geom)
+                return float((xy[:, 0] * math.cos(a) + xy[:, 1] * math.sin(a)).max())
+
+            angles = medal_holder._dovetail_angles(_dovetail_shape({"shape": shape}))
+            params["sideShifts"] = [round(reach(cut, a) - reach(full, a)) for a in angles]
+    except (ShapelyError, TypeError, ValueError):
+        pass
+    return params
 
 
 def place_at(objs, location):

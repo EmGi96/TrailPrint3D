@@ -266,7 +266,82 @@ def _limited_dissolve(obj, angle_limit=0.01):
         print(f"[TrailPrint3D] limited dissolve skipped: {exc!r}")
 
 
-def _apply_perimeter_bevel(obj, bevel_amount, top_z, bottom_z):
+def map_world_outline(map_obj):
+    """*map_obj*'s outline (its stored WKT, rotated by its shapeRotation)
+    where the map lies in world X/Y -- the frame create_generic_plate builds
+    in, moved to the map's location. None without a stored outline."""
+    from shapely.affinity import translate as shp_translate
+
+    poly = _shapely_outline(map_obj)
+    if poly is None:
+        return None
+    rotation = float(map_obj.get("shapeRotation", 0) or 0)
+    if rotation:
+        poly = g2d.validate(shp_rotate(poly, rotation, origin=(0, 0)))
+    loc = map_obj.matrix_world.translation
+    return shp_translate(poly, loc.x, loc.y)
+
+
+# Spacing (mm) of the points tile_plate_cells samples the outlines with.
+# Between two parallel edges g mm apart the seam strays at most about
+# spacing^2 / (4 g) from the true middle -- ~0.03 mm at a 2 mm gap.
+_TILE_SEAM_SPACING = 0.5
+
+
+def tile_plate_cells(outlines, spacing=_TILE_SEAM_SPACING):
+    """Split the plane between the map *outlines* (world X/Y Shapely
+    polygons): for each one, the region closer to it than to any other.
+    Each tile's backplate is its usual plate clipped to its own region, so
+    plates keep their full border on the outside and meet halfway across
+    the gap wherever two tiles face each other.
+
+    A Voronoi diagram of points sampled along every outline, merged per
+    outline -- the cells of neighbouring tiles share their seam exactly, so
+    the plates fit against each other without gaps or overlaps. Returns one
+    geometry per outline, in order."""
+    import numpy as np
+    import shapely
+
+    pts = []
+    owners = []
+    seen = set()
+    for i, poly in enumerate(outlines):
+        coords = shapely.get_coordinates(shapely.segmentize(poly.boundary, spacing))
+        for x, y in coords:
+            key = (round(x, 4), round(y, 4))
+            if key in seen:  # ring closure, or tiles touching each other
+                continue
+            seen.add(key)
+            pts.append((x, y))
+            owners.append(i)
+    owners = np.asarray(owners)
+    # Evenly spaced points along straight edges are cocircular, which leaves
+    # GEOS's Voronoi cells self-intersecting -- a tiny fixed jitter breaks
+    # the ties without moving the seams.
+    pts = np.asarray(pts) + np.random.default_rng(0).uniform(-1e-3, 1e-3, (len(pts), 2))
+    minx = min(p.bounds[0] for p in outlines)
+    miny = min(p.bounds[1] for p in outlines)
+    maxx = max(p.bounds[2] for p in outlines)
+    maxy = max(p.bounds[3] for p in outlines)
+    pad = max(maxx - minx, maxy - miny) + 10.0
+    extent = shapely.box(minx - pad, miny - pad, maxx + pad, maxy + pad)
+    diagram = shapely.voronoi_polygons(shapely.multipoints(pts), extend_to=extent, ordered=True)
+    cells = np.asarray(shapely.get_parts(diagram))
+    try:
+        merged = [shapely.coverage_union_all(cells[owners == i]) for i in range(len(outlines))]
+    except shapely.errors.GEOSException:
+        merged = [shapely.union_all(shapely.make_valid(cells[owners == i])) for i in range(len(outlines))]
+    merged = [g2d.validate(g) for g in merged]
+    # Sampling leaves the seams as fine zig-zags; straighten them together
+    # so neighbours keep sharing every seam vertex.
+    try:
+        merged = list(shapely.coverage_simplify(merged, spacing * 0.1, simplify_boundary=False))
+    except Exception as exc:  # noqa: BLE001 - the unsimplified seams still fit
+        print(f"[TrailPrint3D] tile plate seams not simplified: {exc!r}")
+    return merged
+
+
+def _apply_perimeter_bevel(obj, bevel_amount, top_z, bottom_z, skip_edge=None):
     """Bevel ONLY the outer top and bottom perimeter of a plate.
 
     An edge is eligible if it sits at a cap height AND is the boundary
@@ -284,6 +359,10 @@ def _apply_perimeter_bevel(obj, bevel_amount, top_z, bottom_z):
     Callers MUST ensure the mesh has consistent face winding before
     calling this (recalculateNormals beforehand) — the outward test
     depends on face normals actually pointing outward.
+
+    *skip_edge(x, y)*: True keeps the TOP edge whose midpoint lies there
+    sharp (a tiled plate's seams, where it meets its neighbour's plate --
+    flush on top); its bottom edge is bevelled like the rest.
     """
     if bevel_amount <= 0:
         return
@@ -336,6 +415,12 @@ def _apply_perimeter_bevel(obj, bevel_amount, top_z, bottom_z):
             continue
         if not _faces_outward(e, wall):
             continue
+        # Seams stay sharp on top only: the tiles' surfaces meet flush, and
+        # the bottom keeps its bevel all round (no elephant's foot there).
+        if skip_edge is not None and _at_cap_height(e, top_z):
+            mid = (e.verts[0].co + e.verts[1].co) / 2
+            if skip_edge(mid.x, mid.y):
+                continue
         bevel_edges.append(e)
 
     print(
@@ -395,11 +480,23 @@ def create_generic_plate(
     wall=2.0,
     bottom_wall=1.0,
     name=None,
+    clip=None,
+    outline=None,
 ) -> bpy.types.Object | None:
     """Build a plate or shell for *any* map shape from its stored WKT.
 
     mode = "SOLID_PLATE" : buffered slab, top at z=0, bottom at -thickness.
-    mode = "SHELL"       : hollow tray — outer wall buffered by tolerance+wall,
+                           With *clip* (a Shapely geometry in the plate's
+                           own frame -- the map's location at 0, 0) the
+                           slab is cut down to it: one tile of a tiled
+                           backplate (tile_plate_cells). Its cut edges stay
+                           unbevelled on top so the tiles sit flush; the
+                           bottom is bevelled all round.
+                           *outline* (a Shapely polygon, same frame)
+                           replaces the grown outline -- the Backplate
+                           Generator's plate with single sides shifted in or
+                           out; the grown one stays its plate_full_wkt.
+    mode = "SHELL"    : hollow tray — outer wall buffered by tolerance+wall,
                            inner wall buffered by tolerance, floor at
                            -thickness + bottom_wall.
 
@@ -428,13 +525,44 @@ def create_generic_plate(
             return None
         outer_poly = _rotated(outer_poly)
         poly = _rotated(poly)
+        skip_edge = None
+        full_wkt = None
+        if outline is not None:
+            # Text_layouts._ring_radii measures the border from the grown
+            # outline, so text stays where it sits on the unshifted plate.
+            full_wkt = outer_poly.wkt
+            outer_poly = g2d.validate(outline)
+            if outer_poly is None or outer_poly.is_empty:
+                return None
+        if clip is not None:
+            from shapely.geometry import MultiPolygon, Point, Polygon
+
+            # The uncut outline: text_layouts._ring_radii measures the
+            # border from it -- the cut plate's own bounds are off-centre.
+            full_wkt = full_wkt or outer_poly.wkt
+            full_edge = outer_poly.exterior
+            # The tile cells' seams come from jittered points: straight
+            # lines with points wobbling by ~0.001 mm, and corners where
+            # four tiles meet doubled 0.001 mm apart. Those near-zero edges
+            # would make _apply_perimeter_bevel's overlap clamp shrink the
+            # whole bevel to nothing -- dropped here (moves a seam by at most
+            # 0.02 mm).
+            outer_poly = g2d.validate(outer_poly.intersection(clip).simplify(0.02, preserve_topology=True))
+            parts = [p for p in getattr(outer_poly, "geoms", [outer_poly])
+                     if isinstance(p, Polygon) and p.area > 1e-6]
+            if not parts:
+                return None
+            outer_poly = parts[0] if len(parts) == 1 else MultiPolygon(parts)
+
+            def skip_edge(x, y):
+                return full_edge.distance(Point(x, y)) > 0.01
 
         plate_obj = _build_prism(outer_poly, 0.0, -thickness, base_name)
         if plate_obj is None:
             return None
         recalculateNormals(plate_obj)
         _limited_dissolve(plate_obj, angle_limit=0.01)
-        _apply_perimeter_bevel(plate_obj, bevel, 0.0, -thickness)
+        _apply_perimeter_bevel(plate_obj, bevel, 0.0, -thickness, skip_edge=skip_edge)
         recalculateNormals(plate_obj)
         handle_style = bpy.context.scene.tp3d.handleStyle
         if handle_style != "NONE" and temp.PREMIUMVERSION:
@@ -447,6 +575,8 @@ def create_generic_plate(
             )
 
         _store_wkt_metadata(plate_obj, outer_poly.wkt, poly.wkt, mode)
+        if full_wkt is not None:
+            plate_obj["plate_full_wkt"] = full_wkt
         plate_obj.name = base_name
         plate_obj.data.name = base_name
         _assign_black_material(plate_obj)

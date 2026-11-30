@@ -27,6 +27,12 @@ if _pkg is None:
 
 T = sys.modules[_pkg]
 
+# Unregister the running version *before* reloading anything: unregister()
+# walks the package's own class lists, so after a reload it would try to
+# remove the new classes (never registered) and leave the old ones in place
+# ("... has been registered before, unregistering previous" on register).
+T.unregister()
+
 def _imp(subpath):
     """Import a submodule that may not yet be an attribute of the package."""
     return importlib.import_module(f"{_pkg}.{subpath}")
@@ -215,6 +221,6 @@ importlib.reload(T.operators)
 # Root package last
 importlib.reload(T)
 
-T.unregister()
+# (unregistered at the top, before the reloads)
 T.register()
 print(f"TrailPrint3D reloaded! (package: {_pkg})")

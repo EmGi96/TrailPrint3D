@@ -173,9 +173,19 @@ function reposition(H) {
 // chrome is recalculated on every fit so it automatically becomes 0
 // after the native frame is stripped by Win32.
 var _rafId = null;
+// Embedded in a generator page (an iframe, progress_win.py --embed): that
+// page sizes the frame to the card (picker_ui.js tp3dShowGenerationProgress)
+// -- the window can't resize itself there.
+function tellEmbedder() {
+  if (window.parent === window) return;
+  window.parent.postMessage({ tp3dProgressHeight: document.getElementById('card').offsetHeight }, '*');
+}
+
 function fitWindow() {
   if (_rafId) cancelAnimationFrame(_rafId);
   _rafId = requestAnimationFrame(function() {
+    tellEmbedder();
+    if (window.parent !== window) return;
     var chrome = window.outerHeight - window.innerHeight;
     var h = document.getElementById('card').offsetHeight;
     var newH = h + chrome;
@@ -187,6 +197,8 @@ function fitWindow() {
 }
 
 window.addEventListener('load', function() {
+  tellEmbedder();
+  if (window.parent !== window) return;
   var chrome = window.outerHeight - window.innerHeight;
   var h = document.getElementById('card').offsetHeight;
   window.resizeTo(_winW, h + chrome);

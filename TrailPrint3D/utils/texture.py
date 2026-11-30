@@ -1562,11 +1562,31 @@ def _remap_palette(palette, mapping, keep_hexes):
 
 
 def _remap_float_pixels(pixels, mapping):
+    """Recolor *pixels* (flat RGBA float, in place) by *mapping*, as
+    _remap_rgb_u8 does; returns how many pixels it matched.
+
+    A paint texture has only a handful of distinct colors: each is remapped
+    once and the pixels follow through a lookup table -- comparing every
+    pixel of an 8k texture with every mapped color took seconds per tile."""
     arr = pixels.reshape(-1, 4)
-    u8 = np.clip(np.rint(arr[:, :3] * 255.0), 0, 255)
-    out, changed = _remap_rgb_u8(u8, mapping)
-    arr[changed, :3] = out[changed].astype(np.float32) / 255.0
-    return int(np.count_nonzero(changed))
+    key = np.zeros(len(arr), dtype=np.uint32)
+    for channel, shift in ((0, 16), (1, 8), (2, 0)):
+        key |= np.clip(np.rint(arr[:, channel] * 255.0), 0, 255).astype(np.uint32) << shift
+    colors = np.flatnonzero(np.bincount(key, minlength=1 << 24)).astype(np.uint32)
+    rgb = np.stack(((colors >> 16) & 255, (colors >> 8) & 255, colors & 255), axis=-1)
+    out, matched = _remap_rgb_u8(rgb, mapping)
+    if not matched.any():
+        return 0
+    lut = np.zeros(1 << 24, dtype=bool)
+    lut[colors[matched]] = True
+    idx = np.flatnonzero(lut[key])
+    new = np.zeros(1 << 24, dtype=np.uint32)
+    out = out.astype(np.uint32)
+    new[colors[matched]] = (out[matched, 0] << 16) | (out[matched, 1] << 8) | out[matched, 2]
+    target = new[key[idx]]
+    for channel, shift in ((0, 16), (1, 8), (2, 0)):
+        arr[idx, channel] = ((target >> shift) & 255).astype(np.float32) / 255.0
+    return int(len(idx))
 
 
 def _remap_palette_prop(mesh, mapping, keep_hexes):

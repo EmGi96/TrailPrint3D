@@ -80,6 +80,9 @@ BACKPLATE_PROP = "Backplate"
 # can replace it.
 BACKPLATE_LIFT_PROP = "BackplateLift"
 BACKPLATE_SETTINGS_PROP = "BackplateSettings"
+# A tile of a tiled backplate: the cut its plate got (WKT, the plate's own
+# frame), so its text can be changed without its neighbours.
+BACKPLATE_CLIP_PROP = "BackplateClip"
 # The scene settings the Backplate popup (assets/shape_extras.js) sends with
 # its Apply, set through ui_state.apply_setting_update (same keys, same
 # whitelist as the generator pages' /update_setting).
@@ -330,6 +333,12 @@ def _paint_image(obj):
 def _save_image(image):
     from .utils import texture
 
+    # Packed: its packed PNG *is* its pixels -- kept as is (milliseconds),
+    # where reading and encoding an 8k paint texture's pixels takes seconds,
+    # for every tile, before every action.
+    data = _packed_bytes(image)
+    if data is not None:
+        return {"name": image.name, "packed": data}
     pixels = np.empty(len(image.pixels), dtype=np.float32)
     image.pixels.foreach_get(pixels)
     arr = pixels.reshape((image.size[1], image.size[0], 4))
@@ -345,6 +354,13 @@ def _restore_image(state):
     image = bpy.data.images.get(state["name"])
     if image is None:
         return
+    if "packed" in state:
+        data = state["packed"]
+        if image.is_dirty or image.packed_file is None or bytes(image.packed_file.data) != data:
+            # The packed PNG back, its pixels re-read from it (lazily).
+            image.pack(data=data, data_len=len(data))
+            image.reload()
+        return
     if "indexed" in state:
         palette, index, shape = state["indexed"]
         pixels = texture._decode_indexed(palette, index, shape).ravel()
@@ -354,6 +370,44 @@ def _restore_image(state):
         return  # the image was rebuilt at another size since
     image.pixels.foreach_set(pixels)
     image.pack()
+
+
+# image name -> (token, colors): image_colors' answer while the image is
+# unchanged -- the page info asks after every action, for every tile.
+_IMAGE_COLORS_CACHE = {}
+
+
+def image_colors(image):
+    """Sorted array of every RGB color (0xRRGGBB, 8 bits a channel) in
+    *image*. Cached while its packed PNG stays the same: scanning an 8k paint
+    texture takes a second or two."""
+    token = _image_token(image)
+    if token is not None:
+        cached = _IMAGE_COLORS_CACHE.get(image.name)
+        if cached is not None and cached[0] == token:
+            return cached[1]
+    pixels = np.empty(len(image.pixels), dtype=np.float32)
+    image.pixels.foreach_get(pixels)
+    packed = np.zeros(len(pixels) // 4, dtype=np.uint32)
+    for channel, shift in ((0, 16), (1, 8), (2, 0)):
+        values = np.rint(pixels[channel::4] * 255.0)
+        packed |= np.clip(values, 0, 255).astype(np.uint32) << shift
+    del pixels
+    colors = np.flatnonzero(np.bincount(packed, minlength=1 << 24)).astype(np.uint32)
+    if token is not None:
+        _IMAGE_COLORS_CACHE[image.name] = (token, colors)
+    return colors
+
+
+def _image_has_color(image, rgb, tolerance=2):
+    """True if *image* has a pixel within *tolerance* of *rgb* (0-255) in
+    every channel."""
+    colors = image_colors(image)
+    channels = ((colors >> 16) & 255, (colors >> 8) & 255, colors & 255)
+    near = np.ones(len(colors), dtype=bool)
+    for values, target in zip(channels, rgb):
+        near &= np.abs(values.astype(np.float32) - float(target)) <= tolerance
+    return bool(near.any())
 
 
 def _remove_object(obj):
@@ -542,10 +596,8 @@ def _srgb_to_linear(c):
     return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
 
 
-def _material_info(material, image_cache):
-    """('texture', pixels HxWx4 sRGB) or ('color', linear rgb) for one slot."""
-    from .utils.color import material_to_srgb
-
+def _material_image(material):
+    """The image texture feeding *material*'s Base Color, or None."""
     if material is not None and material.use_nodes and material.node_tree is not None:
         bsdf = next((n for n in material.node_tree.nodes if n.type == "BSDF_PRINCIPLED"), None)
         if bsdf is not None:
@@ -553,18 +605,141 @@ def _material_info(material, image_cache):
             if base is not None and base.is_linked:
                 node = base.links[0].from_node
                 if node.type == "TEX_IMAGE" and node.image is not None and node.image.size[0] > 0:
-                    image = node.image
-                    if image.name not in image_cache:
-                        px = np.empty(len(image.pixels), dtype=np.float32)
-                        image.pixels.foreach_get(px)
-                        image_cache[image.name] = px.reshape((image.size[1], image.size[0], 4))
-                    return ("texture", image_cache[image.name])
+                    return node.image
+    return None
+
+
+def _image_pixels(image, image_cache):
+    """*image*'s pixels (H x W x 4 sRGB), read once per *image_cache*."""
+    if image.name not in image_cache:
+        px = np.empty(len(image.pixels), dtype=np.float32)
+        image.pixels.foreach_get(px)
+        image_cache[image.name] = px.reshape((image.size[1], image.size[0], 4))
+    return image_cache[image.name]
+
+
+def _material_info(material, image_cache):
+    """('texture', pixels HxWx4 sRGB) or ('color', linear rgb) for one slot."""
+    from .utils.color import material_to_srgb
+
+    image = _material_image(material)
+    if image is not None:
+        return ("texture", _image_pixels(image, image_cache))
     srgb = material_to_srgb(material, _FALLBACK_SRGB) if material is not None else _FALLBACK_SRGB
     return ("color", _srgb_to_linear(np.array(srgb, dtype=np.float32) / 255.0))
 
 
+# image name -> (token, {texel-index hash: sRGB colors}): the viewer GLB's
+# texture samples while the image is unchanged -- reading an 8k paint
+# texture's pixels takes a fraction of a second, for every tile, after
+# every action, for a few thousand triangle colors.
+_TEXEL_CACHE = {}
+
+
+def _packed_bytes(image):
+    """*image*'s packed PNG, up to date with its pixels -- or None for an
+    image that isn't packed (it's read from its file). One painted since its
+    last pack (a generation step, a tool) is packed again first: a tenth of
+    a second for an 8k paint texture."""
+    if image.packed_file is None:
+        return None
+    if image.is_dirty:
+        image.pack()
+    return bytes(image.packed_file.data)
+
+
+def _image_token(image):
+    """What identifies *image*'s pixels while unchanged: its size and packed
+    PNG, or None (not packed) -- not cacheable."""
+    data = _packed_bytes(image)
+    if data is None:
+        return None
+    return (tuple(image.size), hash(data))
+
+
+def _sample_texture(image, px, py, image_cache):
+    """sRGB (N, 3) of *image* at texels (*px*, *py*)."""
+    token = _image_token(image)
+    if token is None:
+        return _image_pixels(image, image_cache)[py, px, :3]
+    key = hash(px.tobytes() + py.tobytes())
+    cached = _TEXEL_CACHE.get(image.name)
+    if cached is None or cached[0] != token:
+        cached = _TEXEL_CACHE[image.name] = (token, {})
+    samples = cached[1].get(key)
+    if samples is None:
+        samples = np.array(_image_pixels(image, image_cache)[py, px, :3])
+        if len(cached[1]) >= 8:  # a few meshes per texture (a map, its puzzle pieces)
+            cached[1].clear()
+        cached[1][key] = samples
+    return samples
+
+
+# The viewer's copy of a paint texture: at most this many pixels across
+# (every n-th pixel -- never blended, so its colors stay the paint's own).
+VIEWER_TEXTURE_SIZE = 2048
+# image name -> (token, PNG bytes) while the image is unchanged.
+_VIEWER_PNG_CACHE = {}
+
+
+def _png(rgb):
+    """PNG bytes of *rgb* (H x W x 3 uint8, top row first): palette-based
+    when it has at most 256 colors (a paint texture's usual handful),
+    else plain RGB."""
+    import zlib
+
+    h, w = rgb.shape[:2]
+    key = (rgb[..., 0].astype(np.uint32) << 16) | (rgb[..., 1].astype(np.uint32) << 8) | rgb[..., 2]
+    colors = np.flatnonzero(np.bincount(key.ravel(), minlength=1 << 24))
+
+    def chunk(kind, data):
+        return (struct.pack(">I", len(data)) + kind + data
+                + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF))
+
+    if len(colors) <= 256:
+        lut = np.zeros(1 << 24, dtype=np.uint8)
+        lut[colors] = np.arange(len(colors), dtype=np.uint8)
+        rows = lut[key]
+        palette = np.stack(((colors >> 16) & 255, (colors >> 8) & 255, colors & 255), axis=-1).astype(np.uint8)
+        header = struct.pack(">IIBBBBB", w, h, 8, 3, 0, 0, 0)
+        extra = chunk(b"PLTE", palette.tobytes())
+    else:
+        rows = rgb.reshape(h, w * 3)
+        header = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
+        extra = b""
+    raw = np.zeros((h, rows.shape[1] + 1), dtype=np.uint8)   # filter byte 0 per row
+    raw[:, 1:] = rows
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + extra
+            + chunk(b"IDAT", zlib.compress(raw.tobytes(), 6)) + chunk(b"IEND", b""))
+
+
+def viewer_texture_png(image, image_cache):
+    """PNG of *image* for the page's viewer: every n-th pixel up to
+    VIEWER_TEXTURE_SIZE across, top row first. Cached while the image is
+    unchanged (_image_token)."""
+    token = _image_token(image)
+    cached = _VIEWER_PNG_CACHE.get(image.name)
+    if token is not None and cached is not None and cached[0] == token:
+        return cached[1]
+    pixels = _image_pixels(image, image_cache)
+    step = max(1, -(-max(image.size[0], image.size[1]) // VIEWER_TEXTURE_SIZE))
+    small = pixels[::step, ::step, :3][::-1]
+    png = _png(np.clip(np.rint(small * 255.0), 0, 255).astype(np.uint8))
+    if token is not None:
+        _VIEWER_PNG_CACHE[image.name] = (token, png)
+    return png
+
+
 def _object_triangles(obj, depsgraph, image_cache):
-    """(positions (N*3, 3) float32 world mm, colors (N*3, 3) linear) or None."""
+    """{"positions": (N*3, 3) float32 world mm, "colors": (N*3, 3) linear,
+    "image": the paint texture the viewer shows on it, or None,
+    "uv": (N*3, 2) per-corner UVs into it (glTF's: v down) or None,
+    "textured": (N*3,) bool, the corners it covers} -- or None.
+
+    Textured corners are white: the viewer multiplies the texture by the
+    vertex color, so the texture's own pixels show, sharp, like in Blender.
+    A second textured material (rare) gets one color per triangle instead,
+    read at its centre."""
     evaluated = obj.evaluated_get(depsgraph)
     try:
         mesh = evaluated.to_mesh()
@@ -591,12 +766,15 @@ def _object_triangles(obj, depsgraph, image_cache):
         slots = [s.material for s in evaluated.material_slots] or [None]
         colors = np.empty((n * 3, 3), dtype=np.float32)
         uv = None
+        shown = None          # the texture the viewer shows (the first one)
+        corner_uv = None
+        textured = None
         corner_mats = np.repeat(tri_mats, 3)
         for index in np.unique(tri_mats):
             material = slots[index] if 0 <= index < len(slots) else None
-            kind, value = _material_info(material, image_cache)
+            image = _material_image(material)
             mask = corner_mats == index
-            if kind == "texture":
+            if image is not None:
                 if uv is None:
                     layer = mesh.uv_layers.active
                     if layer is None:
@@ -605,65 +783,112 @@ def _object_triangles(obj, depsgraph, image_cache):
                     uv = np.empty(len(mesh.loops) * 2, dtype=np.float32)
                     layer.data.foreach_get("uv", uv)
                     uv = uv.reshape(-1, 2)
-                h, w = value.shape[:2]
-                # One color per triangle, read at its centre: per-corner
-                # colors get blended across triangles that straddle two
-                # paint colors, and those in-between shades exist neither in
-                # the print nor for the page's Color by Height preview (it
-                # recolors exact base-color matches only, so the blended
-                # rim around every element kept a base-colored halo).
+                if shown is None or image == shown:
+                    shown = image
+                    if corner_uv is None:
+                        corner_uv = np.zeros((n * 3, 2), dtype=np.float32)
+                        textured = np.zeros(n * 3, dtype=bool)
+                    corner_uv[mask] = uv[tri_loops[mask]]
+                    textured |= mask
+                    colors[mask] = 1.0
+                    continue
+                w, h = image.size[0], image.size[1]
+                # Another texture: one color per triangle, read at its
+                # centre (per-corner colors would blend into shades that
+                # exist neither in the print nor for the Color by Height
+                # preview, which recolors exact base-color matches only).
                 centre_uv = uv[tri_loops[mask]].reshape(-1, 3, 2).mean(axis=1)
                 px = np.clip((centre_uv[:, 0] * w).astype(np.int64), 0, w - 1)
                 py = np.clip((centre_uv[:, 1] * h).astype(np.int64), 0, h - 1)
-                colors[mask] = np.repeat(_srgb_to_linear(value[py, px, :3]), 3, axis=0)
+                colors[mask] = np.repeat(_srgb_to_linear(_sample_texture(image, px, py, image_cache)), 3, axis=0)
             else:
-                colors[mask] = value
-        return positions, colors
+                colors[mask] = _material_info(material, image_cache)[1]
+        if corner_uv is not None:
+            corner_uv[:, 1] = 1.0 - corner_uv[:, 1]   # Blender's v up -> glTF's v down
+        return {"positions": positions, "colors": colors, "image": shown,
+                "uv": corner_uv, "textured": textured}
     finally:
         evaluated.to_mesh_clear()
 
 
 def write_scene_glb(path, parts, depsgraph):
-    """Write [(obj, extras), ...] as binary glTF: one non-indexed, flat
-    triangle primitive per object with per-corner COLOR_0 (linear, ushort),
-    in Blender world coordinates (Z-up, mm). No normals -- the page shades
-    flat. *extras* ends up as the three.js object's userData."""
+    """Write [(obj, extras), ...] as binary glTF: non-indexed, flat triangle
+    primitives with per-corner COLOR_0 (linear, ushort), in Blender world
+    coordinates (Z-up, mm). No normals -- the page shades flat. *extras*
+    ends up as the three.js object's userData.
+
+    A paint-textured object's textured triangles also get TEXCOORD_0 and a
+    material with the texture (viewer_texture_png, embedded once per image)
+    -- the viewer shows its pixels like Blender does. Its untextured
+    triangles, if any, go in a second node with the same extras."""
     image_cache = {}
     chunks, buffer_views, accessors, meshes, nodes = [], [], [], [], []
+    images, materials = [], []
+    material_of = {}   # image name -> glTF material index
     offset = 0
 
-    def add_view(data):
+    def add_view(data, target=34962):
         nonlocal offset
         pad = (-len(data)) % 4
         chunks.append(data + b"\x00" * pad)
-        buffer_views.append({"buffer": 0, "byteOffset": offset, "byteLength": len(data), "target": 34962})
+        view = {"buffer": 0, "byteOffset": offset, "byteLength": len(data)}
+        if target is not None:
+            view["target"] = target
+        buffer_views.append(view)
         offset += len(data) + pad
         return len(buffer_views) - 1
+
+    def material_for(image):
+        if image.name not in material_of:
+            view = add_view(viewer_texture_png(image, image_cache), target=None)
+            images.append({"bufferView": view, "mimeType": "image/png"})
+            materials.append({"pbrMetallicRoughness": {
+                "baseColorTexture": {"index": len(images) - 1}, "metallicFactor": 0.0}})
+            material_of[image.name] = len(materials) - 1
+        return material_of[image.name]
+
+    def add_node(name, extras, positions, colors, uv=None, image=None):
+        rgba = np.ones((len(colors), 4), dtype=np.float32)
+        rgba[:, :3] = np.clip(colors, 0.0, 1.0)
+        color_u16 = np.round(rgba * 65535).astype("<u2")
+        accessors.append({
+            "bufferView": add_view(positions.astype("<f4").tobytes()), "componentType": 5126,
+            "count": len(positions), "type": "VEC3",
+            "min": positions.min(axis=0).tolist(), "max": positions.max(axis=0).tolist(),
+        })
+        attributes = {"POSITION": len(accessors) - 1}
+        accessors.append({
+            "bufferView": add_view(color_u16.tobytes()), "componentType": 5123, "normalized": True,
+            "count": len(positions), "type": "VEC4",
+        })
+        attributes["COLOR_0"] = len(accessors) - 1
+        primitive = {"attributes": attributes}
+        if image is not None:
+            accessors.append({
+                "bufferView": add_view(uv.astype("<f4").tobytes()), "componentType": 5126,
+                "count": len(uv), "type": "VEC2",
+            })
+            attributes["TEXCOORD_0"] = len(accessors) - 1
+            primitive["material"] = material_for(image)
+        meshes.append({"name": name, "primitives": [primitive]})
+        nodes.append({"name": name, "mesh": len(meshes) - 1, "extras": extras})
 
     total_tris = 0
     for obj, extras in parts:
         tris = _object_triangles(obj, depsgraph, image_cache)
         if tris is None:
             continue
-        positions, colors = tris
+        positions, colors = tris["positions"], tris["colors"]
         total_tris += len(positions) // 3
-        rgba = np.ones((len(colors), 4), dtype=np.float32)
-        rgba[:, :3] = np.clip(colors, 0.0, 1.0)
-        color_u16 = np.round(rgba * 65535).astype("<u2")
-        pos_view = add_view(positions.astype("<f4").tobytes())
-        col_view = add_view(color_u16.tobytes())
-        accessors.append({
-            "bufferView": pos_view, "componentType": 5126, "count": len(positions), "type": "VEC3",
-            "min": positions.min(axis=0).tolist(), "max": positions.max(axis=0).tolist(),
-        })
-        accessors.append({
-            "bufferView": col_view, "componentType": 5123, "normalized": True,
-            "count": len(positions), "type": "VEC4",
-        })
-        meshes.append({"name": obj.name, "primitives": [{
-            "attributes": {"POSITION": len(accessors) - 2, "COLOR_0": len(accessors) - 1},
-        }]})
-        nodes.append({"name": obj.name, "mesh": len(meshes) - 1, "extras": extras})
+        image = tris["image"]
+        if image is None:
+            add_node(obj.name, extras, positions, colors)
+            continue
+        textured = tris["textured"]
+        add_node(obj.name, extras, positions[textured], colors[textured], tris["uv"][textured], image)
+        if not textured.all():
+            plain = ~textured
+            add_node(obj.name, extras, positions[plain], colors[plain])
 
     binary = b"".join(chunks)
     gltf = {
@@ -676,6 +901,13 @@ def write_scene_glb(path, parts, depsgraph):
         "bufferViews": buffer_views,
         "buffers": [{"byteLength": len(binary)}],
     }
+    if images:
+        gltf["images"] = images
+        # Nearest pixel, never blended: the paint's own colors (the Color by
+        # Height preview recolors exact base-color matches).
+        gltf["samplers"] = [{"magFilter": 9728, "minFilter": 9728, "wrapS": 33071, "wrapT": 33071}]
+        gltf["textures"] = [{"source": i, "sampler": 0} for i in range(len(images))]
+        gltf["materials"] = materials
     if not nodes:
         del gltf["accessors"], gltf["bufferViews"], gltf["buffers"], gltf["meshes"]
     json_bytes = json.dumps(gltf, separators=(",", ":")).encode("utf-8")
@@ -840,10 +1072,176 @@ def _remove_backplate(map_obj, companions, parts, messages):
     if lift:
         for obj in [map_obj] + rest:
             obj.location.z -= lift
-    for key in (BACKPLATE_PROP, BACKPLATE_LIFT_PROP, BACKPLATE_SETTINGS_PROP):
+    for key in (BACKPLATE_PROP, BACKPLATE_LIFT_PROP, BACKPLATE_SETTINGS_PROP, BACKPLATE_CLIP_PROP):
         if key in map_obj:
             del map_obj[key]
     return rest
+
+
+# ── Backplate Text: text on a backplate's outer border ───────────────────
+# Balls on the border of a Solid Plate, one per Outer Edge text field (the
+# Curved ring's on a circle); a tile of a tiled backplate only where its
+# border isn't cut away by the neighbouring tile's plate.
+
+
+def edge_text_layout(shape):
+    """The text layout that puts text flat on *shape*'s plate border."""
+    return "CURVED" if shape == "CIRCLE" else "OUTER_EDGE"
+
+
+def _edge_rows(shape):
+    from .utils import text_layouts as tl
+
+    table = tl.CURVED_RING_FIELDS if edge_text_layout(shape) == "CURVED" else tl.OUTER_EDGE_FIELDS
+    return table.get(shape) or []
+
+
+def _edge_spot_rows(map_obj, full_local, cut_local):
+    """[{field, label, x, y, angle}] -- each border text spot in the plate's
+    own frame (the map's location at 0, 0; turned with its shapeRotation),
+    where text_layouts puts that field's text. *full_local*: the plate's
+    uncut outline (its border's width), *cut_local*: what's left of it --
+    a spot is only offered where its text still fits on the plate."""
+    from shapely import wkt
+    from shapely.affinity import rotate as shp_rotate
+    from shapely.geometry import Point
+
+    from .utils import text_layouts as tl
+    from .utils.accessories.backplate import _FIELD_LABELS
+    from .utils.plate import measured_inradius
+
+    shape = map_obj.get("Shape")
+    rows = _edge_rows(shape)
+    if not rows or full_local is None or cut_local is None:
+        return []
+    rotation = float(map_obj.get("shapeRotation", 0) or 0)
+    inner = measured_inradius(wkt.loads(map_obj["map_polygon_wkt"]), shape)
+    unrotated = shp_rotate(full_local, -rotation, origin=(0, 0)) if rotation else full_local
+    outer = measured_inradius(unrotated, shape)
+    if outer <= inner:
+        return []
+    rect = tl._rect_half_extents(map_obj) if shape == "SQUARE" else None
+    preset = float(getattr(bpy.context.scene.tp3d, "text_angle_preset", 0) or 0)
+    margin = (outer - inner) * 0.3
+    spots = []
+    for row in rows:
+        angle = row[1] + preset
+        if edge_text_layout(shape) == "CURVED":
+            r = (inner + outer) / 2
+        else:
+            r = tl._polygon_radius_at_angle((inner + outer) / 2, shape, math.radians(angle), rect)
+        a = math.radians(angle + rotation)
+        x, y = math.cos(a) * r, math.sin(a) * r
+        if not cut_local.contains(Point(x, y).buffer(margin)):
+            continue
+        field = tl._FIELD_TO_PROP[row[0]]
+        spots.append({"field": field, "label": _FIELD_LABELS[field], "x": x, "y": y, "angle": a})
+    return spots
+
+
+def _tile_plate_outlines(map_obj, clip):
+    """(uncut, cut) outline of the plate create_generic_plate is about to
+    build around *map_obj* with *clip* -- with the scene's plate settings
+    and the map's own values swapped in (_map_scene_values)."""
+    from shapely.affinity import rotate as shp_rotate
+
+    from .utils.plate import _expand_outline, _shapely_outline
+
+    tp3d = bpy.context.scene.tp3d
+    poly = _shapely_outline(map_obj)
+    if poly is None:
+        return None, None
+    full = _expand_outline(poly, tp3d.objSize * tp3d.outerBorderSize / 200.0, shape=map_obj.get("Shape"))
+    rotation = float(map_obj.get("shapeRotation", 0) or 0)
+    if rotation:
+        full = shp_rotate(full, rotation, origin=(0, 0))
+    return full, (full if clip is None else full.intersection(clip))
+
+
+def _edge_text_plate(map_obj, companions):
+    plate = base_object(map_obj, companions)
+    if plate is map_obj or plate.get("Object type") != "PLATE" or plate.get("plateMode") != "SOLID_PLATE":
+        return None
+    return plate
+
+
+def edge_text_ineligible_reason(map_obj, companions):
+    """Why the Backplate Text tool can't put text on *map_obj*'s backplate,
+    or None."""
+    if "PuzzleRow" in map_obj:
+        return _rpt("Not for puzzle pieces")
+    if _edge_text_plate(map_obj, companions) is None or backplate_settings(map_obj) is None:
+        return _rpt("Needs a Solid Plate backplate from this page. Add one with Backplate first.")
+    if not _edge_rows(map_obj.get("Shape")):
+        return _rpt("This map's shape has no text spots on its border")
+    return None
+
+
+def edge_text_spots(map_obj, companions):
+    """[{field, label, x, y, z, angle}] in world space -- the Backplate Text
+    tool's balls on *map_obj*'s backplate border, [] when it has none."""
+    from shapely import wkt
+    from shapely.errors import ShapelyError
+
+    if edge_text_ineligible_reason(map_obj, companions) is not None:
+        return []
+    plate = _edge_text_plate(map_obj, companions)
+    try:
+        cut = wkt.loads(plate["plate_wkt"])
+        full = wkt.loads(plate.get("plate_full_wkt") or plate["plate_wkt"])
+        spots = _edge_spot_rows(map_obj, full, cut)
+    except (KeyError, TypeError, ValueError, ShapelyError):
+        return []
+    loc = plate.matrix_world.translation
+    top = _world_bounds(plate)[5]
+    for s in spots:
+        s["x"] += loc.x
+        s["y"] += loc.y
+        s["z"] = top
+    return spots
+
+
+def edge_texts(map_obj):
+    """{field: {"text", "icon"}} -- the border texts *map_obj*'s backplate
+    was built with ({} without, or with text in another layout). Icons as
+    utils.accessories.backplate takes them ("no", a built-in id, "mdi:<name>")."""
+    from .utils.text_objects import MDI_PREFIX
+
+    data = backplate_settings(map_obj) or {}
+    if data.get("textLayout") not in {"OUTER_EDGE", "CURVED"}:
+        return {}
+    settings = data.get("settings") or {}
+    result = {}
+    for field, icon_prop in zip(_TEXT_FIELD_KEYS, _ICON_KEYS):
+        text = str(settings.get(field) or "").strip()
+        if not text:
+            continue
+        icon = str(settings.get(icon_prop) or "no")
+        if icon == "mdi":
+            name = str(settings.get(icon_prop + "Mdi") or "").strip()
+            icon = MDI_PREFIX + name if name else "no"
+        result[field] = {"text": text, "icon": icon}
+    return result
+
+
+def _set_field_texts(tp3d, texts):
+    """Every text field (and its icon) of the scene set to *texts*
+    ({field: {"text", "icon"}}, edge_texts' form) -- the rest emptied."""
+    from .utils.text_objects import MDI_PREFIX
+
+    for field, icon_prop in zip(_TEXT_FIELD_KEYS, _ICON_KEYS):
+        spec = texts.get(field) if isinstance(texts.get(field), dict) else {}
+        setattr(tp3d, field, str(spec.get("text") or ""))
+        icon = str(spec.get("icon") or "no")
+        try:
+            if icon.startswith(MDI_PREFIX):
+                setattr(tp3d, icon_prop, "mdi")
+                setattr(tp3d, icon_prop + "Mdi", icon[len(MDI_PREFIX):])
+            else:
+                setattr(tp3d, icon_prop, icon)
+                setattr(tp3d, icon_prop + "Mdi", "")
+        except TypeError:  # an icon id the enum doesn't know
+            setattr(tp3d, icon_prop, "no")
 
 
 def backplate_settings(map_obj):
@@ -970,9 +1368,13 @@ def map_info(context, map_obj, companions, index):
     offset = map_obj.matrix_world.translation.z
     # check_paint: a textured map that already has colors greys out both
     # extruder modes (one image scan, shared by the two checks).
+    # Pixel (0, 0) is the base-color anchor, so any second color is paint
+    # (operators._paint_texture_has_colors, but cached per image).
+    paint_image = bpy.data.images.get(f"{map_obj.data.name}_MMU_Paint")
     painted = (
         operators._paint_texture_state(map_obj.data) == "texture"
-        and operators._paint_texture_has_colors(map_obj.data)
+        and paint_image is not None and paint_image.size[0] > 0 and paint_image.size[1] > 0
+        and len(image_colors(paint_image)) > 1
     )
     sem = operators._mountain_split_ineligible_reason(
         map_obj, tp3d, mode=operators.SPLIT_SINGLE_EXTRUDER, check_paint=False)
@@ -1020,6 +1422,10 @@ def map_info(context, map_obj, companions, index):
         # this map (too small a scale, no forest, already planted) or None.
         "groundMmPerMeter": ground_mm_per_meter(map_obj),
         "treesReason": trees_ineligible_reason(map_obj, companions),
+        # Too large a map for trees (they'd be too small to see): the page
+        # says so once for the whole map instead of per tile.
+        "treesTooSmall": bool(ground_mm_per_meter(map_obj) is not None
+                              and ground_mm_per_meter(map_obj) < TREE_MIN_MM_PER_M),
         "trees": bool(map_obj.get(TREES_PROP)),
         "snow": bool(map_obj.get(SNOW_PROP)),
         "magnetHoles": bool(base.get("MagnetHoles")),
@@ -1034,6 +1440,11 @@ def map_info(context, map_obj, companions, index):
         # The text codes' values on this map ({"{length}": "12.30km", ...}).
         "textCodes": map_text_codes(context, map_obj) if backplate_reason is None else None,
         "outlineSize": backplate_outline_size(map_obj),
+        # Backplate Text tool: the balls on the backplate's outer border
+        # ([] when it can't take text there) and the texts it has.
+        "edgeTextSpots": edge_text_spots(map_obj, companions),
+        "edgeTexts": {f: v["text"] for f, v in edge_texts(map_obj).items()},
+        "edgeTextReason": edge_text_ineligible_reason(map_obj, companions),
         "shapeRotation": int(map_obj.get("shapeRotation", 0) or 0),
     }
 
@@ -1457,6 +1868,7 @@ class PostProcessSession:
         "snow": "Snow",
         "colors": "Colors",
         "backplate": "Backplate",
+        "backplate_text": "Backplate Text",
     }
 
     def apply(self, context, action, params, disabled=()):
@@ -1679,16 +2091,14 @@ class PostProcessSession:
 
         A map that already has a backplate (from this tool or its generation)
         gets it replaced: the old parts go and the map is lowered back first.
-        Nothing chosen removes it."""
-        from .utils import _rtg_add_shape_extras
+        Nothing chosen removes it.
+
+        Several maps (the tiles of a Multi Tile map) get a tiled backplate
+        instead: _apply_tiled_backplate."""
         from .utils.shape_capabilities import PLATE_MODES_BY_SHAPE, valid_layouts
-        from .utils.ui_state import _SETTINGS_ROW_FIELDS, apply_setting_update
 
         if len(maps) > 1:
-            messages.append({"level": "WARNING", "text": _rpt(
-                "A backplate goes around one map at a time. Click the other tiles "
-                "in the 3D view to switch them off.")})
-            return False
+            return self._apply_tiled_backplate(context, maps, companions, params, messages)
         map_obj = maps[0]
         reason = backplate_ineligible_reason(map_obj, companions)
         if reason:
@@ -1715,6 +2125,133 @@ class PostProcessSession:
                 messages.append({"level": "INFO", "text": _rpt("Removed the backplate.")})
                 return True
 
+        self._use_backplate_settings(context, params, messages)
+        return self._build_backplate(context, map_obj, companions, plate_mode, text_layout, messages)
+
+    def _apply_tiled_backplate(self, context, maps, companions, params, messages):
+        """A Solid Plate under every tile of a Multi Tile map, cut into one
+        plate per tile: each keeps the full border on its outer sides, and
+        where it faces another tile it reaches halfway across the gap
+        (utils.plate.tile_plate_cells), so the plates fit together like the
+        tiles do. No text layout or medal handle -- those belong to a
+        single map's plate."""
+        from shapely.affinity import translate as shp_translate
+
+        from .utils.plate import map_world_outline, tile_plate_cells
+
+        for map_obj in maps:
+            reason = backplate_ineligible_reason(map_obj, companions)
+            if reason:
+                messages.append({"level": "WARNING", "text": f"{map_obj.name}: {reason}"})
+                return False
+        plate_mode = "SOLID_PLATE" if params.get("plateMode") == "SOLID_PLATE" else "NONE"
+        # Each tile's own parts -- what goes up and down with it.
+        own = {m.name: [c for c in companions if tile_of(c, maps, companions) == m.name] for m in maps}
+        old = {m.name: backplate_parts(m, own[m.name]) for m in maps}
+        if plate_mode == "NONE" and not any(old.values()):
+            messages.append({"level": "WARNING", "text": _rpt(
+                "Several tiles get a tiled Solid Plate. Choose Solid Plate first.")})
+            return False
+        # Each tile's own texts on its outer border (the Backplate Text
+        # tool's balls): {map name: {field: {"text", "icon"}}}. Without
+        # them (the Backplate popup's Apply) every tile keeps the texts it has.
+        tile_texts = params.get("tileTexts")
+        if not isinstance(tile_texts, dict):
+            tile_texts = {m.name: edge_texts(m) for m in maps}
+        for m in maps:
+            if old[m.name]:
+                own[m.name] = _remove_backplate(m, own[m.name], old[m.name], messages)
+        if plate_mode == "NONE":
+            messages.append({"level": "INFO", "text": _rpt("Removed the backplates.")})
+            return True
+
+        self._use_backplate_settings(context, params, messages)
+        cells = tile_plate_cells([map_world_outline(m) for m in maps])
+        for map_obj, cell in zip(maps, cells):
+            loc = map_obj.matrix_world.translation
+            clip = shp_translate(cell, -loc.x, -loc.y)
+            texts = tile_texts.get(map_obj.name)
+            if not self._build_with_edge_texts(context, map_obj, own[map_obj.name], clip,
+                                               texts if isinstance(texts, dict) else {}, messages):
+                return False
+        return True
+
+    def _apply_backplate_text(self, context, maps, companions, params, messages):
+        """The Backplate Text tool: text on the outer border of the switched-
+        on maps' backplates, at the spots the page shows as balls
+        (edge_text_spots). Rebuilds each backplate (single or tiled) with
+        the settings it was made with, only the texts changed.
+
+        *params*: {"texts": {map name: {field: text}}} -- every field of a
+        map that isn't listed (or is empty) has no text afterwards."""
+        texts = params.get("texts") if isinstance(params.get("texts"), dict) else {}
+        targets = [m for m in maps if edge_text_ineligible_reason(m, companions) is None]
+        if not targets:
+            reason = edge_text_ineligible_reason(maps[0], companions) if len(maps) == 1 else _rpt(
+                "None of these maps has a Solid Plate backplate from this page. Add one with Backplate first.")
+            messages.append({"level": "WARNING", "text": reason})
+            return False
+
+        def tile_texts(m):
+            # The new texts, each keeping the icon its field had.
+            old = edge_texts(m)
+            given = texts.get(m.name) if isinstance(texts.get(m.name), dict) else {}
+            return {f: {"text": str(t), "icon": (old.get(f) or {}).get("icon", "no")}
+                    for f, t in given.items() if f in _TEXT_FIELD_KEYS and str(t or "").strip()}
+
+        from shapely import wkt
+
+        # Each backplate is rebuilt on its own -- a tile of a tiled one with
+        # the cut it got then (BACKPLATE_CLIP_PROP), so its neighbours'
+        # plates (switched off or not) stay as they are.
+        # Who owns what, before any old plate is taken away.
+        owned = {m.name: [c for c in companions if tile_of(c, maps, companions) == m.name] for m in targets}
+        for m in targets:
+            new = tile_texts(m)
+            data = backplate_settings(m)
+            clip = wkt.loads(m[BACKPLATE_CLIP_PROP]) if m.get(BACKPLATE_CLIP_PROP) else None
+            own = owned[m.name]
+            own = _remove_backplate(m, own, backplate_parts(m, own), messages)
+            self._use_backplate_settings(context, {"settings": data.get("settings") or {}}, messages)
+            if not self._build_with_edge_texts(context, m, own, clip, new, messages):
+                return False
+        return True
+
+    def _build_with_edge_texts(self, context, map_obj, own, clip, texts, messages):
+        """A Solid Plate around *map_obj* (cut to *clip* for a tile of a
+        tiled backplate) with *texts* ({field: {"text", "icon"}}) on its
+        border -- the fields whose spot is on the (cut) plate. The scene's
+        text fields are put back afterwards; a tile gets no medal handle."""
+        tp3d = context.scene.tp3d
+        saved = {k: getattr(tp3d, k) for k in ("handleStyle",) + _TEXT_FIELD_KEYS + _ICON_KEYS
+                 + tuple(k + "Mdi" for k in _ICON_KEYS)}
+        try:
+            if clip is not None:
+                tp3d.handleStyle = "NONE"
+            _set_field_texts(tp3d, texts)
+            with _map_scene_values(tp3d, map_obj, int(map_obj.get("shapeRotation", 0) or 0)):
+                room = {s["field"] for s in _edge_spot_rows(map_obj, *_tile_plate_outlines(map_obj, clip))}
+            fields = {f for f in room if str(getattr(tp3d, f) or "").strip()}
+            # A text with no room on this plate isn't built -- nor recorded
+            # as one it has (BACKPLATE_SETTINGS_PROP).
+            for f in _TEXT_FIELD_KEYS:
+                if f not in fields:
+                    setattr(tp3d, f, "")
+            layout = edge_text_layout(map_obj["Shape"]) if fields else "NONE"
+            return self._build_backplate(context, map_obj, own, "SOLID_PLATE", layout, messages,
+                                         clip=clip, text_fields=fields or None)
+        finally:
+            for k, v in saved.items():
+                try:
+                    setattr(tp3d, k, v)
+                except (TypeError, ValueError) as exc:
+                    print(f"[TrailPrint3D] backplate text: could not restore {k}: {exc!r}")
+
+    def _use_backplate_settings(self, context, params, messages):
+        """The Backplate popup's values become the scene's own, like every
+        other tool's settings here."""
+        from .utils.ui_state import apply_setting_update
+
         tp3d = context.scene.tp3d
         settings = params.get("settings") if isinstance(params.get("settings"), dict) else {}
         for key in BACKPLATE_SETTING_KEYS:
@@ -1728,6 +2265,17 @@ class PostProcessSession:
                 "The font {font} wasn't found, the default font is used.").format(font=tp3d.textFont)})
             tp3d.textFont = ""
 
+    def _build_backplate(self, context, map_obj, riders, plate_mode, text_layout, messages, clip=None,
+                         text_fields=None):
+        """Build the Shape Extras around *map_obj*, lifting it and *riders*
+        (everything on it) onto the plate, and record them on the map.
+        *clip*: cut the plate down to it (one tile of a tiled backplate).
+        *text_fields*: build only these text fields (None: the layout's all)."""
+        from .utils import _rtg_add_shape_extras
+        from .utils.ui_state import _SETTINGS_ROW_FIELDS
+
+        tp3d = context.scene.tp3d
+        shape = map_obj["Shape"]
         rotation = int(map_obj.get("shapeRotation", 0) or 0)
         # Only the parts of the gen the Shape Extras builders read
         # (elements._rg_create_text_and_overlays, output._rg_assign_extra_materials).
@@ -1739,7 +2287,7 @@ class PostProcessSession:
                 plateThickness=tp3d.plateThickness, plateBevel=tp3d.plateBevel,
                 plateInsertValue=tp3d.plateInsertValue, shellWallThickness=tp3d.shellWallThickness,
                 tolerance=tp3d.tolerance, shapeRotation=rotation,
-                xTerrainOffset=0.0, yTerrainOffset=0.0,
+                xTerrainOffset=0.0, yTerrainOffset=0.0, plateClip=clip, textFields=text_fields,
             ),
             runtime=SimpleNamespace(
                 mapObject=map_obj, curveObjs=None, roadObj=None, elements=None,
@@ -1752,7 +2300,7 @@ class PostProcessSession:
         with _map_scene_values(tp3d, map_obj, rotation):
             # Everything else on the map (trail, elements, contour lines,
             # trees...) is lifted with it onto the plate.
-            _rtg_add_shape_extras(gen, map_obj, riders=companions)
+            _rtg_add_shape_extras(gen, map_obj, riders=riders)
 
         built = [o for o in (gen.runtime.plateObj, gen.runtime.shellObj, gen.runtime.textObj) if o is not None]
         lift = map_obj.location.z - map_z
@@ -1778,8 +2326,10 @@ class PostProcessSession:
         # What a later Apply needs to replace it: how far everything went up,
         # and the choices, which the page's popup starts from.
         map_obj[BACKPLATE_LIFT_PROP] = lift
+        if clip is not None:
+            map_obj[BACKPLATE_CLIP_PROP] = clip.wkt
         map_obj[BACKPLATE_SETTINGS_PROP] = json.dumps({
-            "plateMode": plate_mode, "textLayout": text_layout,
+            "plateMode": plate_mode, "textLayout": text_layout, "tiled": clip is not None,
             "settings": {key: getattr(tp3d, _SETTINGS_ROW_FIELDS[key][0]) for key in BACKPLATE_SETTING_KEYS},
         })
         if gen.runtime.plateObj is not None or gen.runtime.shellObj is not None:
@@ -2395,11 +2945,13 @@ def _role_srgb(material):
     return tuple(material_to_srgb(material)) if material is not None else None
 
 
-def forest_source(map_obj, companions):
+def forest_source(map_obj, companions, check_only=False):
     """Where *map_obj*'s forest is, or None if it has none:
     {"kind": "objects"} -- FOREST element meshes (Single / Multi Extruder),
     {"kind": "texture"} -- forest-colored pixels of its paint texture,
-    {"kind": "faces"}   -- faces using a FOREST material (Paint on Map)."""
+    {"kind": "faces"}   -- faces using a FOREST material (Paint on Map).
+    *check_only*: only whether it has one -- a texture's answer is then just
+    {"kind": "texture"}, from the cached image_colors, without its pixels."""
     from . import operators
     from .utils.color_styles import (
         material_role,
@@ -2426,13 +2978,25 @@ def forest_source(map_obj, companions):
         forest, base = roles.get("FOREST"), roles.get("BASE")
         if image is None or not image.size[0] or forest is None:
             return None
+        if not _image_has_color(image, forest):
+            return None
+        if check_only:
+            return {"kind": "texture"}
         pixels = np.empty(len(image.pixels), dtype=np.float32)
         image.pixels.foreach_get(pixels)
-        pixels = pixels.reshape((image.size[1], image.size[0], 4))
-        rgb = np.rint(pixels[..., :3] * 255.0)
-        mask = (np.abs(rgb - np.asarray(forest, dtype=np.float32)) <= 2.0).all(axis=-1)
-        if not mask.any():
+        flat = pixels.reshape(-1, 4)
+        # Within 2 of the forest color in every channel -- the first channel
+        # over the whole image, the others only where that one matched.
+        idx = np.flatnonzero(np.abs(np.rint(flat[:, 0] * 255.0) - float(forest[0])) <= 2.0)
+        for channel in (1, 2):
+            near = np.abs(np.rint(flat[idx, channel] * 255.0) - float(forest[channel])) <= 2.0
+            idx = idx[near]
+        if not len(idx):
             return None
+        mask = np.zeros(len(flat), dtype=bool)
+        mask[idx] = True
+        mask = mask.reshape((image.size[1], image.size[0]))
+        pixels = pixels.reshape((image.size[1], image.size[0], 4))
         return {"kind": "texture", "image": image, "pixels": pixels, "mask": mask,
                 "rgb": tuple(int(c) for c in forest), "base_rgb": base}
     slots = {i for i, m in enumerate(mesh.materials) if material_role(m) == "FOREST"}
@@ -2459,7 +3023,7 @@ def trees_ineligible_reason(map_obj, companions):
     if map_obj.get(TREES_PROP):
         return _rpt("Already has trees")
     try:
-        if forest_source(map_obj, companions) is None:
+        if forest_source(map_obj, companions, check_only=True) is None:
             return _rpt("No forest on this map")
     except (ReferenceError, RuntimeError) as exc:
         print(f"[TP3D post-process] forest check failed for {map_obj.name}: {exc}")

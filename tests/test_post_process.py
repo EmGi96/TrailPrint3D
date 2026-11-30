@@ -247,14 +247,19 @@ def test_info_and_glb():
     assert pos["count"] % 3 == 0 and pos["max"][2] > 14
 
 
-def test_glb_samples_paint_texture():
+def _paint_textured_map(pixels, width, uv_of_loop):
+    """TileA with a width x 1 paint texture of *pixels* (RGBA floats) and
+    each loop's UV from *uv_of_loop(i)*."""
     a = _terrain_map("TileA")
     mesh = a.data
+    old = bpy.data.images.get(f"{mesh.name}_MMU_Paint")
+    if old is not None:
+        bpy.data.images.remove(old)
     uv = mesh.uv_layers.new(name="UVMap")
-    for loop in uv.data:
-        loop.uv = (0.75, 0.25)  # right half of a 2x1 image
-    image = bpy.data.images.new(f"{mesh.name}_MMU_Paint", width=2, height=1)
-    image.pixels.foreach_set([1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0])  # red | blue
+    for i, loop in enumerate(uv.data):
+        loop.uv = uv_of_loop(i)
+    image = bpy.data.images.new(f"{mesh.name}_MMU_Paint", width=width, height=1)
+    image.pixels.foreach_set(pixels)
     mat = bpy.data.materials.new("PaintTex")
     mat.use_nodes = True
     tex = mat.node_tree.nodes.new("ShaderNodeTexImage")
@@ -263,43 +268,85 @@ def test_glb_samples_paint_texture():
     mat.node_tree.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
     mesh.materials.clear()
     mesh.materials.append(mat)
-    path = os.path.join(_TMP.name, "tex.glb")
-    post_process.write_scene_glb(path, [(a, {"role": "map"})], bpy.context.evaluated_depsgraph_get())
+    return a
+
+
+def _read_glb(path):
     with open(path, "rb") as f:
         f.read(12)
         jlen, _t = struct.unpack("<II", f.read(8))
         gltf = json.loads(f.read(jlen))
         f.read(8)
         binary = f.read()
-    acc = gltf["accessors"][1]
-    view = gltf["bufferViews"][acc["bufferView"]]
-    first = struct.unpack_from("<4H", binary, view["byteOffset"])
-    assert first == (0, 0, 65535, 65535), first  # blue, from the texture
+    return gltf, binary
 
 
-def test_glb_paint_texture_has_one_color_per_triangle():
-    # A triangle across two paint colors must not carry both (the viewer
-    # would blend them into shades the Color by Height preview skips).
-    a = _terrain_map("TileA")
-    mesh = a.data
-    uv = mesh.uv_layers.new(name="UVMap")
-    for i, loop in enumerate(uv.data):
-        loop.uv = (0.25 if i % 2 else 0.75, 0.5)  # corners on both halves
-    image = bpy.data.images.new(f"{mesh.name}_MMU_Paint", width=2, height=1)
-    image.pixels.foreach_set([1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0])  # red | blue
-    mat = bpy.data.materials.new("PaintTex")
-    mat.use_nodes = True
-    tex = mat.node_tree.nodes.new("ShaderNodeTexImage")
-    tex.image = image
-    bsdf = next(n for n in mat.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
-    mat.node_tree.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
-    mesh.materials.clear()
-    mesh.materials.append(mat)
-    _pos, colors = post_process._object_triangles(a, bpy.context.evaluated_depsgraph_get(), {})
-    per_tri = colors.reshape(-1, 3, 3)
-    assert (per_tri == per_tri[:, :1]).all()
-    palette = {tuple(round(float(v), 4) for v in c) for c in colors}
-    assert palette <= {(1.0, 0.0, 0.0), (0.0, 0.0, 1.0)}, palette
+def _glb_png_pixels(gltf, binary):
+    """The first embedded texture's pixels (H x W x 4, sRGB floats), as
+    Blender reads that PNG -- top row last, like Blender's own images."""
+    import numpy as np
+
+    view = gltf["bufferViews"][gltf["images"][0]["bufferView"]]
+    png = binary[view["byteOffset"]:view["byteOffset"] + view["byteLength"]]
+    path = os.path.join(_TMP.name, "viewer_tex.png")
+    with open(path, "wb") as f:
+        f.write(png)
+    img = bpy.data.images.load(path, check_existing=False)
+    try:
+        px = np.empty(len(img.pixels), dtype=np.float32)
+        img.pixels.foreach_get(px)
+        return px.reshape(img.size[1], img.size[0], 4)
+    finally:
+        bpy.data.images.remove(img)
+
+
+def test_glb_embeds_paint_texture():
+    """A paint-textured map: its texture goes into the GLB (UVs, a
+    material), its textured corners are white -- the viewer shows the
+    texture's own pixels, sharp like in Blender."""
+    import numpy as np
+
+    a = _paint_textured_map([1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0], 2,   # red | blue
+                            lambda i: (0.75, 0.25))                        # the blue half
+    path = os.path.join(_TMP.name, "tex.glb")
+    post_process.write_scene_glb(path, [(a, {"role": "map"})], bpy.context.evaluated_depsgraph_get())
+    gltf, binary = _read_glb(path)
+    prim = gltf["meshes"][0]["primitives"][0]
+    assert set(prim["attributes"]) == {"POSITION", "COLOR_0", "TEXCOORD_0"}, prim
+    assert len(gltf["meshes"]) == 1   # every face textured: no second node
+    material = gltf["materials"][prim["material"]]
+    assert material["pbrMetallicRoughness"]["baseColorTexture"]["index"] == 0
+    # Nearest pixel: never blended.
+    assert gltf["samplers"][0]["magFilter"] == 9728 and gltf["samplers"][0]["minFilter"] == 9728
+    col = gltf["bufferViews"][gltf["accessors"][prim["attributes"]["COLOR_0"]]["bufferView"]]
+    assert struct.unpack_from("<4H", binary, col["byteOffset"]) == (65535, 65535, 65535, 65535)
+    uv = gltf["bufferViews"][gltf["accessors"][prim["attributes"]["TEXCOORD_0"]]["bufferView"]]
+    u, v = struct.unpack_from("<2f", binary, uv["byteOffset"])
+    assert abs(u - 0.75) < 1e-6 and abs(v - 0.75) < 1e-6, (u, v)   # glTF's v runs down
+    px = _glb_png_pixels(gltf, binary)
+    assert px.shape[:2] == (1, 2), px.shape
+    assert np.allclose(px[0, 0, :3], (1, 0, 0)) and np.allclose(px[0, 1, :3], (0, 0, 1)), px
+
+
+def test_glb_viewer_texture_keeps_paint_colors():
+    """The viewer's copy of a big texture is every n-th pixel -- never a
+    blend, so its colors are the paint's own (the Color by Height preview
+    matches the base color exactly)."""
+    import numpy as np
+
+    width = post_process.VIEWER_TEXTURE_SIZE * 2
+    stripes = np.zeros((width, 4), dtype=np.float32)
+    stripes[:, 3] = 1.0
+    stripes[0::2, 0] = 1.0      # red, blue, red, blue ... every other pixel
+    stripes[1::2, 2] = 1.0
+    a = _paint_textured_map(stripes.ravel().tolist(), width, lambda i: (0.5, 0.5))
+    path = os.path.join(_TMP.name, "big.glb")
+    post_process.write_scene_glb(path, [(a, {"role": "map"})], bpy.context.evaluated_depsgraph_get())
+    gltf, binary = _read_glb(path)
+    px = _glb_png_pixels(gltf, binary)
+    assert px.shape[1] == post_process.VIEWER_TEXTURE_SIZE, px.shape
+    colors = {tuple(np.round(c, 3)) for c in px.reshape(-1, 4)[:, :3]}
+    assert colors <= {(1.0, 0.0, 0.0), (0.0, 0.0, 1.0)}, colors
 
 
 def test_extruder_modes_greyed_out_on_textured_map_with_colors():
@@ -714,8 +761,10 @@ def test_backplate_refused_where_it_cannot_go():
     a = _backplate_map("TileA", offset=(0.0, 0.0))
     b = _backplate_map("TileB", offset=(100.0, 0.0))
     session = _session([a, b])
-    result = session.apply(bpy.context, "backplate", {"plateMode": "SOLID_PLATE", "textLayout": "NONE"})
-    assert "one map at a time" in _messages_text(result), _messages_text(result)
+    # Several tiles: a tiled Solid Plate or nothing.
+    result = session.apply(bpy.context, "backplate", {"plateMode": "NONE", "textLayout": "ON_MAP"})
+    assert result["messages"][0]["level"] == "WARNING", _messages_text(result)
+    assert "Solid Plate" in _messages_text(result), _messages_text(result)
     # Nothing chosen.
     result = session.apply(bpy.context, "backplate", {"plateMode": "NONE", "textLayout": "NONE"}, disabled=["TileB"])
     assert result["messages"][0]["level"] == "WARNING", _messages_text(result)
@@ -726,6 +775,219 @@ def test_backplate_refused_where_it_cannot_go():
                            disabled=["TileB"])
     assert result["messages"][0]["level"] == "WARNING", _messages_text(result)
     session.dispose()
+
+
+def test_backplate_tiled_across_tiles():
+    """Several tiles: one plate per tile, the full border outside, and
+    halfway across the gap where two tiles face each other."""
+    # 100 mm squares, 10 mm apart in X; 20 % border of 100 mm = 10 mm.
+    a = _backplate_map("TileA", offset=(0.0, 0.0))
+    b = _backplate_map("TileB", offset=(110.0, 0.0))
+    trail_name = _element("TileATrail", a).name
+    trail_z = bpy.data.objects[trail_name].location.z
+    session = _session([a, b])
+    settings = dict(_BACKPLATE_SETTINGS, plateBevel=0.5)
+    result = session.apply(bpy.context, "backplate", {
+        "plateMode": "SOLID_PLATE", "textLayout": "OUTER_EDGE", "settings": settings})
+    assert result["messages"][0]["level"] == "INFO", _messages_text(result)
+    plates = sorted((o for o in bpy.context.scene.objects if o.get("Object type") == "PLATE"),
+                    key=lambda o: post_process._world_bounds(o)[0])
+    assert len(plates) == 2, plates
+    assert not [o for o in bpy.context.scene.objects if o.get("Object type") == "TEXT"]
+    (a0x, a0y, a0z, a1x, a1y, _), (b0x, _b0y, _bz, b1x, _b1y, _) = (
+        post_process._world_bounds(p) for p in plates)
+    # Outer sides: the full 10 mm border (bevel only rounds the edge).
+    assert abs(a0x - -60.0) < 0.1 and abs(b1x - 170.0) < 0.1, (a0x, b1x)
+    assert abs(a0y - -60.0) < 0.1 and abs(a1y - 60.0) < 0.1, (a0y, a1y)
+    # Facing sides: both meet in the middle of the 10 mm gap.
+    assert abs(a1x - 55.0) < 0.1 and abs(b0x - 55.0) < 0.1, (a1x, b0x)
+    assert abs(a0z) < 1e-3
+    # The seam is sharp on top (flush) but bevelled on the bottom: there
+    # the plate stops the bevel's width short of the seam.
+    verts = [plates[0].matrix_world @ v.co for v in plates[0].data.vertices]
+    top_z = max(v.z for v in verts)
+    bottom_z = min(v.z for v in verts)
+    top_seam = max(v.x for v in verts if abs(v.z - top_z) < 1e-4)
+    bottom_seam = max(v.x for v in verts if abs(v.z - bottom_z) < 1e-4)
+    assert abs(top_seam - 55.0) < 0.05, top_seam
+    assert abs(bottom_seam - 54.5) < 0.05, bottom_seam
+    # Every tile (and what's on it) is lifted into its own plate's pocket.
+    lift = 4.0 - 1.5
+    for name in ("TileA", "TileB"):
+        m = bpy.data.objects[name]
+        assert abs(m.location.z - lift) < 1e-4, (name, m.location.z)
+        assert m.get(post_process.BACKPLATE_PROP)
+    assert abs(bpy.data.objects[trail_name].location.z - (trail_z + lift)) < 1e-4
+    infos = session.info(bpy.context)["maps"]
+    assert all(i["backplate"] for i in infos), infos
+    assert {i["base"] for i in infos} == {p.name for p in plates}
+
+    # Again: replaced, not stacked.
+    again = session.apply(bpy.context, "backplate", {"plateMode": "SOLID_PLATE", "textLayout": "NONE",
+                                                      "settings": dict(settings, plateThickness=6.0)})
+    assert again["messages"][0]["level"] == "INFO", _messages_text(again)
+    assert len([o for o in bpy.context.scene.objects if o.get("Object type") == "PLATE"]) == 2
+    assert abs(bpy.data.objects["TileB"].location.z - (6.0 - 1.5)) < 1e-4
+    assert abs(bpy.data.objects[trail_name].location.z - (trail_z + 6.0 - 1.5)) < 1e-4
+
+    # Nothing chosen removes them all.
+    removed = session.apply(bpy.context, "backplate", {"plateMode": "NONE", "textLayout": "NONE"})
+    assert removed["messages"][0]["level"] == "INFO", _messages_text(removed)
+    assert not [o for o in bpy.context.scene.objects if o.get("Object type") == "PLATE"]
+    for name in ("TileA", "TileB"):
+        assert abs(bpy.data.objects[name].location.z) < 1e-6
+    assert abs(bpy.data.objects[trail_name].location.z - trail_z) < 1e-6
+    session.dispose()
+
+
+def _objects_of(kind):
+    return [o for o in bpy.context.scene.objects if o.get("Object type") == kind]
+
+
+def test_backplate_text_on_a_single_backplate():
+    m = _backplate_map()
+    session = _session([m])
+    info = session.info(bpy.context)["maps"][0]
+    assert info["edgeTextReason"] and not info["edgeTextSpots"], info["edgeTextReason"]
+    result = session.apply(bpy.context, "backplate", {"plateMode": "SOLID_PLATE", "textLayout": "NONE",
+                                                      "settings": _BACKPLATE_SETTINGS})
+    assert result["messages"][0]["level"] == "INFO", _messages_text(result)
+    info = session.info(bpy.context)["maps"][0]
+    assert info["edgeTextReason"] is None, info["edgeTextReason"]
+    spots = {s["field"]: s for s in info["edgeTextSpots"]}
+    assert set(spots) == {"titlefield", "textfield1", "textfield2", "textfield3"}, spots
+    # Square map centred at (30, 20), 50 mm to its edge, 10 mm border: the
+    # middle of the border is 55 mm out, on the plate's top.
+    assert abs(spots["titlefield"]["x"] - 30.0) < 0.1 and abs(spots["titlefield"]["y"] - 75.0) < 0.1, spots
+    assert abs(spots["textfield3"]["x"] - 85.0) < 0.1, spots
+    assert abs(spots["titlefield"]["z"] - 4.0) < 0.1, spots
+    assert info["edgeTexts"] == {}
+
+    result = session.apply(bpy.context, "backplate_text", {"texts": {"PlateMap": {
+        "titlefield": "Top", "textfield2": "Bottom", "textfield1": "  "}}})
+    assert result["messages"][0]["level"] == "INFO", _messages_text(result)
+    assert len(_objects_of("PLATE")) == 1 and len(_objects_of("TEXT")) == 1
+    info = session.info(bpy.context)["maps"][0]
+    assert info["edgeTexts"] == {"titlefield": "Top", "textfield2": "Bottom"}, info["edgeTexts"]
+    assert info["backplateSettings"]["settings"]["plateThickness"] == 4.0  # the plate kept its settings
+    m = bpy.data.objects["PlateMap"]
+    assert abs(m.location.z - (4.0 - 1.5)) < 1e-4, m.location.z
+
+    # Every text taken away.
+    result = session.apply(bpy.context, "backplate_text", {"texts": {}})
+    assert result["messages"][0]["level"] == "INFO", _messages_text(result)
+    assert len(_objects_of("PLATE")) == 1 and not _objects_of("TEXT")
+    session.dispose()
+
+
+def test_backplate_text_on_tiled_backplates():
+    a = _backplate_map("TileA", offset=(0.0, 0.0))
+    b = _backplate_map("TileB", offset=(110.0, 0.0))
+    session = _session([a, b])
+    result = session.apply(bpy.context, "backplate", {"plateMode": "SOLID_PLATE", "textLayout": "NONE",
+                                                      "settings": _BACKPLATE_SETTINGS})
+    assert result["messages"][0]["level"] == "INFO", _messages_text(result)
+    infos = {i["name"]: i for i in session.info(bpy.context)["maps"]}
+    # No spot on the edges the two tiles share (A's east, B's west).
+    fields_a = {s["field"] for s in infos["TileA"]["edgeTextSpots"]}
+    fields_b = {s["field"] for s in infos["TileB"]["edgeTextSpots"]}
+    assert fields_a == {"titlefield", "textfield1", "textfield2"}, fields_a
+    assert fields_b == {"titlefield", "textfield2", "textfield3"}, fields_b
+
+    # Text on both tiles; one aimed at A's shared edge is left out.
+    result = session.apply(bpy.context, "backplate_text", {"texts": {
+        "TileA": {"titlefield": "Alpha", "textfield3": "Hidden"}, "TileB": {"textfield3": "East"}}})
+    assert result["messages"][0]["level"] == "INFO", _messages_text(result)
+    assert len(_objects_of("PLATE")) == 2 and len(_objects_of("TEXT")) == 2
+    infos = {i["name"]: i for i in session.info(bpy.context)["maps"]}
+    assert infos["TileA"]["edgeTexts"] == {"titlefield": "Alpha"}, infos["TileA"]["edgeTexts"]
+    assert infos["TileB"]["edgeTexts"] == {"textfield3": "East"}, infos["TileB"]["edgeTexts"]
+
+    def plate_bounds():
+        return sorted((post_process._world_bounds(p) for p in _objects_of("PLATE")), key=lambda b: b[0])
+
+    # The plates are still cut halfway, also after changing one tile alone.
+    result = session.apply(bpy.context, "backplate_text", {"texts": {"TileA": {"textfield2": "South"}}},
+                           disabled=["TileB"])
+    assert result["messages"][0]["level"] == "INFO", _messages_text(result)
+    (_a0x, _, _, a1x, _, _), (b0x, _, _, b1x, _, _) = plate_bounds()
+    assert abs(a1x - 55.0) < 0.1 and abs(b0x - 55.0) < 0.1 and abs(b1x - 170.0) < 0.1, (a1x, b0x, b1x)
+    infos = {i["name"]: i for i in session.info(bpy.context)["maps"]}
+    assert infos["TileA"]["edgeTexts"] == {"textfield2": "South"}, infos["TileA"]["edgeTexts"]
+    assert infos["TileB"]["edgeTexts"] == {"textfield3": "East"}, infos["TileB"]["edgeTexts"]
+    assert len(_objects_of("TEXT")) == 2
+
+    # The Backplate popup's Apply again (a new height) keeps every tile's texts.
+    again = session.apply(bpy.context, "backplate", {"plateMode": "SOLID_PLATE", "textLayout": "NONE",
+                                                      "settings": dict(_BACKPLATE_SETTINGS, plateThickness=6.0)})
+    assert again["messages"][0]["level"] == "INFO", _messages_text(again)
+    infos = {i["name"]: i for i in session.info(bpy.context)["maps"]}
+    assert infos["TileA"]["edgeTexts"] == {"textfield2": "South"}, infos["TileA"]["edgeTexts"]
+    assert len(_objects_of("TEXT")) == 2 and len(_objects_of("PLATE")) == 2
+    session.dispose()
+
+
+def test_backplate_tiled_3x3_every_plate_bevelled():
+    """3 x 3 tiles: corners where four tiles meet must not leave tiny edges
+    that shrink a plate's bevel to nothing -- every plate keeps its full
+    bottom bevel on every side (top: only its outer sides)."""
+    maps = [_backplate_map(f"T{r}{c}", offset=(c * 110.0, r * 110.0)) for r in range(3) for c in range(3)]
+    session = _session(maps)
+    result = session.apply(bpy.context, "backplate", {
+        "plateMode": "SOLID_PLATE", "textLayout": "NONE",
+        "settings": dict(_BACKPLATE_SETTINGS, plateBevel=1.0, titlefield="")})
+    assert result["messages"][0]["level"] == "INFO", _messages_text(result)
+    plates = _objects_of("PLATE")
+    assert len(plates) == 9, plates
+    for p in plates:
+        verts = [p.matrix_world @ v.co for v in p.data.vertices]
+        bottom_z = min(v.z for v in verts)
+        top_z = max(v.z for v in verts)
+        top = [v for v in verts if abs(v.z - top_z) < 1e-4]
+        bottom = [v for v in verts if abs(v.z - bottom_z) < 1e-4]
+        for axis in ("x", "y"):
+            lo_t, hi_t = min(getattr(v, axis) for v in top), max(getattr(v, axis) for v in top)
+            lo_b, hi_b = min(getattr(v, axis) for v in bottom), max(getattr(v, axis) for v in bottom)
+            assert abs((lo_b - lo_t) - 1.0) < 0.05 or abs(lo_b - lo_t) < 0.05, (p.name, axis, lo_t, lo_b)
+            # The bottom outline is the full outline less the bevel.
+            assert hi_b - lo_b < hi_t - lo_t, (p.name, axis)
+        # The bottom's shortest edge is a real one, not a leftover sliver.
+        me = p.data
+        bz = min(v.co.z for v in me.vertices)
+        lens = [(me.vertices[e.vertices[0]].co - me.vertices[e.vertices[1]].co).length for e in me.edges
+                if all(abs(me.vertices[i].co.z - bz) < 1e-4 for i in e.vertices)]
+        assert min(lens) > 0.4, (p.name, sorted(lens)[:3])
+    session.dispose()
+
+
+def test_tile_plate_cells_split_hexagons_halfway():
+    """Hexagon tiles in a honeycomb: neighbouring cells meet on the middle
+    line of the gap and never overlap."""
+    from shapely.geometry import Polygon
+
+    from TrailPrint3D.utils.plate import tile_plate_cells
+
+    def hexagon(cx, cy, r=50.0):
+        return Polygon([(cx + r * math.cos(math.radians(60 * k)), cy + r * math.sin(math.radians(60 * k)))
+                        for k in range(6)])
+
+    gap = 6.0
+    pitch = 2 * 50.0 * math.cos(math.radians(30)) + gap  # flat side to flat side
+    centres = [(0.0, 0.0), (0.0, pitch),
+               (pitch * math.cos(math.radians(30)), pitch / 2)]
+    outlines = [hexagon(*c) for c in centres]
+    cells = tile_plate_cells(outlines)
+    assert len(cells) == 3
+    for i, cell in enumerate(cells):
+        assert cell.contains(outlines[i]), i
+        for j, other in enumerate(cells):
+            if j > i:
+                assert cell.intersection(other).area < 1.0, (i, j, cell.intersection(other).area)
+    # The seam between the stacked pair runs along y = pitch / 2.
+    import shapely
+
+    ys = shapely.get_coordinates(cells[0].intersection(cells[1]))[:, 1]
+    assert len(ys) and all(abs(y - pitch / 2) < 0.05 for y in ys), ys
 
 
 def test_undo_stack_is_bounded():

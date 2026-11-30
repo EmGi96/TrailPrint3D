@@ -23,6 +23,56 @@ function tp3dAlert(message, title) {
 
 // Two-choice dialog. Resolves true for the yes button, false for the no
 // button, and null if dismissed (×, backdrop click, Escape).
+// A number field that works like Blender's: press and drag left / right to
+// lower / raise it (one step per 4 px, Shift: per 16 px); a click without
+// dragging puts the caret in to type, Enter or clicking away goes back to
+// dragging. Uses the field's own min / max / step, and fires 'input' like
+// typing does (and 'change' when a drag ends), so the field's own
+// listeners run unchanged. Styled by picker_common.css's .drag-num.
+function tp3dDragNumber(input) {
+    if (input.dataset.drag) return;
+    input.dataset.drag = '1';
+    input.classList.add('drag-num');
+    var drag = null;
+    function value() { var v = parseFloat(input.value); return isFinite(v) ? v : 0; }
+    input.addEventListener('pointerdown', function(e) {
+        if (e.button !== 0 || input.disabled || document.activeElement === input) return;   // typing: leave the caret alone
+        e.preventDefault();
+        drag = { x: e.clientX, value: value(), moved: false, shiftX: null, shiftValue: 0 };
+        input.setPointerCapture(e.pointerId);
+    });
+    input.addEventListener('pointermove', function(e) {
+        if (!drag) return;
+        if (!drag.moved && Math.abs(e.clientX - drag.x) < 3) return;
+        drag.moved = true;
+        var step = parseFloat(input.step) || 1;
+        var min = input.min === '' ? -Infinity : parseFloat(input.min);
+        var max = input.max === '' ? Infinity : parseFloat(input.max);
+        // Shift slows down from where it was pressed, without a jump.
+        if (e.shiftKey && drag.shiftX === null) { drag.shiftX = e.clientX; drag.shiftValue = value(); }
+        if (!e.shiftKey && drag.shiftX !== null) { drag.x = e.clientX; drag.value = value(); drag.shiftX = null; }
+        var v = drag.shiftX !== null
+            ? drag.shiftValue + Math.round((e.clientX - drag.shiftX) / 16) * step
+            : drag.value + Math.round((e.clientX - drag.x) / 4) * step;
+        var text = String(+Math.min(max, Math.max(min, v)).toFixed(6));
+        if (text !== input.value) {
+            input.value = text;
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+    });
+    function end(e) {
+        if (!drag) return;
+        var clicked = !drag.moved;
+        drag = null;
+        if (input.hasPointerCapture(e.pointerId)) input.releasePointerCapture(e.pointerId);
+        if (clicked && e.type === 'pointerup') { input.focus(); input.select(); }
+        else input.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    input.addEventListener('pointerup', end);
+    input.addEventListener('pointercancel', end);
+    input.addEventListener('keydown', function(e) { if (e.key === 'Enter') input.blur(); });
+}
+
 function tp3dConfirm(message, title, yesLabel, noLabel) {
     var modal = document.getElementById('tp3dConfirm');
     if (!modal) {
@@ -91,6 +141,13 @@ function tp3dShowGenerationProgress(progressPort, opts) {
     var closeBtn = modal.querySelector('button');
     closeBtn.style.display = 'none';
     closeBtn.addEventListener('click', function() { window.close(); });
+    // The card reports its height (progress_win.py tellEmbedder) -- taller
+    // with a multi-tile preview -- so the frame shows all of it.
+    window.addEventListener('message', function(event) {
+        if (event.source !== frame.contentWindow || !event.data) return;
+        var h = Number(event.data.tp3dProgressHeight);
+        if (h > 0) frame.style.height = Math.ceil(h) + 'px';
+    });
 
     var started = Date.now();
     var frameShown = false;

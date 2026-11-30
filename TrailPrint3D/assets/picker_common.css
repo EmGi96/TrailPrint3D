@@ -109,7 +109,11 @@ body { font-family: 'Segoe UI', system-ui, sans-serif; font-size: 0.875rem; line
    Blender's progress card, served by progress_win.py --embed, in a frame. */
 .tp3d-gen-progress .tp3d-modal-box { width: 440px; }
 .tp3d-gen-progress.wide .tp3d-modal-box { width: 700px; }
-.tp3d-gen-progress iframe { width: 100%; height: 290px; border: 0; border-radius: 6px; background: #1e1e1e; }
+.tp3d-gen-progress iframe { width: 100%; height: 290px; max-height: calc(100dvh - 160px); flex-shrink: 0; border: 0; border-radius: 6px; background: #1e1e1e; }
+/* Blender-style number field (picker_ui.js tp3dDragNumber): drag left/right
+   to change, click to type. */
+.drag-num { cursor: ew-resize; user-select: none; }
+.drag-num:focus { cursor: text; user-select: text; }
 .tp3d-gen-note { font-size: 12px; line-height: 1.45; color: var(--text-secondary); }
 .tp3d-gen-note:empty { display: none; }
 /* Text icon picker (picker_ui.js tp3dOpenTextIconPicker) -- opened from

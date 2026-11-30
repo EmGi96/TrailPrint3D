@@ -19,7 +19,9 @@
 // #shapeExtrasSection in the tool card and these hooks:
 //   tp3dBackplateTarget() -> {shape: 'HEXAGON'|'OCTAGON'|'CIRCLE'|'SQUARE',
 //       width, height (mm, the map's outline before its rotation), rotation
-//       (deg)} for the map the backplate goes around, or null for none.
+//       (deg), tiled} for the map the backplate goes around, or null for
+//       none. tiled: several tiles share one tiled Solid Plate
+//       (post_process._apply_tiled_backplate) -- no shell, text or handle.
 //   tp3dBackplateChanged() -- after every change (the page saves its state).
 // Call tp3dRefreshShapeExtras() whenever the target map changes.
 
@@ -110,6 +112,12 @@ var textLayout = SETTINGS_STATE.textLayout || 'NONE';
 function tp3dShapeExtraBase() {
     var t = tp3dBackplateTarget();
     return t ? String(t.shape || '').toUpperCase() : '';
+}
+
+// Several tiles at once: a tiled Solid Plate only.
+function tp3dBackplateTiled() {
+    var t = tp3dBackplateTarget();
+    return !!(t && t.tiled);
 }
 
 // Mirrors utils.shape_capabilities.valid_layouts.
@@ -293,6 +301,7 @@ function tp3dRefreshShapeExtras() {
 
     var shape = tp3dShapeExtraBase();
     var validPlates = PLATE_MODES_BY_SHAPE[shape];
+    if (validPlates && tp3dBackplateTiled()) validPlates = ['NONE', 'SOLID_PLATE'];
     section.style.display = validPlates ? 'flex' : 'none';
     if (!validPlates) {
         var modal = document.getElementById('backplateModal');
@@ -303,7 +312,7 @@ function tp3dRefreshShapeExtras() {
     if (validPlates.indexOf(plateMode) === -1 || (plateMode === 'SHELL' && !TP3D_SHAPE_EXTRAS_PREMIUM)) {
         plateMode = 'NONE';
     }
-    var validLayouts = tp3dValidLayouts(shape, plateMode);
+    var validLayouts = tp3dBackplateTiled() ? ['NONE'] : tp3dValidLayouts(shape, plateMode);
     if (validLayouts.indexOf(textLayout) === -1) textLayout = 'NONE';
 
     function renderOptions(container, options, selected, labels, onSelect, disabledOptions) {
@@ -539,7 +548,10 @@ function tp3dRenderPlateSettings(body) {
 function tp3dRenderHandleSettings(body) {
     body.innerHTML = '';
     body.style.display = plateMode === 'NONE' ? 'none' : 'flex';
-    if (plateMode === 'NONE' || plateMode === 'SHELL') return;
+    if (plateMode === 'NONE' || plateMode === 'SHELL' || tp3dBackplateTiled()) {
+        body.style.display = 'none';
+        return;
+    }
 
     var handleLabel = document.createElement('div');
     handleLabel.className = 'se-section-label';

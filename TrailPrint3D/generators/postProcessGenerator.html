@@ -47,6 +47,8 @@ __COMMON_CSS__
         #tools { display: flex; flex-direction: column; gap: 6px; }
         .tool { border: 1px solid var(--border); border-radius: 6px; background: var(--surface-panel); }
         .tool[hidden] { display: none; }
+        /* A card that belongs to the one above it (Backplate Text under Backplate). */
+        .tool.tool-sub { margin-left: 14px; }
         .tool.open { border-color: var(--accent); background: #262a30; }
         .tool-head { width: 100%; display: flex; align-items: center; gap: 9px; padding: 9px 10px; background: none;
             border: none; color: var(--text-primary); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
@@ -204,9 +206,6 @@ __COMMON_CSS__
         .palette-icon-btn:hover:not(:disabled) { border-color: var(--accent); color: var(--text-primary); }
         .palette-icon-btn.danger:hover:not(:disabled) { border-color: var(--danger, #d9534f); color: var(--danger, #e06c6c); }
         .palette-icon-btn:disabled { opacity: 0.4; cursor: not-allowed; }
-        /* Blender-style number field: drag left/right to change, click to type. */
-        .drag-num { cursor: ew-resize; user-select: none; }
-        .drag-num:focus { cursor: text; user-select: text; }
         .seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; }
         .seg .element-mode-btn { font-size: 11px; padding: 5px 4px; }
         .seg-narrow { width: 150px; }
@@ -220,6 +219,13 @@ __COMMON_CSS__
             font-variant-numeric: tabular-nums; pointer-events: none; white-space: pre; }
         #coordLabel:empty { display: none; }
         .hint-on { color: #ff8a4c; }
+        .hint-blue { color: #2f8cff; }
+        /* Backplate Text: one row per text (spot label, text, remove). */
+        .bt-list { display: flex; flex-direction: column; gap: 6px; }
+        .bt-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+        .bt-row label { flex: 0 0 38%; font-size: 12px; color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .bt-row input { flex: 1; min-width: 0; }
+        .bt-row.selected input { outline: 2px solid #2f8cff; }
         .stack, .placement { display: flex; flex-direction: column; gap: 9px; }
         /* .field-row / .sub-fields set display:flex, which would beat the
            browser's own [hidden] rule. */
@@ -326,12 +332,13 @@ __COMMON_CSS__
         #dimsLabel { position: absolute; bottom: 10px; left: 10px; z-index: 10; background: rgba(26,26,26,0.85);
             border: 1px solid var(--border); border-radius: 4px; padding: 6px 10px; font-size: 12px; color: var(--text-secondary);
             font-variant-numeric: tabular-nums; pointer-events: none; }
-        /* Left of the My Maps corner (.maps-box, 330px wide at right 46px). */
-        #busy { position: absolute; top: 10px; right: 386px; z-index: 10; display: none; align-items: center;
-            background: rgba(26,26,26,0.85); border: 1px solid var(--border); border-radius: 4px; padding: 6px 10px;
-            font-size: 12px; color: var(--text-secondary); }
+        /* Centred near the top of the view, so a running apply is hard to miss. */
+        #busy { position: absolute; top: 16px; left: 50%; transform: translateX(-50%); z-index: 20; display: none; align-items: center;
+            background: rgba(26,26,26,0.94); border: 1px solid var(--accent); border-radius: 8px; padding: 10px 18px;
+            font-size: 15px; font-weight: 600; color: var(--text-primary); white-space: nowrap;
+            box-shadow: 0 4px 18px rgba(0,0,0,0.5); }
         #busy.show { display: flex; }
-        #busy .prefetch-spinner { margin-right: 8px; }
+        #busy .prefetch-spinner { width: 16px; height: 16px; margin-right: 10px; vertical-align: middle; }
         .help-wrap { position: absolute; top: 10px; right: 10px; z-index: 10; display: flex; align-items: center; }
         .help-icon { width: 26px; height: 26px; display: flex; align-items: center; justify-content: center;
             border: 1px solid var(--border); border-radius: 50%; background: var(--surface-raised); color: var(--text-secondary); font-size: 13px;
@@ -531,6 +538,22 @@ __COMMON_CSS__
                 </div>
             </section>
 
+            <!-- Backplate Text: text on a tiled backplate's outer border --
+                 indented under Backplate, and only there once a multi-tile
+                 map has one (updateBackplateTextVisibility). -->
+            <section class="tool tool-sub" data-tool="backplate_text" hidden>
+                <button class="tool-head" type="button">
+                    <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 13.5 10 17l8-3.5-8-3.5z"/><path d="M6 3.5h8M10 3.5v6"/></svg>
+                    <span class="tool-title">Backplate Text</span><span class="tool-badge" id="badge_backplate_text"></span>
+                </button>
+                <div class="tool-body">
+                    <p class="tool-intro">Text flat on the border of a Solid Plate backplate. Click a <span class="hint-blue">blue</span> ball to add text there; <span class="hint-on">orange</span> ones already have text. On tiled plates, edges facing another tile have no room for it.</p>
+                    <div id="bt_list" class="bt-list"></div>
+                    <div class="note" id="bt_info"></div>
+                    <button type="button" class="apply-btn" data-apply="backplate_text">Apply Backplate Text</button>
+                </div>
+            </section>
+
             <!-- Magnet Holes -->
             <section class="tool" data-tool="magnets">
                 <button class="tool-head" type="button">
@@ -558,6 +581,7 @@ __COMMON_CSS__
                     <p class="tool-intro">Cuts dovetail recesses into the bottom edges so tiles can be joined. Click the balls on the edges to choose which sides get one — <span class="hint-on">orange</span> = cut, grey = skip.</p>
                     <label class="field-row clickable-label"><span>Same sides on every tile</span><input type="checkbox" id="dt_sync" checked></label>
                     <div class="btn-row">
+                        <button type="button" class="small-btn" id="dt_shared" title="Only the edges where two tiles meet">Between tiles</button>
                         <button type="button" class="small-btn" id="dt_all">All sides</button>
                         <button type="button" class="small-btn" id="dt_none">No sides</button>
                     </div>
@@ -989,10 +1013,24 @@ __COMMON_CSS__
             uBandScale: { value: new Array(MAX_BANDS).fill(0.5) },
             uContourOn: { value: 0 },
         };
-        function mapMaterial(baseColor) {
+        // A paint texture from the GLB (post_process.write_scene_glb): shown
+        // pixel by pixel, nearest pixel only, so its colors stay exactly the
+        // paint's own (the Color by Height preview matches the base color).
+        function viewerTexture(tex) {
+            if (!tex) return null;
+            tex.magFilter = THREE.NearestFilter;
+            tex.minFilter = THREE.NearestFilter;
+            tex.generateMipmaps = false;
+            tex.colorSpace = THREE.SRGBColorSpace;
+            tex.needsUpdate = true;
+            return tex;
+        }
+
+        function mapMaterial(baseColor, texture) {
             // envMapIntensity < 1: the room light otherwise reaches shaded spots
             // almost as strongly as lit ones, and the shadows fade out.
-            const mat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.82, metalness: 0.0, envMapIntensity: 0.45 });
+            const mat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.82, metalness: 0.0, envMapIntensity: 0.45,
+                                                         map: viewerTexture(texture) });
             const own = {
                 uBase: { value: baseColor || new THREE.Color(1, 1, 1) },
                 uContourZ0: { value: 0 }, uContourStep: { value: 1 }, uContourThick: { value: 0.4 },
@@ -1029,7 +1067,9 @@ __COMMON_CSS__
                 ].join('\n') + '\n' + shader.fragmentShader.replace('#include <color_fragment>', [
                     '#include <color_fragment>',
                     '#ifdef USE_COLOR',
-                    ' if (uDisabled < 0.5 && uHeightOn > 0.5 && distance(vColor.rgb, uBase) < 0.02) {',
+                    // The fragment's own color: the paint texture's pixel
+                    // times the vertex color (white where textured).
+                    ' if (uDisabled < 0.5 && uHeightOn > 0.5 && distance(diffuseColor.rgb, uBase) < 0.02) {',
                     '  for (int i = 0; i < ' + MAX_BANDS + '; i++) {',
                     '   if (i >= uBandCount) break;',
                     '   float shift = uBandAmp[i] > 0.0 ? tpNoise(vBlXY - uOrigin, uBandScale[i]) * uBandAmp[i] : 0.0;',
@@ -1046,8 +1086,9 @@ __COMMON_CSS__
 
         // A switched-off tile (and its parts) shows in flat grey.
         const GREY_GLSL = ' if (uDisabled > 0.5) diffuseColor.rgb = vec3(0.32 + 0.25 * dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114)));';
-        function partMaterial() {
-            const mat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.75, metalness: 0.0, envMapIntensity: 0.45 });
+        function partMaterial(texture) {
+            const mat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.75, metalness: 0.0, envMapIntensity: 0.45,
+                                                         map: viewerTexture(texture) });
             const own = { uDisabled: { value: 0 } };
             mat.userData.own = own;
             mat.onBeforeCompile = function(shader) {
@@ -1079,6 +1120,8 @@ __COMMON_CSS__
             updateTreesUI();
             document.querySelector('[data-apply="snow"]').disabled = !info.maps.some(function(m) { return !m.snow && tileEnabled(m.name); });
             updateBackplateUI();
+            if (openTool === 'dovetails') autoSelectDovetailSides();
+            updateBackplateTextUI();
             refreshPreviews();
         }
 
@@ -1116,7 +1159,7 @@ __COMMON_CSS__
         function disposeModel() {
             modelRoot.traverse(function(o) {
                 if (o.geometry) o.geometry.dispose();
-                if (o.material) [].concat(o.material).forEach(function(m) { m.dispose(); });
+                if (o.material) [].concat(o.material).forEach(function(m) { if (m.map) m.map.dispose(); m.dispose(); });
             });
             modelRoot.clear();
         }
@@ -1138,11 +1181,13 @@ __COMMON_CSS__
                         if (!m.geometry.getAttribute('normal')) m.geometry.computeVertexNormals();
                         m.castShadow = true;
                         m.receiveShadow = true;
+                        // Its paint texture (if any) moves to the page's own material.
+                        const tex = m.material && m.material.map;
                         m.material.dispose();
                         if (ud.role === 'map') {
-                            m.material = mapMaterial(mapBaseColor(ud.map) || dominantColor(m.geometry));
+                            m.material = mapMaterial(mapBaseColor(ud.map) || (tex ? null : dominantColor(m.geometry)), tex);
                         } else {
-                            m.material = partMaterial();
+                            m.material = partMaterial(tex);
                         }
                     });
                     modelRoot.add(gltf.scene);
@@ -1336,6 +1381,7 @@ __COMMON_CSS__
                 tool.hidden = puzzle && !allowed[tool.dataset.tool];
             });
             if (puzzle && openTool && !allowed[openTool]) setOpenTool(null);
+            updateBackplateTextVisibility();
             if (info.maps.length) ['tx', 'sv'].forEach(function(key) { syncPlacementControls(key, true); });
         }
 
@@ -1424,6 +1470,10 @@ __COMMON_CSS__
             info.maps.forEach(function(m) {
                 if (!dovetailSides[m.name]) dovetailSides[m.name] = new Set(m.dovetailSpots.map(function(s) { return s.index; }));
             });
+            loadEdgeTexts();
+            // Open already (restored, or tiles switched): the shared edges of
+            // the tiles that are on now.
+            if (openTool === 'dovetails') autoSelectDovetailSides();
             ['tx', 'sv', 'hm'].forEach(function(k) {
                 const pl = placements[k];
                 if (!n || (pl.map && info.maps.some(function(m) { return m.name === pl.map; }))) return;
@@ -1442,6 +1492,7 @@ __COMMON_CSS__
             document.querySelector('[data-apply="snow"]').disabled = !info.maps.some(function(m) { return !m.snow && tileEnabled(m.name); });
             updateDovetailUI();
             updateBackplateUI();
+            updateBackplateTextUI();
             renderPalette();
         }
 
@@ -1462,6 +1513,7 @@ __COMMON_CSS__
             setBadge('trees', all(function(m) { return m.trees; }) ? 'Added' : some(function(m) { return m.trees; }) ? 'Some' : '', 'done');
             setBadge('snow', all(function(m) { return m.snow; }) ? 'Added' : some(function(m) { return m.snow; }) ? 'Some' : '', 'done');
             setBadge('backplate', all(function(m) { return m.backplate; }) ? 'Added' : some(function(m) { return m.backplate; }) ? 'Some' : '', 'done');
+            setBadge('backplate_text', some(function(m) { return Object.keys(m.edgeTexts || {}).length; }) ? 'Added' : '', 'done');
             setBadge('heightmap', info.premium ? '' : 'Premium', 'locked');
         }
 
@@ -1523,6 +1575,7 @@ __COMMON_CSS__
         function setOpenTool(name) {
             openTool = name;
             if (name !== 'snow') clearThresholdPlane();
+            if (name === 'dovetails') autoSelectDovetailSides();
             // Text / SVG / heightmap show up straight away, on the center of
             // their map -- as a placeholder rectangle until there's text, an
             // SVG or a GPX profile.
@@ -1560,6 +1613,7 @@ __COMMON_CSS__
             if (openTool === 'trees') requestTreePreview();
             if (openTool === 'snow') requestSnowPreview();
             if (openTool === 'dovetails') buildDovetailMarkers();
+            if (openTool === 'backplate_text') buildEdgeTextMarkers();
             updatePlacementPreview();
             updateHint();
         }
@@ -1572,6 +1626,8 @@ __COMMON_CSS__
                     : 'Click on the map to place it';
             } else if (openTool === 'dovetails') {
                 text = 'Click the balls on the edges to switch dovetails on or off';
+            } else if (openTool === 'backplate_text') {
+                text = 'Click a blue ball on a backplate\'s border to add text there';
             }
             $('hint').textContent = text;
         }
@@ -1599,55 +1655,8 @@ __COMMON_CSS__
             numEl.addEventListener('input', function() { if (numEl.value !== '') onChange(); });
         }
 
-        // Every number field works like Blender's: press and drag left /
-        // right to lower / raise it (one step per 4 px, Shift: per 16 px);
-        // a click without dragging puts the caret in to type, Enter or
-        // clicking away goes back to dragging. Uses the field's own
-        // min / max / step, and fires 'input' like typing does, so the
-        // field's own listeners run unchanged.
-        function dragNumber(input) {
-            if (input.dataset.drag) return;
-            input.dataset.drag = '1';
-            input.classList.add('drag-num');
-            let drag = null;
-            const value = function() { const v = parseFloat(input.value); return isFinite(v) ? v : 0; };
-            input.addEventListener('pointerdown', function(e) {
-                if (e.button !== 0 || input.disabled || document.activeElement === input) return;   // typing: leave the caret alone
-                e.preventDefault();
-                drag = { x: e.clientX, value: value(), moved: false, shiftX: null, shiftValue: 0 };
-                input.setPointerCapture(e.pointerId);
-            });
-            input.addEventListener('pointermove', function(e) {
-                if (!drag) return;
-                if (!drag.moved && Math.abs(e.clientX - drag.x) < 3) return;
-                drag.moved = true;
-                const step = parseFloat(input.step) || 1;
-                const min = input.min === '' ? -Infinity : parseFloat(input.min);
-                const max = input.max === '' ? Infinity : parseFloat(input.max);
-                // Shift slows down from where it was pressed, without a jump.
-                if (e.shiftKey && drag.shiftX === null) { drag.shiftX = e.clientX; drag.shiftValue = value(); }
-                if (!e.shiftKey && drag.shiftX !== null) { drag.x = e.clientX; drag.value = value(); drag.shiftX = null; }
-                const v = drag.shiftX !== null
-                    ? drag.shiftValue + Math.round((e.clientX - drag.shiftX) / 16) * step
-                    : drag.value + Math.round((e.clientX - drag.x) / 4) * step;
-                const text = String(+Math.min(max, Math.max(min, v)).toFixed(6));
-                if (text !== input.value) {
-                    input.value = text;
-                    input.dispatchEvent(new Event('input', { bubbles: true }));
-                }
-            });
-            const end = function(e) {
-                if (!drag) return;
-                const clicked = !drag.moved;
-                drag = null;
-                if (input.hasPointerCapture(e.pointerId)) input.releasePointerCapture(e.pointerId);
-                if (clicked && e.type === 'pointerup') { input.focus(); input.select(); }
-                else input.dispatchEvent(new Event('change', { bubbles: true }));
-            };
-            input.addEventListener('pointerup', end);
-            input.addEventListener('pointercancel', end);
-            input.addEventListener('keydown', function(e) { if (e.key === 'Enter') input.blur(); });
-        }
+        // Every number field works like Blender's (picker_ui.js).
+        function dragNumber(input) { tp3dDragNumber(input); }
 
         function setSeg(segEl, attr, value) {
             segEl.querySelectorAll('.element-mode-btn').forEach(function(b) { b.classList.toggle('active', b.dataset[attr] === value); });
@@ -1979,20 +1988,20 @@ __COMMON_CSS__
                 });
             }
             info.maps.forEach(function(m) {
-                const mat = materialOf(m.name);
-                if (!mat) return;
-                // info can arrive after the model (or change with a recolor).
-                const base = mapBaseColor(m.name);
-                if (base) mat.userData.own.uBase.value.copy(base);
-                // Blender's noise is centred on the map's own origin (a
-                // generated map's centre). Without it, fall back to the
-                // bounds centre -- never 0, which on a map placed at its real
-                // coordinates puts the noise origin kilometres away, so every
-                // scale step jumps to an unrelated pattern.
-                const hasOrigin = typeof m.originX === 'number' && typeof m.originY === 'number';
-                mat.userData.own.uOrigin.value.set(
-                    hasOrigin ? m.originX : (m.bounds[0] + m.bounds[3]) / 2,
-                    hasOrigin ? m.originY : (m.bounds[1] + m.bounds[4]) / 2);
+                materialsOf(m.name).forEach(function(mat) {
+                    // info can arrive after the model (or change with a recolor).
+                    const base = mapBaseColor(m.name);
+                    if (base) mat.userData.own.uBase.value.copy(base);
+                    // Blender's noise is centred on the map's own origin (a
+                    // generated map's centre). Without it, fall back to the
+                    // bounds centre -- never 0, which on a map placed at its real
+                    // coordinates puts the noise origin kilometres away, so every
+                    // scale step jumps to an unrelated pattern.
+                    const hasOrigin = typeof m.originX === 'number' && typeof m.originY === 'number';
+                    mat.userData.own.uOrigin.value.set(
+                        hasOrigin ? m.originX : (m.bounds[0] + m.bounds[3]) / 2,
+                        hasOrigin ? m.originY : (m.bounds[1] + m.bounds[4]) / 2);
+                });
             });
             // Textured maps in Paint mode bake with the very noise the
             // preview draws; everything else uses Blender's own noise.
@@ -2066,12 +2075,11 @@ __COMMON_CSS__
             let bad = false;
             info.maps.forEach(function(m) {
                 const v = contourValues(m);
-                const mat = materialOf(m.name);
-                if (mat) {
+                materialsOf(m.name).forEach(function(mat) {
                     mat.userData.own.uContourZ0.value = m.originZ + v.offset;
                     mat.userData.own.uContourStep.value = Math.max(0.01, v.dist);
                     mat.userData.own.uContourThick.value = thick;
-                }
+                });
                 if (!(v.dist > thick)) { bad = true; return; }
                 const extent = m.bounds[5] - m.bounds[2];
                 notes.push(Math.max(0, Math.ceil(extent / v.dist) - 1));
@@ -2097,10 +2105,12 @@ __COMMON_CSS__
             }
         }
 
-        function materialOf(mapName) {
-            let found = null;
+        // A map's materials: one per mesh -- a textured map's untextured
+        // faces (if any) come as a second mesh (post_process.write_scene_glb).
+        function materialsOf(mapName) {
+            const found = [];
             modelRoot.traverse(function(o) {
-                if (o.isMesh && o.userData.role === 'map' && o.userData.map === mapName) found = o.material;
+                if (o.isMesh && o.userData.role === 'map' && o.userData.map === mapName && o.material) found.push(o.material);
             });
             return found;
         }
@@ -2249,6 +2259,175 @@ __COMMON_CSS__
             buildDovetailMarkers();
         }
 
+        // Only the edges where two switched-on tiles meet (the shared
+        // markers) -- every other side off. False when no two tiles meet.
+        function selectSharedDovetailSides() {
+            const shared = dovetailMarkers().filter(function(mk) { return mk.sides.length > 1; });
+            if (!shared.length) return false;
+            enabledMaps().forEach(function(m) { dovetailSides[m.name] = new Set(); });
+            shared.forEach(function(mk) {
+                mk.sides.forEach(function(side) { dovetailSides[side.map].add(side.index); });
+            });
+            return true;
+        }
+        // Opening the tool starts from the shared edges -- once per set of
+        // switched-on tiles, so sides picked by hand stay while it's the same.
+        var dovetailAutoFor = null;  // var: setOpenTool may run before this line (restored state)
+        function autoSelectDovetailSides() {
+            const key = enabledMaps().map(function(m) { return m.name; }).sort().join('|');
+            if (key === dovetailAutoFor) return;
+            dovetailAutoFor = key;
+            selectSharedDovetailSides();
+        }
+        $('dt_shared').addEventListener('click', function() {
+            if (!selectSharedDovetailSides()) setStatus('No two tiles meet here.', 'warn');
+            clearOverlay(); buildDovetailMarkers();
+        });
+        // ── Backplate Text ─────────────────────────────────────────────
+        // Balls at each backplate's border text spots (info.maps[].
+        // edgeTextSpots, post_process.edge_text_spots): blue = free, orange
+        // = has text. Texts per map name and field; Apply sends them all
+        // (post_process._apply_backplate_text) -- a field left out has none.
+        const edgeTexts = {};
+        const edgeTextsLoaded = {};   // map name -> the Blender texts last loaded
+        let edgeTextSelected = null;  // {map, field} of the ball last clicked
+        const BALL_FREE = 0x2f8cff;
+
+        function edgeTextOf(map, field) { return ((edgeTexts[map] || {})[field] || '').trim(); }
+
+        // Start from what each backplate has -- again whenever Blender's change.
+        function loadEdgeTexts() {
+            info.maps.forEach(function(m) {
+                const key = JSON.stringify(m.edgeTexts || {}) + '|' + (m.edgeTextSpots || []).length;
+                if (edgeTextsLoaded[m.name] === key) return;
+                edgeTextsLoaded[m.name] = key;
+                edgeTexts[m.name] = Object.assign({}, m.edgeTexts || {});
+            });
+        }
+
+        function edgeTextMaps() {
+            return enabledMaps().filter(function(m) { return (m.edgeTextSpots || []).length; });
+        }
+
+        function buildEdgeTextMarkers() {
+            if (openTool !== 'backplate_text') return;
+            edgeTextMaps().forEach(function(m) {
+                const b = m.bounds;
+                const r = Math.max(2.5, Math.min(6, Math.max(b[3] - b[0], b[4] - b[1]) * 0.03));
+                m.edgeTextSpots.forEach(function(s) {
+                    const has = !!edgeTextOf(m.name, s.field);
+                    const sel = edgeTextSelected && edgeTextSelected.map === m.name && edgeTextSelected.field === s.field;
+                    const ball = new THREE.Mesh(new THREE.SphereGeometry(r, 24, 16),
+                        new THREE.MeshBasicMaterial({ color: has ? BALL_ON : BALL_FREE, transparent: true,
+                                                      opacity: sel ? 1 : 0.8, depthTest: false }));
+                    ball.position.set(s.x, s.y, s.z + r * 0.6);
+                    ball.userData = { edgeText: { map: m.name, field: s.field }, r: r };
+                    ball.renderOrder = 6;
+                    overlayRoot.add(ball);
+                });
+            });
+        }
+
+        function rebuildEdgeTextMarkers() {
+            if (openTool !== 'backplate_text') return;
+            clearOverlay();
+            hoveredBall = null;
+            buildEdgeTextMarkers();
+        }
+
+        // A ball clicked: its text field, ready to type in.
+        function selectEdgeText(spot) {
+            edgeTextSelected = spot;
+            if (!edgeTexts[spot.map]) edgeTexts[spot.map] = {};
+            if (edgeTexts[spot.map][spot.field] == null) edgeTexts[spot.map][spot.field] = '';
+            updateBackplateTextUI();
+            rebuildEdgeTextMarkers();
+            const input = document.querySelector('#bt_list .bt-row.selected input');
+            if (input) input.focus();
+        }
+
+        // Backplate Text is for multi-tile maps only, and only once one of
+        // their tiles has a Solid Plate backplate from this page to put text
+        // on (edgeTextReason null). Switched-off tiles still count.
+        function updateBackplateTextVisibility() {
+            const card = document.querySelector('.tool[data-tool="backplate_text"]');
+            if (!card) return;
+            const show = !isPuzzle() && info.maps.length > 1
+                && info.maps.some(function(m) { return !m.edgeTextReason; });
+            card.hidden = !show;
+            if (!show && openTool === 'backplate_text') setOpenTool(null);
+        }
+
+        function updateBackplateTextUI() {
+            const list = $('bt_list');
+            list.innerHTML = '';
+            const maps = edgeTextMaps();
+            const several = maps.length > 1;
+            maps.forEach(function(m) {
+                m.edgeTextSpots.forEach(function(s) {
+                    const texts = edgeTexts[m.name] || {};
+                    if (texts[s.field] == null) return;   // never clicked, no text
+                    const row = document.createElement('div');
+                    const sel = edgeTextSelected && edgeTextSelected.map === m.name && edgeTextSelected.field === s.field;
+                    row.className = 'bt-row' + (sel ? ' selected' : '');
+                    const label = document.createElement('label');
+                    label.textContent = (several ? m.name + ' · ' : '') + s.label;
+                    label.title = label.textContent;
+                    const input = document.createElement('input');
+                    input.type = 'text';
+                    input.value = texts[s.field];
+                    input.placeholder = 'Text';
+                    input.title = 'Codes = {name} | {length} | {elevation} | {duration} | {date} | {speed} | {scale}';
+                    input.setAttribute('aria-label', label.textContent);
+                    input.addEventListener('focus', function() {
+                        edgeTextSelected = { map: m.name, field: s.field };
+                        list.querySelectorAll('.bt-row').forEach(function(r) { r.classList.toggle('selected', r === row); });
+                        rebuildEdgeTextMarkers();
+                    });
+                    input.addEventListener('input', function() {
+                        const had = !!edgeTextOf(m.name, s.field);
+                        edgeTexts[m.name][s.field] = this.value;
+                        if (had !== !!this.value.trim()) rebuildEdgeTextMarkers();   // ball colour
+                    });
+                    const remove = document.createElement('button');
+                    remove.type = 'button';
+                    remove.className = 'small-btn';
+                    remove.textContent = '✕';
+                    remove.title = 'Remove this text';
+                    remove.addEventListener('click', function() {
+                        delete edgeTexts[m.name][s.field];
+                        if (sel) edgeTextSelected = null;
+                        updateBackplateTextUI();
+                        rebuildEdgeTextMarkers();
+                    });
+                    row.appendChild(label);
+                    row.appendChild(input);
+                    row.appendChild(remove);
+                    list.appendChild(row);
+                });
+            });
+            let note = '';
+            if (!maps.length) {
+                const m = enabledMaps().find(function(t) { return t.edgeTextReason; });
+                note = m ? m.edgeTextReason : 'There\'s no backplate border to put text on.';
+            } else if (!list.children.length) {
+                note = 'Click a blue ball on a backplate\'s border to add text there.';
+            }
+            $('bt_info').textContent = note;
+            document.querySelector('[data-apply="backplate_text"]').disabled = !maps.length;
+        }
+
+        function backplateTextParams() {
+            const texts = {};
+            edgeTextMaps().forEach(function(m) {
+                texts[m.name] = {};
+                Object.keys(edgeTexts[m.name] || {}).forEach(function(f) {
+                    if (edgeTextOf(m.name, f)) texts[m.name][f] = edgeTexts[m.name][f];
+                });
+            });
+            return { texts: texts };
+        }
+
         $('dt_all').addEventListener('click', function() {
             info.maps.forEach(function(m) { dovetailSides[m.name] = new Set(m.dovetailSpots.map(function(s) { return s.index; })); });
             clearOverlay(); buildDovetailMarkers();
@@ -2273,17 +2452,24 @@ __COMMON_CSS__
         }
 
         // ══ Backplate (assets/shape_extras.js) ════════════════════════════
-        // The one switched-on map it goes around -- null when there isn't
-        // exactly one, or that one can't take a backplate (backplateReason).
-        function backplateMap() {
+        // The switched-on maps it goes around -- null when there's none, or
+        // one of them can't take a backplate (backplateReason). Several (the
+        // tiles of a Multi Tile map) get a tiled Solid Plate: one plate per
+        // tile, meeting halfway between neighbouring tiles.
+        function backplateMaps() {
             const maps = enabledMaps();
-            return maps.length === 1 && !maps[0].backplateReason && maps[0].outlineSize ? maps[0] : null;
+            return maps.length && maps.every(function(m) { return !m.backplateReason && m.outlineSize; }) ? maps : null;
+        }
+        // The map the popup draws and starts its settings from (the first tile).
+        function backplateMap() {
+            const maps = backplateMaps();
+            return maps ? maps[0] : null;
         }
         // shape_extras.js's hooks (it's a classic script, see the top).
         window.tp3dBackplateTarget = function() {
             const m = backplateMap();
             return m ? { shape: m.shape, width: m.outlineSize[0], height: m.outlineSize[1], rotation: m.shapeRotation || 0,
-                         codes: m.textCodes || null } : null;
+                         codes: m.textCodes || null, tiled: backplateMaps().length > 1 } : null;
         };
         window.tp3dBackplateChanged = function() { updateBackplateNote(); };
         // The note and Apply button only -- a popup edit lands here, and
@@ -2291,15 +2477,21 @@ __COMMON_CSS__
         function updateBackplateNote() {
             const maps = enabledMaps();
             const m = backplateMap();
+            const tiled = maps.length > 1;
             const chosen = !!tp3dBackplateSummaryText();
+            const has = !!m && backplateMaps().some(function(t) { return t.backplate; });
             let note = '';
-            if (maps.length > 1) note = 'A backplate goes around one map. Click the other tiles in the 3D view to switch them off.';
-            else if (maps.length && !m) note = maps[0].backplateReason || 'This map can\'t take a backplate.';
-            else if (m && m.backplate) note = chosen ? 'This map has a backplate: Apply replaces it with these settings.'
-                                                     : 'Nothing chosen: Apply removes the map\'s backplate.';
+            if (maps.length && !m) {
+                const bad = maps.find(function(t) { return t.backplateReason || !t.outlineSize; });
+                note = (tiled ? bad.name + ': ' : '') + (bad.backplateReason || 'This map can\'t take a backplate.');
+            } else if (tiled && has) note = chosen ? 'These tiles have backplates: Apply replaces them with a tiled plate.'
+                                                   : 'Nothing chosen: Apply removes the tiles\' backplates.';
+            else if (has) note = chosen ? 'This map has a backplate: Apply replaces it with these settings.'
+                                        : 'Nothing chosen: Apply removes the map\'s backplate.';
+            else if (tiled) note = 'Tiled backplate: one Solid Plate per tile, reaching halfway to the next tile. '                                 + 'Switch tiles off in the 3D view for a backplate around one map.';
             else if (m && !chosen) note = 'Open the settings to choose a plate, a shell or a text layout.';
             $('bp_info').textContent = note;
-            const disabled = !m || (!chosen && !m.backplate);
+            const disabled = !m || (!chosen && !has);
             document.querySelector('[data-apply="backplate"]').disabled = disabled;
             // The popup (assets/shape_extras.js) shows the same.
             if ($('backplateNote')) $('backplateNote').textContent = note ? note + ' ' : '';
@@ -2832,6 +3024,17 @@ __COMMON_CSS__
         function updateTreesUI() {
             const list = $('tr_list');
             list.innerHTML = '';
+            const el = $('tr_info');
+            // A map too big for trees (they'd be too small to see): one red
+            // note for the whole map, not a line per tile.
+            const tooBig = info.maps.find(function(m) { return m.treesTooSmall && tileEnabled(m.name); });
+            if (tooBig) {
+                el.textContent = 'This map is too big for trees. ' + (tooBig.treesReason || '');
+                el.className = 'note error';
+                document.querySelector('[data-apply="trees"]').disabled = true;
+                return;
+            }
+            el.className = 'note';
             const size = num('tr_size', 8);
             let todo = 0, thin = false;
             const ratios = [];
@@ -2848,7 +3051,6 @@ __COMMON_CSS__
                 li.append(a, b);
                 list.appendChild(li);
             });
-            const el = $('tr_info');
             if (ratios.length) {
                 const mmpm = Math.min.apply(null, ratios);
                 const w = size * mmpm;
@@ -3317,7 +3519,7 @@ __COMMON_CSS__
             }
             let cursor = '';
             if (PLACEMENT_TOOLS[openTool] && raycaster.intersectObjects(placementRoot.children, false).length) cursor = 'move';
-            else if (openTool === 'dovetails') {
+            else if (openTool === 'dovetails' || openTool === 'backplate_text') {
                 const hit = raycaster.intersectObjects(overlayRoot.children, false)[0];
                 const ball = hit ? hit.object : null;
                 if (ball !== hoveredBall) {
@@ -3353,6 +3555,10 @@ __COMMON_CSS__
             if (openTool === 'dovetails') {
                 const hit = raycaster.intersectObjects(overlayRoot.children, false)[0];
                 if (hit) { toggleSides(hit.object.userData.sides); return; }
+            }
+            if (openTool === 'backplate_text') {
+                const hit = raycaster.intersectObjects(overlayRoot.children, false)[0];
+                if (hit && hit.object.userData.edgeText) { selectEdgeText(hit.object.userData.edgeText); return; }
             }
             if (openTool === 'trees') {
                 const hit = treeHit();
@@ -3408,6 +3614,7 @@ __COMMON_CSS__
                 return { sides: sides };
             },
             bottom_mark: function() { return { cutout: $('bm_cutout').checked }; },
+            backplate_text: backplateTextParams,
             backplate: function() { return tp3dBackplateParams(); },
             snow: function() { return snowParams(); },
             trees: function() {
@@ -3426,7 +3633,8 @@ __COMMON_CSS__
         };
 
         function checkBeforeApply(action) {
-            if (action === 'backplate' && !tp3dBackplateSummaryText() && !(backplateMap() || {}).backplate) {
+            if (action === 'backplate' && !tp3dBackplateSummaryText()
+                && !(backplateMaps() || []).some(function(m) { return m.backplate; })) {
                 return 'Choose a plate, a shell or a text layout first.';
             }
             const key = PLACEMENT_TOOLS[action];
