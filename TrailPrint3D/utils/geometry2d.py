@@ -279,6 +279,7 @@ def _taubin_ring_pinned(pts, pinned_mask, factor=0.5, mu=-0.5, steps=5):
 
 TAUBIN_MIN_SPACING = 0.2  # mm -- finest resample spacing (low smoothing values)
 TAUBIN_RING_MIN_POINTS = 16  # unpinned rings: keeps tiny ponds from shrinking
+TAUBIN_SPACING_PER_STRENGTH = 2.0  # mm of spacing at Element Smoothing 1.0
 
 
 def taubin_spacing(strength):
@@ -287,9 +288,11 @@ def taubin_spacing(strength):
     The Laplacian smoother works per vertex, so its reach is measured in
     vertex hops, not millimetres: resampling every ring to this spacing
     first makes the same setting round a sparse 4-corner forest and a
-    densely GPS-traced lake shore by the same physical amount.
+    densely GPS-traced lake shore by the same physical amount. The rounding
+    radius grows linearly with the spacing (~1.3x it at 20 steps), so
+    TAUBIN_SPACING_PER_STRENGTH is the knob for overall smoothing strength.
     """
-    return max(TAUBIN_MIN_SPACING, float(strength))
+    return max(TAUBIN_MIN_SPACING, float(strength) * TAUBIN_SPACING_PER_STRENGTH)
 
 
 def _resample_ring(pts, is_pinned, spacing, min_points=TAUBIN_RING_MIN_POINTS):
