@@ -288,6 +288,28 @@ def map_world_outline(map_obj):
 _TILE_SEAM_SPACING = 0.5
 
 
+# Tiles generated with no tile spacing don't touch exactly: their outlines
+# overlap or miss each other by a few thousandths of a mm. Corners closer
+# than this (mm) are made one, so those tiles share their edges exactly.
+_TILE_TOUCH_TOLERANCE = 0.05
+
+
+def _snap_touching_outlines(outlines, tolerance=_TILE_TOUCH_TOLERANCE):
+    """*outlines* with each one's corners moved onto the corners of the ones
+    before it that lie within *tolerance* -- tiles with no tile spacing then
+    share their edges exactly (no sliver overlaps or gaps, which would
+    leave kinks and tiny edges in the plates' seams)."""
+    import shapely
+
+    snapped = []
+    for poly in outlines:
+        if snapped:
+            corners = shapely.multipoints(shapely.get_coordinates(snapped))
+            poly = g2d.validate(shapely.snap(poly, corners, tolerance))
+        snapped.append(poly)
+    return snapped
+
+
 def tile_plate_cells(outlines, spacing=_TILE_SEAM_SPACING):
     """Split the plane between the map *outlines* (world X/Y Shapely
     polygons): for each one, the region closer to it than to any other.
@@ -302,18 +324,39 @@ def tile_plate_cells(outlines, spacing=_TILE_SEAM_SPACING):
     import numpy as np
     import shapely
 
+    outlines = _snap_touching_outlines(outlines)
     pts = []
     owners = []
-    seen = set()
     for i, poly in enumerate(outlines):
-        coords = shapely.get_coordinates(shapely.segmentize(poly.boundary, spacing))
-        for x, y in coords:
-            key = (round(x, 4), round(y, 4))
-            if key in seen:  # ring closure, or tiles touching each other
+        others = shapely.union_all([p for j, p in enumerate(outlines) if j != i])
+        for ring in shapely.get_parts(poly.boundary):
+            # Closed ring: the last coordinate repeats the first.
+            coords = shapely.get_coordinates(shapely.segmentize(ring, spacing))[:-1]
+            if not len(coords):
                 continue
-            seen.add(key)
-            pts.append((x, y))
-            owners.append(i)
+            # Where tiles touch (no tile spacing), their shared edge belongs
+            # to neither: sampled for one of them only, it would pull the
+            # seam half a sample off the edge -- a tiny step at the tile
+            # corner that clamps the plate's whole bevel to nothing.
+            shared = (shapely.dwithin(shapely.points(coords), others, 1e-3)
+                      if not others.is_empty else np.zeros(len(coords), dtype=bool))
+            n = len(coords)
+            for k in range(n):
+                if not shared[k]:
+                    pts.append(tuple(coords[k]))
+                    owners.append(i)
+                nxt = (k + 1) % n
+                if shared[k] != shared[nxt]:
+                    # A point the same distance from where the tiles start
+                    # touching on both tiles, so the seam leaves the outline
+                    # exactly at that corner. Half a sample out: much closer
+                    # and the jitter below would tilt the seam.
+                    a, b = (coords[k], coords[nxt]) if shared[k] else (coords[nxt], coords[k])
+                    step = b - a
+                    length = float(np.hypot(*step))
+                    if length > 0:
+                        pts.append(tuple(a + step / length * min(spacing / 2, length * 0.9)))
+                        owners.append(i)
     owners = np.asarray(owners)
     # Evenly spaced points along straight edges are cocircular, which leaves
     # GEOS's Voronoi cells self-intersecting -- a tiny fixed jitter breaks
@@ -334,11 +377,27 @@ def tile_plate_cells(outlines, spacing=_TILE_SEAM_SPACING):
     merged = [g2d.validate(g) for g in merged]
     # Sampling leaves the seams as fine zig-zags; straighten them together
     # so neighbours keep sharing every seam vertex.
+    # (A tile whose whole outline touches others has no points, no cell.)
+    filled = [k for k, g in enumerate(merged) if g is not None and not g.is_empty]
     try:
-        merged = list(shapely.coverage_simplify(merged, spacing * 0.1, simplify_boundary=False))
+        simplified = shapely.coverage_simplify([merged[k] for k in filled], spacing * 0.1,
+                                               simplify_boundary=False)
+        for k, g in zip(filled, simplified):
+            merged[k] = g
     except Exception as exc:  # noqa: BLE001 - the unsimplified seams still fit
         print(f"[TrailPrint3D] tile plate seams not simplified: {exc!r}")
-    return merged
+    merged = [g if g is not None else shapely.Polygon() for g in merged]
+    # Every tile's own outline is its own: with no tile spacing the shared
+    # edges are sampled for neither tile, so a tile's inside near one goes
+    # to whichever tile's other edges are nearer -- a wedge-shaped hole in
+    # its plate if left like that.
+    fixed = []
+    for i, cell in enumerate(merged):
+        others = shapely.union_all([p for j, p in enumerate(outlines) if j != i])
+        if not others.is_empty:
+            cell = shapely.difference(cell, others)
+        fixed.append(g2d.validate(shapely.union(cell, outlines[i])))
+    return fixed
 
 
 def _apply_perimeter_bevel(obj, bevel_amount, top_z, bottom_z, skip_edge=None):

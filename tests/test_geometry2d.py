@@ -39,6 +39,7 @@ if "TrailPrint3D" not in bpy.context.preferences.addons:
 from shapely.geometry import (
     GeometryCollection,
     MultiPolygon,
+    Point,
     Polygon,
 )
 
@@ -465,6 +466,60 @@ def test_polygon_to_mesh_empty_polygon_returns_none():
 
 
 # ---------------------------------------------------------------------------
+# Taubin smoothing with uniform resampling
+# ---------------------------------------------------------------------------
+
+
+def _bbox_smooth(geom, strength, bbox=(-100.0, -100.0, 100.0, 100.0)):
+    return g2d.smooth_polygon_taubin_bbox_pinned(
+        geom, bbox, steps=int(strength * 20), spacing=g2d.taubin_spacing(strength)
+    )
+
+
+def test_taubin_resampled_sparse_square_rounds_without_shrinking():
+    """A 4-vertex square used to collapse (Laplacian reach is in vertex hops);
+    resampled it keeps its area and gets rounded corners."""
+    sq = Polygon([(0, 0), (10, 0), (10, 10), (0, 10)])
+    out = _bbox_smooth(sq, 1.0)
+    assert abs(out.area - sq.area) / sq.area < 0.03, out.area
+    corner_gap = out.exterior.distance(Point(0, 0))
+    assert 0.2 < corner_gap < 1.5, corner_gap
+
+
+def test_taubin_resampled_sparse_and_dense_parts_smoothed_alike():
+    """A square traced densely on one side and sparsely on the others must
+    round all four corners by the same amount."""
+    top = [(x, 10.0) for x in [10 - i * 0.05 for i in range(201)]]
+    poly = Polygon([(0, 0), (10, 0)] + top)
+    out = _bbox_smooth(poly, 1.0)
+    gaps = [out.exterior.distance(Point(c)) for c in ((0, 0), (10, 0), (10, 10), (0, 10))]
+    assert max(gaps) - min(gaps) < 0.1, gaps
+
+
+def test_taubin_resampled_keeps_pinned_bbox_edge():
+    """Vertices on the pin bbox stay exactly on it after resampling."""
+    poly = Polygon([(0, 0), (10, 0), (10, 10), (0, 10)])
+    out = _bbox_smooth(poly, 1.0, bbox=(0.0, 0.0, 10.0, 10.0))
+    assert out.equals(poly) or abs(out.area - poly.area) < 1e-9, out.area
+    # Left/bottom/top edges lie on the bbox (pinned); the (13, 5) tip is free.
+    poly2 = Polygon([(0, 0), (10, 0), (13, 5), (10, 10), (0, 10)])
+    out2 = _bbox_smooth(poly2, 1.0, bbox=(0.0, 0.0, 15.0, 10.0))
+    for x, y in out2.exterior.coords:
+        assert x >= -1e-9 and -1e-9 <= y <= 10 + 1e-9, (x, y)
+    for pt in ((0, 0), (10, 0), (10, 10), (0, 10), (5, 0), (0, 5), (5, 10)):
+        assert out2.exterior.distance(Point(pt)) < 1e-9, pt
+    # The free tip still got rounded.
+    assert out2.exterior.distance(Point(13, 5)) > 0.05
+
+
+def test_taubin_without_spacing_unchanged():
+    """spacing=None keeps the raw-vertex behaviour (no resampling)."""
+    sq = Polygon([(0, 0), (10, 0), (10, 10), (0, 10)])
+    out = g2d.smooth_polygon_taubin_bbox_pinned(sq, (-100, -100, 100, 100), steps=1)
+    assert len(out.exterior.coords) == 5
+
+
+# ---------------------------------------------------------------------------
 if __name__ == "__main__":
     print("\n" + "=" * 60)
     print("  TrailPrint3D geometry2d.py unit tests")
@@ -514,5 +569,10 @@ if __name__ == "__main__":
     _run("polygon_to_mesh: simple polygon", test_polygon_to_mesh_simple_polygon)
     _run("polygon_to_mesh: polygon with hole", test_polygon_to_mesh_polygon_with_hole)
     _run("polygon_to_mesh: empty/None -> None", test_polygon_to_mesh_empty_polygon_returns_none)
+
+    _run("taubin resampled: sparse square rounds, no shrink", test_taubin_resampled_sparse_square_rounds_without_shrinking)
+    _run("taubin resampled: sparse/dense corners alike", test_taubin_resampled_sparse_and_dense_parts_smoothed_alike)
+    _run("taubin resampled: pinned bbox edge kept", test_taubin_resampled_keeps_pinned_bbox_edge)
+    _run("taubin: spacing=None unchanged", test_taubin_without_spacing_unchanged)
 
     _assert_all_passed()

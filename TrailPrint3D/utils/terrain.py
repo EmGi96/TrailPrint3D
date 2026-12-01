@@ -741,7 +741,11 @@ def coloring_main(
         _smoothed_result = None
         if _to_smooth is not None and not _to_smooth.is_empty:
             smoothed_geom = _g2d.smooth_polygon_taubin(
-                gen, _to_smooth, steps=_smooth_r, debug_name=kind.lower()
+                gen,
+                _to_smooth,
+                steps=_smooth_r,
+                spacing=_g2d.taubin_spacing(gen.elevation.el_Smoothing),
+                debug_name=kind.lower(),
             )
             print(f"  [smoothing steps] Taubin smoothing steps={_smooth_r}  ")
             # force=True per-polygon before union: splits self-touching rings (figure-8
@@ -2273,16 +2277,21 @@ def _taubin_smooth_ocean_polys(ocean_polys, bbox_bl):
     """
     from . import geometry2d as _g2d
 
-    _smooth_steps = int(
-        getattr(getattr(bpy.context.scene, "tp3d", None), "col_osmSmoothing", 0.0) * 20
+    _strength = getattr(
+        getattr(bpy.context.scene, "tp3d", None), "col_osmSmoothing", 0.0
     )
+    _smooth_steps = int(_strength * 20)
     if not ocean_polys or _smooth_steps <= 0:
         return ocean_polys
 
     _smoothed_polys = []
     for _poly_idx, poly in enumerate(ocean_polys):
         smoothed = _g2d.smooth_polygon_taubin_bbox_pinned(
-            poly, bbox_bl, steps=_smooth_steps, debug_name=f"ocean_{_poly_idx:03d}"
+            poly,
+            bbox_bl,
+            steps=_smooth_steps,
+            spacing=_g2d.taubin_spacing(_strength),
+            debug_name=f"ocean_{_poly_idx:03d}",
         )
         # force=True: splits self-touching rings (figure-8 pinch points
         # from Taubin) without touching already-valid unrelated polygons.

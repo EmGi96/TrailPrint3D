@@ -931,7 +931,17 @@ def test_backplate_tiled_3x3_every_plate_bevelled():
     """3 x 3 tiles: corners where four tiles meet must not leave tiny edges
     that shrink a plate's bevel to nothing -- every plate keeps its full
     bottom bevel on every side (top: only its outer sides)."""
-    maps = [_backplate_map(f"T{r}{c}", offset=(c * 110.0, r * 110.0)) for r in range(3) for c in range(3)]
+    _check_tiled_plates_bevelled(110.0)
+
+
+def test_backplate_tiled_without_tile_spacing_bevelled():
+    """The same with no tile spacing: tiles touching each other leave no
+    step where a seam leaves a tile's corner, so the bevel isn't clamped."""
+    _check_tiled_plates_bevelled(100.0)
+
+
+def _check_tiled_plates_bevelled(pitch):
+    maps = [_backplate_map(f"T{r}{c}", offset=(c * pitch, r * pitch)) for r in range(3) for c in range(3)]
     session = _session(maps)
     result = session.apply(bpy.context, "backplate", {
         "plateMode": "SOLID_PLATE", "textLayout": "NONE",
@@ -942,15 +952,16 @@ def test_backplate_tiled_3x3_every_plate_bevelled():
     for p in plates:
         verts = [p.matrix_world @ v.co for v in p.data.vertices]
         bottom_z = min(v.z for v in verts)
-        top_z = max(v.z for v in verts)
-        top = [v for v in verts if abs(v.z - top_z) < 1e-4]
-        bottom = [v for v in verts if abs(v.z - bottom_z) < 1e-4]
+        bottom =[v for v in verts if abs(v.z - bottom_z) < 1e-4]
         for axis in ("x", "y"):
-            lo_t, hi_t = min(getattr(v, axis) for v in top), max(getattr(v, axis) for v in top)
+            # Measured against the whole plate, not its top: with no tile
+            # spacing a tile's top can be only its outer border, the map's
+            # pocket being the rest.
+            lo_a, hi_a = min(getattr(v, axis) for v in verts), max(getattr(v, axis) for v in verts)
             lo_b, hi_b = min(getattr(v, axis) for v in bottom), max(getattr(v, axis) for v in bottom)
-            assert abs((lo_b - lo_t) - 1.0) < 0.05 or abs(lo_b - lo_t) < 0.05, (p.name, axis, lo_t, lo_b)
+            assert abs((lo_b - lo_a) - 1.0) < 0.05 or abs(lo_b - lo_a) < 0.05, (p.name, axis, lo_a, lo_b)
             # The bottom outline is the full outline less the bevel.
-            assert hi_b - lo_b < hi_t - lo_t, (p.name, axis)
+            assert hi_b - lo_b < hi_a - lo_a - 1.5, (p.name, axis, lo_a, hi_a, lo_b, hi_b)
         # The bottom's shortest edge is a real one, not a leftover sliver.
         me = p.data
         bz = min(v.co.z for v in me.vertices)
@@ -988,6 +999,65 @@ def test_tile_plate_cells_split_hexagons_halfway():
 
     ys = shapely.get_coordinates(cells[0].intersection(cells[1]))[:, 1]
     assert len(ys) and all(abs(y - pitch / 2) < 0.05 for y in ys), ys
+
+
+def test_tile_plate_cells_without_tile_spacing():
+    """Tiles with no gap share their edges: each cell still holds its whole
+    tile (no triangular hole in its plate) and none reaches into another."""
+    from shapely.geometry import Polygon
+
+    from TrailPrint3D.utils.plate import tile_plate_cells
+
+    def hexagon(cx, cy, r=50.0):
+        return Polygon([(cx + r * math.cos(math.radians(60 * k)), cy + r * math.sin(math.radians(60 * k)))
+                        for k in range(6)])
+
+    def square(cx, cy, s=100.0):
+        return Polygon([(cx - s / 2, cy - s / 2), (cx + s / 2, cy - s / 2),
+                        (cx + s / 2, cy + s / 2), (cx - s / 2, cy + s / 2)])
+
+    pitch = 2 * 50.0 * math.cos(math.radians(30))
+    honeycomb = [hexagon(0.0, 0.0), hexagon(0.0, pitch),
+                 hexagon(pitch * math.cos(math.radians(30)), pitch / 2)]
+    grid = [square(0.0, 0.0), square(100.0, 0.0), square(0.0, 100.0), square(100.0, 100.0)]
+    for outlines in (honeycomb, grid):
+        cells = tile_plate_cells(outlines)
+        for i, cell in enumerate(cells):
+            assert outlines[i].difference(cell).area < 1e-3, (i, outlines[i].difference(cell).area)
+            for j, other in enumerate(outlines):
+                if j != i:
+                    assert cell.intersection(other).area < 1e-3, (i, j, cell.intersection(other).area)
+            for j, other in enumerate(cells):
+                if j > i:
+                    assert cell.intersection(other).area < 1.0, (i, j, cell.intersection(other).area)
+
+
+def test_tile_plate_cells_nearly_touching_tiles():
+    """Tiles generated with no tile spacing overlap or miss each other by a
+    few thousandths of a mm: their plates still meet on one straight seam --
+    no overlap, and no tiny edges (kinks) that would clamp the bevel."""
+    import shapely
+    from shapely.geometry import Polygon
+
+    from TrailPrint3D.utils.plate import tile_plate_cells
+
+    def hexagon(cx, cy, r=50.0):
+        return Polygon([(cx + r * math.cos(math.radians(60 * k)), cy + r * math.sin(math.radians(60 * k)))
+                        for k in range(6)])
+
+    pitch = 2 * 50.0 * math.cos(math.radians(30))
+    outlines = [hexagon(0.0, 0.0), hexagon(0.0, pitch - 0.005),  # overlapping
+                hexagon(pitch * math.cos(math.radians(30)) + 0.004, pitch / 2)]  # just apart
+    cells = tile_plate_cells(outlines)
+    for i, cell in enumerate(cells):
+        assert outlines[i].difference(cell).area < 0.5, (i, outlines[i].difference(cell).area)
+        plate = outlines[i].buffer(10.0, join_style=2).intersection(cell).simplify(0.02, preserve_topology=True)
+        assert plate.geom_type == "Polygon", plate.geom_type
+        cs = shapely.get_coordinates(plate)
+        shortest = min(math.dist(a, b) for a, b in zip(cs[:-1], cs[1:]))
+        assert shortest > 1.0, (i, shortest)
+        for j in range(i + 1, len(cells)):
+            assert cell.intersection(cells[j]).area < 1e-3, (i, j, cell.intersection(cells[j]).area)
 
 
 def test_undo_stack_is_bounded():

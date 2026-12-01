@@ -277,8 +277,79 @@ def _taubin_ring_pinned(pts, pinned_mask, factor=0.5, mu=-0.5, steps=5):
     return out
 
 
+TAUBIN_MIN_SPACING = 0.2  # mm -- finest resample spacing (low smoothing values)
+TAUBIN_RING_MIN_POINTS = 16  # unpinned rings: keeps tiny ponds from shrinking
+
+
+def taubin_spacing(strength):
+    """Resample spacing (mm) for a 0..1 Element Smoothing *strength*.
+
+    The Laplacian smoother works per vertex, so its reach is measured in
+    vertex hops, not millimetres: resampling every ring to this spacing
+    first makes the same setting round a sparse 4-corner forest and a
+    densely GPS-traced lake shore by the same physical amount.
+    """
+    return max(TAUBIN_MIN_SPACING, float(strength))
+
+
+def _resample_ring(pts, is_pinned, spacing, min_points=TAUBIN_RING_MIN_POINTS):
+    """Resample a closed ring (first == last) to roughly uniform *spacing*
+    along its length.
+
+    Pinned vertices are kept exactly as anchors, and each stretch between two
+    of them is resampled on its own; points inserted along an outline edge
+    land on that edge and are pinned by the caller's re-check. A ring with no
+    pinned vertex gets at least *min_points* points. Returns a closed list.
+    """
+    open_pts = np.asarray(pts[:-1], dtype=np.float64)
+    if len(open_pts) < 3:
+        return list(pts)
+    # Drop consecutive duplicates so arc length is strictly increasing.
+    nxt = np.roll(open_pts, -1, axis=0)
+    keep = np.any(np.abs(nxt - open_pts) > 1e-12, axis=1)
+    open_pts = open_pts[keep]
+    if len(open_pts) < 3:
+        return list(pts)
+
+    def _sample(run, n_seg, include_end):
+        seg = np.linalg.norm(np.diff(run, axis=0), axis=1)
+        cum = np.concatenate([[0.0], np.cumsum(seg)])
+        t = np.linspace(0.0, cum[-1], n_seg + 1)
+        if not include_end:
+            t = t[:-1]
+        return np.column_stack(
+            [np.interp(t, cum, run[:, 0]), np.interp(t, cum, run[:, 1])]
+        )
+
+    pinned = [i for i, (px, py) in enumerate(open_pts) if is_pinned(px, py)]
+    if not pinned:
+        closed = np.vstack([open_pts, open_pts[:1]])
+        length = float(np.sum(np.linalg.norm(np.diff(closed, axis=0), axis=1)))
+        n_seg = max(math.ceil(length / spacing), min_points)
+        out = _sample(closed, n_seg, include_end=False)
+    else:
+        parts = []
+        for k, i in enumerate(pinned):
+            j = pinned[(k + 1) % len(pinned)]
+            if j > i:
+                run = open_pts[i : j + 1]
+            else:  # wraps past the seam (or a single pinned vertex)
+                run = np.vstack([open_pts[i:], open_pts[: j + 1]])
+            length = float(np.sum(np.linalg.norm(np.diff(run, axis=0), axis=1)))
+            n_seg = max(math.ceil(length / spacing), 1)
+            # Anchor exactly, then the evenly spaced interior samples.
+            parts.append(open_pts[i : i + 1])
+            if n_seg > 1:
+                parts.append(_sample(run, n_seg, include_end=False)[1:])
+        out = np.vstack(parts)
+    result = [tuple(p) for p in out.tolist()]
+    result.append(result[0])
+    return result
+
+
 def _smooth_polygon_taubin_pinned(
-    geom, is_pinned, pin_target_points=None, debug_name="smooth", **taubin_kwargs
+    geom, is_pinned, pin_target_points=None, debug_name="smooth", spacing=None,
+    **taubin_kwargs
 ):
     """Core Taubin smoothing pass shared by smooth_polygon_taubin() and
     smooth_polygon_taubin_bbox_pinned() -- smooths a Shapely Polygon or
@@ -292,6 +363,9 @@ def _smooth_polygon_taubin_pinned(
     corners). DEBUG only: dumped once as reference markers so you can see
     where boundary vertices are supposed to land.
     debug_name -- label prefix for the DEBUG markers (e.g. the element kind).
+    spacing -- if set (mm), every ring is first resampled to this spacing (see
+    _resample_ring / taubin_spacing) so smoothing acts evenly in physical
+    distance; None smooths the raw vertices as given.
     taubin_kwargs -- Taubin parameters (factor, mu, steps), same meaning and
     defaults as shapelysmooth.taubin_smooth.
     """
@@ -315,6 +389,8 @@ def _smooth_polygon_taubin_pinned(
         pts = list(coords)
         if len(pts) < 4:  # 3 real points + closing duplicate
             return pts
+        if spacing is not None and spacing > 0:
+            pts = _resample_ring(pts, is_pinned, spacing)
 
         pinned_mask = [is_pinned(px, py) for px, py in pts]
 

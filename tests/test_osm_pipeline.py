@@ -1120,7 +1120,13 @@ def test_coast_simplify_preserves_taubin_smoothing():
             assert result and result[0].equals(ocean)
             polygonize.assert_called_once_with([], [], bbox, rdp_eps=tolerance)
             if steps:
-                smooth.assert_called_once_with(ocean, bbox, steps=steps, debug_name="ocean_000")
+                smooth.assert_called_once_with(
+                    ocean,
+                    bbox,
+                    steps=steps,
+                    spacing=geometry2d.taubin_spacing(smoothing),
+                    debug_name="ocean_000",
+                )
             else:
                 smooth.assert_not_called()
 

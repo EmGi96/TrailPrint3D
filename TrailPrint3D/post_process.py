@@ -472,9 +472,12 @@ class Snapshot:
 
     def __init__(self, label, scene, objects):
         self.label = label
-        # pointer -> name of every object in the scene before the action.
-        self.before = {o.as_pointer(): o.name for o in scene.objects}
-        # pointer -> name of the objects the action created (mark_done) --
+        # session_uid -> name of every object in the scene before the action.
+        # Not as_pointer(): Blender reuses a removed object's address, so a
+        # part rebuilt under its old name (a Backplate Text tile plate) would
+        # look like the one it replaced. session_uid is never reused.
+        self.before = {o.session_uid: o.name for o in scene.objects}
+        # session_uid -> name of the objects the action created (mark_done) --
         # removed on undo. Only those: an object the user adds in Blender
         # while the page is open must survive the page's Undo.
         self.created = None
@@ -514,9 +517,9 @@ class Snapshot:
     def mark_done(self, scene):
         """Record what the action created -- call right after it ran."""
         self.created = {
-            o.as_pointer(): o.name
+            o.session_uid: o.name
             for o in scene.objects
-            if self.before.get(o.as_pointer()) != o.name
+            if self.before.get(o.session_uid) != o.name
         }
 
     def valid(self) -> bool:
@@ -532,16 +535,16 @@ class Snapshot:
     def restore(self, scene):
         created_names = set((self.created or {}).values())
         for obj in list(scene.objects):
-            ptr = obj.as_pointer()
+            uid = obj.session_uid
             if self.created is None:  # mid-action failure: everything new goes
-                new = self.before.get(ptr) != obj.name
+                new = self.before.get(uid) != obj.name
             else:
-                # By pointer -- or by name for an object a later snapshot
+                # By session_uid -- or by name for an object a later snapshot
                 # put back as a copy (a refused Apply restores its own
                 # copies of everything on the page, made after this action
                 # created the object), which this snapshot never saw.
-                new = self.created.get(ptr) == obj.name or (
-                    ptr not in self.before and obj.name in created_names)
+                new = self.created.get(uid) == obj.name or (
+                    uid not in self.before and obj.name in created_names)
             if new:
                 _remove_object(obj)
         for entry in self.entries:
@@ -1923,7 +1926,7 @@ class PostProcessSession:
         home = home_collection(maps[0]) if maps else None
         keep_together = home is not None and bool(home.get(GENERATION_COLLECTION_PROP))
         for obj in context.scene.objects:
-            if snapshot.created.get(obj.as_pointer()) == obj.name:
+            if snapshot.created.get(obj.session_uid) == obj.name:
                 if not _is_addon_object(obj):
                     obj["Addon"] = const.ADDON_NAME
                 if keep_together:
