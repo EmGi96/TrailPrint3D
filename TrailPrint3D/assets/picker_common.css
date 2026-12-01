@@ -1287,6 +1287,15 @@ input[aria-invalid=true] { border-color: var(--danger); }
 .tp3d-library-del:hover { border-color: #c0504d; color: #ff8a80; }
 .tp3d-library-ren { right: 30px; font-size: 12px; }
 .tp3d-library-ren:hover { border-color: var(--accent); color: var(--text-primary); }
+/* Pager under a paged My Maps grid (data-page-size, picker_ui.js). */
+.tp3d-library-pager { display: flex; align-items: center; justify-content: center; gap: 4px; padding-top: 2px; }
+.tp3d-library-pager[hidden] { display: none; }
+.tp3d-library-pager button { min-width: 28px; height: 26px; padding: 0 7px; font: inherit; font-size: 12px; cursor: pointer;
+    color: var(--text-primary); background: var(--surface-raised); border: 1px solid var(--border); border-radius: 4px; }
+.tp3d-library-pager button:hover:not(:disabled) { border-color: var(--accent); }
+.tp3d-library-pager button.current { background: var(--accent); border-color: var(--accent); color: #fff; cursor: default; }
+.tp3d-library-pager button:disabled:not(.current) { opacity: 0.4; cursor: default; }
+.tp3d-library-pager-gap { color: var(--text-secondary); font-size: 12px; padding: 0 2px; }
 .tp3d-library-rename { width: 100%; box-sizing: border-box; font: inherit; font-size: 12.5px; font-weight: 600; padding: 2px 5px;
     color: var(--text-primary); background: var(--surface-field); border: 1px solid var(--accent); border-radius: 4px; }
 /* Configuration / Model switch (picker_ui.js buildModeSwitch). */

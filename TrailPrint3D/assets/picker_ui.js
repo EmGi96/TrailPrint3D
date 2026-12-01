@@ -706,11 +706,61 @@ var TP3D_GENERATOR_ICONS = (function() {
                 folder.textContent = data && data.folder ? data.folder : '';
                 folder.title = folder.textContent;
                 grid.innerHTML = '';
+                // A holder with data-page-size (Post-processing's corner
+                // panel) shows that many maps a page, with a pager below.
+                var pageSize = parseInt(modal.getAttribute('data-page-size'), 10) || 0;
+                var pager = modal.querySelector('.tp3d-library-pager');
+                if (pageSize && !pager) {
+                    pager = document.createElement('div');
+                    pager.className = 'tp3d-library-pager';
+                    grid.after(pager);
+                }
+                if (pager) { pager.innerHTML = ''; pager.hidden = true; }
                 if (!maps.length) {
                     grid.innerHTML = '<div class="tp3d-library-note">Nothing saved yet — every map you generate shows up here.</div>';
                     return;
                 }
-                maps.forEach(function(m) {
+                var shown = maps;
+                if (pageSize) {
+                    var pages = Math.ceil(maps.length / pageSize);
+                    var page = Math.min(Math.max(modal.tp3dLibraryPage || 0, 0), pages - 1);
+                    modal.tp3dLibraryPage = page;
+                    shown = maps.slice(page * pageSize, (page + 1) * pageSize);
+                    if (pages > 1) {
+                        pager.hidden = false;
+                        var pageBtn = function(label, n, title, current) {
+                            var b = document.createElement('button');
+                            b.type = 'button';
+                            b.textContent = label;
+                            b.title = title;
+                            if (current) { b.className = 'current'; b.setAttribute('aria-current', 'page'); }
+                            if (n < 0 || n >= pages || current) b.disabled = true;
+                            else b.addEventListener('click', function(e) {
+                                e.stopPropagation();
+                                modal.tp3dLibraryPage = n;
+                                loadLibrary(modal);
+                            });
+                            return b;
+                        };
+                        pager.appendChild(pageBtn('‹', page - 1, 'Previous page'));
+                        // Every page number when there are few, else the first,
+                        // last and the ones around the current page.
+                        var last = -1;
+                        for (var i = 0; i < pages; i++) {
+                            if (pages > 7 && i > 0 && i < pages - 1 && Math.abs(i - page) > 1) continue;
+                            if (last >= 0 && i - last > 1) {
+                                var gap = document.createElement('span');
+                                gap.className = 'tp3d-library-pager-gap';
+                                gap.textContent = '…';
+                                pager.appendChild(gap);
+                            }
+                            pager.appendChild(pageBtn(String(i + 1), i, 'Page ' + (i + 1), i === page));
+                            last = i;
+                        }
+                        pager.appendChild(pageBtn('›', page + 1, 'Next page'));
+                    }
+                }
+                shown.forEach(function(m) {
                     var tile = document.createElement('div');
                     tile.className = 'tp3d-library-tile';
                     tile.tabIndex = 0;

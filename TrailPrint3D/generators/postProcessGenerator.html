@@ -21,8 +21,12 @@ __COMMON_CSS__
         #viewport canvas { display: block; outline: none; touch-action: none; }
         /* My Maps, top right of the 3D view: a button that unfolds the map
            browser (picker_ui.js tp3dLoadLibrary) in place. */
-        .maps-box { position: absolute; top: 10px; right: 46px; z-index: 11; width: 330px;
+        .maps-box { position: absolute; top: 10px; right: 46px; z-index: 11; width: min(760px, calc(100% - 60px));
             display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+        /* The box is as wide as the open panel: let clicks on its empty
+           part reach the 3D view. */
+        .maps-box { pointer-events: none; }
+        .maps-box > * { pointer-events: auto; }
         .maps-bar { display: flex; gap: 6px; }
         .save-btn { display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; background: var(--send-action);
             color: #fff; border: 1px solid transparent; border-radius: 4px; cursor: pointer; font: inherit; font-size: 12.5px; font-weight: 600; }
@@ -39,7 +43,7 @@ __COMMON_CSS__
         .maps-panel { align-self: stretch; background: rgba(26,26,26,0.95); border: 1px solid var(--border); border-radius: 6px;
             padding: 10px; box-shadow: 0 6px 18px rgba(0,0,0,0.45); margin-top: 0; border-top: 1px solid var(--border); }
         .maps-panel[hidden] { display: none; }
-        .maps-panel .tp3d-library-grid { max-height: min(60vh, 520px); overflow-y: auto; grid-template-columns: repeat(2, 1fr); }
+        .maps-panel .tp3d-library-grid { max-height: calc(100vh - 150px); overflow-y: auto; grid-template-columns: repeat(5, minmax(0, 1fr)); }
         .target-summary { font-size: 12px; color: var(--text-secondary); background: var(--surface-field);
             border: 1px solid var(--border); border-radius: 4px; padding: 7px 10px; line-height: 1.45; }
         .target-summary b { color: var(--text-primary); font-weight: 600; }
@@ -704,7 +708,7 @@ __COMMON_CSS__
                      stroke-width="1.6" aria-hidden="true"><path d="M3 4.5 L6 7.5 L9 4.5"/></svg>
             </button>
             </div>
-            <div id="mapsPanel" class="maps-panel tp3d-library" hidden>
+            <div id="mapsPanel" class="maps-panel tp3d-library" data-page-size="15" hidden>
                 <div class="tp3d-library-head"><span class="tp3d-library-folder"></span></div>
                 <div class="tp3d-library-grid"></div>
             </div>
