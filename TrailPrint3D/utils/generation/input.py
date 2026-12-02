@@ -316,11 +316,14 @@ def _rg_load_coordinates(gen: GenerationContext):
     coordinates2 = []
     separate_paths = []
     separate_paths_by_file = []  # segments grouped by source file (gpx_chain only)
+    separate_sources_by_file = []  # each group's file path, same order
     try:
         if "gpx_file" in gen.settings.flags and "trail_map" not in gen.settings.flags:
             separate_paths = read_gpx_file()
         if "gpx_chain" in gen.settings.flags:
-            separate_paths_by_file = read_gpx_directory(gen.settings.gpx_chain_path)
+            separate_paths_by_file = read_gpx_directory(
+                gen.settings.gpx_chain_path, sources=separate_sources_by_file
+            )
             separate_paths = [
                 seg for file_segs in separate_paths_by_file for seg in file_segs
             ]
@@ -351,6 +354,7 @@ def _rg_load_coordinates(gen: GenerationContext):
     gen.runtime.flatCoordinates = coordinates2
     gen.runtime.pathSegs = separate_paths
     gen.runtime.pathSegsByFile = separate_paths_by_file
+    gen.runtime.pathSourcesByFile = separate_sources_by_file
 
 
 def _rg_compute_trail_stats(gen: GenerationContext):

@@ -65,8 +65,32 @@ _GEN_FLAGS = {
 # ---------------------------------------------------------------------------
 
 
+def _sidebar_trail_paths(flags):
+    """The trail files a sidebar generation with FLAGS reads: the GPX/IGC
+    file, or every file in the chain folder."""
+    import os
+
+    tp3d = bpy.context.scene.tp3d
+    if "gpx_file" in flags:
+        return [tp3d.file_path]
+    if "gpx_chain" in flags:
+        folder = bpy.path.abspath(tp3d.chain_path) if tp3d.chain_path else ""
+        if os.path.isdir(folder):
+            return os.listdir(folder)
+    return []
+
+
 def runGeneration(type, locked_scale=None):
-    """Orchestrate the full 3D map generation pipeline."""
+    """Orchestrate the full 3D map generation pipeline. A trail from an IGC
+    file is always built extruded (props.igc_trail_generation)."""
+    from ...props import igc_trail_generation  # deferred to avoid circular import at load time
+
+    with igc_trail_generation(_sidebar_trail_paths(_GEN_FLAGS[type])):
+        return _run_generation(type, locked_scale)
+
+
+def _run_generation(type, locked_scale=None):
+    """runGeneration's body."""
 
     flags = _GEN_FLAGS[type]
     overlay = _progress.ProgressOverlay.get()

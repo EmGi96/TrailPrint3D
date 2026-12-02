@@ -123,6 +123,8 @@ class RuntimeState:
     flatCoordinates: list[tuple[float, float, float, float]] | None = None
     pathSegs: list[list[tuple[float, float, float, float]]] | None = None
     pathSegsByFile: list[list[list[tuple[float, float, float, float]]]] | None = None
+    # Source file of each pathSegsByFile group (gpx_chain), same order.
+    pathSourcesByFile: list[str] | None = None
     blenderCoords: list[tuple[float, float, float]] | None = None
     blenderPathSegs: list[list[tuple[float, float, float]]] | None = None
     blenderPathSegsByFile: list[list[list[tuple[float, float, float]]]] | None = None

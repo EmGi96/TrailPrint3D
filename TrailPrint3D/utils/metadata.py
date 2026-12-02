@@ -245,9 +245,14 @@ def writeMetadata(obj, type="MAP"):
         obj["xTerrainOffset"] = bpy.context.scene.tp3d.xTerrainOffset
         obj["yTerrainOffset"] = bpy.context.scene.tp3d.yTerrainOffset
         obj["singleColorModeTrail"] = single_extruder_active(bpy.context.scene.tp3d)
-        obj["extrudedTrail"] = extruded_trail_active(bpy.context.scene.tp3d)
+        obj["extrudedTrail"] = extruded_trail_active(bpy.context.scene.tp3d, obj)
 
-        obj["overwritePathElevation"] = bpy.context.scene.tp3d.overwritePathElevation
+        from .io_gpx import OWN_ELEVATION_KEY  # deferred to avoid circular import at load time
+
+        # An IGC trail is never snapped.
+        obj["overwritePathElevation"] = bpy.context.scene.tp3d.overwritePathElevation and not obj.get(
+            OWN_ELEVATION_KEY
+        )
 
         obj["ExportGroup"] = 0 if (bpy.context.scene.tp3d.singleColorMode or "SINGLECOLORMODE" in bpy.context.scene.tp3d.elementMode) else 1
 

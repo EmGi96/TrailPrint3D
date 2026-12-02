@@ -1795,9 +1795,17 @@ def _flatten_painted_water(gen: GenerationContext, map_obj, polygon, mat_index=N
     if not boxes or not gen.settings.overwritePathElevation:
         return
 
+    from .io_gpx import trail_snaps_to_terrain  # deferred to avoid circular import at load time
+
     curves = []
     for crv in [gen.runtime.curveObj, *(gen.runtime.curveObjs or [])]:
-        if crv is not None and crv.type == "CURVE" and crv not in curves:
+        # IGC trails keep their own elevation: no re-snap over the pocket.
+        if (
+            crv is not None
+            and crv.type == "CURVE"
+            and crv not in curves
+            and trail_snaps_to_terrain(crv, True)
+        ):
             curves.append(crv)
     for crv in curves:
         cmw = crv.matrix_world

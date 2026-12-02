@@ -523,10 +523,12 @@ def _rtg_process_tile(
         # The caller built these trails before this tile had any terrain
         # (generateJustTrail(raycast=False)), so snap them now, same as
         # runGeneration does after displacing its own terrain.
+        from ..io_gpx import trail_snaps_to_terrain  # deferred
         from ..mesh_ops import RaycastCurveToMesh  # deferred
 
         for crv in curveObjs:
-            if crv.type == "CURVE":
+            # IGC trails keep their own elevation.
+            if crv.type == "CURVE" and trail_snaps_to_terrain(crv, True):
                 RaycastCurveToMesh(crv, zobj)
         # RaycastCurveToMesh leaves the curve active (its smoothing pass).
         bpy.context.view_layer.objects.active = zobj
@@ -1013,7 +1015,11 @@ def generateJustTrail(material="TRAIL", raycast=True):
         convert_to_blender_coordinates,
         separate_duplicate_xy,
     )
-    from ..io_gpx import read_gpx_file  # deferred to avoid circular import at load time
+    from ..io_gpx import (  # deferred to avoid circular import at load time
+        mark_trail_source,
+        read_gpx_file,
+        trail_snaps_to_terrain,
+    )
     from ..mesh_ops import (
         RaycastCurveToAnyMesh,  # deferred to avoid circular import at load time
     )
@@ -1115,8 +1121,11 @@ def generateJustTrail(material="TRAIL", raycast=True):
         curveObj.select_set(True)
         bpy.ops.object.origin_set(type="ORIGIN_CURSOR")
 
+    # IGC trails keep their own elevation: tag them so no later snap moves them.
+    mark_trail_source(curveObj, props.file_path)
+
     # Raycast the curve points onto the Mesh surface
-    if overwritePathElevation == True and raycast:
+    if curveObj and trail_snaps_to_terrain(curveObj, overwritePathElevation) and raycast:
         # pass
         RaycastCurveToAnyMesh(curveObj, 1000, True)
 

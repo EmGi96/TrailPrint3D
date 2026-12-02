@@ -234,6 +234,100 @@ def test_top_level_across_width():
     assert worst_top < 0.02, f"top not level across the width: spread {worst_top}"
 
 
+def _build_flying(follow, igc=False):
+    """Straight trail whose own elevation is 5 mm above the terrain for
+    |y| < 6 (an unsnapped flight) and below it elsewhere. IGC: tag it as
+    built from an IGC file."""
+    _clear_scene()
+    tp3d = bpy.context.scene.tp3d
+    tp3d.pathThickness = 1.2
+    tp3d.trailHeight = 0.6
+    map_obj = _make_map()
+    trail = _make_trail(_straight_trail_points())
+    for p in trail.data.splines[0].points:
+        x, y = p.co.x, p.co.y
+        p.co.z = _terrain_z(x, y) + (5.0 if abs(y) < 6.0 else -2.0)
+    if igc:
+        from TrailPrint3D.utils import io_gpx
+
+        io_gpx.mark_trail_source(trail, "C:/flights/Flight.IGC")
+    result = mesh_ops.extruded_trail_strip(trail, map_obj, follow_curve_z=follow)
+    return map_obj, result
+
+
+def test_unsnapped_trail_rises_to_its_own_elevation():
+    map_obj, (strip, _r) = _build_flying(True)
+    for y in (-2.0, 0.0, 3.0):
+        top = _ray_down(strip, 3.0, y)
+        ground = max(_ray_down(map_obj, 3.0 + dx, y) for dx in (-0.45, 0.0, 0.45))
+        # Smoothing along the trail rounds the plateau a little.
+        assert abs(top - (_terrain_z(3.0, y) + 5.0)) < 0.5, (y, top, ground)
+    # Where the trail's own elevation is below the terrain, Trail Height is
+    # still the minimum.
+    for y in (-15.0, 14.0):
+        top = _ray_down(strip, 3.0, y)
+        ground = max(_ray_down(map_obj, 3.0 + dx, y) for dx in (-0.45, 0.0, 0.45))
+        assert abs(top - (ground + 0.6)) < 0.05, (y, top, ground)
+    assert _is_manifold(strip.data), "strip is not closed"
+    assert all(v > 0 for v in _island_volumes(strip)), "strip is inside-out"
+
+
+def test_snapped_trail_ignores_its_own_elevation():
+    map_obj, (strip, _r) = _build_flying(False)
+    top = _ray_down(strip, 3.0, 0.0)
+    ground = max(_ray_down(map_obj, 3.0 + dx, 0.0) for dx in (-0.45, 0.0, 0.45))
+    assert abs(top - (ground + 0.6)) < 0.05, (top, ground)
+
+
+def test_igc_trail_follows_own_elevation_even_when_snapping():
+    map_obj, (strip, _r) = _build_flying(False, igc=True)
+    top = _ray_down(strip, 3.0, 0.0)
+    assert abs(top - (_terrain_z(3.0, 0.0) + 5.0)) < 0.5, top
+
+
+def test_igc_trail_is_never_snapped():
+    from TrailPrint3D.utils import io_gpx
+
+    _clear_scene()
+    gpx = _make_trail([(0.0, 0.0), (1.0, 0.0)], "Gpx_Trail")
+    igc = _make_trail([(0.0, 0.0), (1.0, 0.0)], "Igc_Trail")
+    io_gpx.mark_trail_source(gpx, "/tmp/route.gpx")
+    io_gpx.mark_trail_source(igc, "/tmp/flight.igc")
+    io_gpx.mark_trail_source(None, "/tmp/flight.igc")  # no curve: no-op
+    assert io_gpx.trail_snaps_to_terrain(gpx, True)
+    assert not io_gpx.trail_snaps_to_terrain(gpx, False)
+    assert not io_gpx.trail_snaps_to_terrain(igc, True)
+    assert not io_gpx.trail_snaps_to_terrain(igc, False)
+    assert not io_gpx.is_igc_path("") and not io_gpx.is_igc_path(None)
+
+
+def test_igc_trail_forces_extruded_style():
+    from TrailPrint3D import props as tp3d_props
+    from TrailPrint3D.utils import io_gpx
+
+    _clear_scene()
+    tp3d = bpy.context.scene.tp3d
+    tp3d.trailStyle = "ROUND"
+    tp3d.singleColorMode = False
+    assert not tp3d_props.extruded_trail_active(tp3d)
+    with tp3d_props.igc_trail_generation(["a/route.gpx"]):
+        assert not tp3d_props.extruded_trail_active(tp3d)
+    with tp3d_props.igc_trail_generation(["a/route.gpx", "b/FLIGHT.IGC"]):
+        assert tp3d_props.extruded_trail_active(tp3d)
+        with tp3d_props.igc_trail_generation(None):  # nested: stays on
+            assert tp3d_props.extruded_trail_active(tp3d)
+    assert not tp3d_props.extruded_trail_active(tp3d), "override leaked"
+    crv = _make_trail([(0.0, 0.0), (1.0, 0.0)], "Igc_Trail")
+    io_gpx.mark_trail_source(crv, "flight.igc")
+    assert tp3d_props.extruded_trail_active(tp3d, crv)
+    # Single Extruder Mode still builds its own trail.
+    tp3d.singleColorMode = True
+    try:
+        assert not tp3d_props.extruded_trail_active(tp3d, crv)
+    finally:
+        tp3d.singleColorMode = False
+
+
 def test_exclude_leaves_out_earlier_trail():
     first = g2d.polylines_to_ribbon([[(-30.0, 0.0), (30.0, 0.0)]], 0.6, quad_segs=4)
     _map, (strip, ribbon) = _build(exclude=first)
@@ -376,6 +470,7 @@ def test_phase15_paint_mode_crossing_trails_and_road():
             singleColorMode=False,
             extrudedTrail=True,
             trailHeight=0.6,
+            overwritePathElevation=True,
             elementMode="PAINT",
             size=40,
             pathThickness=1.2,

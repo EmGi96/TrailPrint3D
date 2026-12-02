@@ -111,7 +111,8 @@ var SETTINGS_MODAL_MAP_FIELDS = [
           enabledWhen: tp3dTrailIsNormal },
         { key: 'trailHeight', source: 'SETTINGS_STATE', endpoint: 'update_setting',
           label: 'Trail Height', type: 'number', step: 0.05, min: 0.05, max: 10, decimals: 2,
-          title: 'How far the extruded trail rises above the highest terrain point across its width (mm)',
+          title: 'How far the extruded trail rises above the highest terrain point across its width (mm). '
+              + 'With Snap Trail to Terrain off, this is the minimum: where the trail\'s own elevation is higher, it rises to that',
           enabledWhen: function() {
               return tp3dTrailIsNormal() && MAP_TAB_CONTROL_VALUES.trailStyle === 'EXTRUDED';
           } }

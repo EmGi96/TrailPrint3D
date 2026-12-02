@@ -529,7 +529,10 @@ def _draw_trail_box(layout, props):
     style_col.enabled = not single_extruder_active(props) and not texture_trail_active(props)
     style_col.row(align=True).prop(props, "trailStyle", expand=True)
     height_row = style_col.row(align=True)
-    height_row.enabled = props.trailStyle == "EXTRUDED"
+    from .utils.io_gpx import is_igc_path  # deferred
+
+    # An IGC trail is always extruded (props.igc_trail_generation).
+    height_row.enabled = props.trailStyle == "EXTRUDED" or is_igc_path(props.file_path)
     height_row.prop(props, "trailHeight")
     _elem_scm = props.elementMode == "SINGLECOLORMODE_REMESH"
     scm_row = col.row(align=True)

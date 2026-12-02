@@ -881,7 +881,11 @@ def _rg_apply_single_color_mode(
             for tcrv in gen.runtime.curveObjs or []:
                 exclude = _g2d.union(ribbons) if ribbons else None
                 result = extruded_trail_strip(
-                    tcrv, obj, gen.settings.trailHeight, exclude=exclude
+                    tcrv,
+                    obj,
+                    gen.settings.trailHeight,
+                    exclude=exclude,
+                    follow_curve_z=not gen.settings.overwritePathElevation,
                 )
                 if result is None:
                     continue

@@ -2552,6 +2552,47 @@ def _trail_centerlines(crv, ox=0.0, oy=0.0):
     return lines
 
 
+def _trail_curve_z_lookup(crv, ox, oy, oz, radius, spacing):
+    """Lookup of trail CURVE CRV's own elevation, relative to world point
+    (OX, OY, OZ): returns f(x, y) -> the highest curve Z within RADIUS of
+    (x, y), or None where the curve doesn't pass. Segments are sampled every
+    SPACING mm so sparse points still cover the stretch between them. Double
+    precision, like _trail_centerlines."""
+    from mathutils.kdtree import KDTree
+
+    m = [[float(c) for c in row] for row in crv.matrix_world]
+    pts = []
+    for spline in crv.data.splines:
+        raw = spline.points if len(spline.points) > 0 else spline.bezier_points
+        world = []
+        for p in raw:
+            x, y, z = float(p.co.x), float(p.co.y), float(p.co.z)
+            world.append(
+                tuple(m[r][0] * x + m[r][1] * y + m[r][2] * z + m[r][3] - o for r, o in ((0, ox), (1, oy), (2, oz)))
+            )
+        if len(world) == 1:
+            pts.append(world[0])
+        for (ax, ay, az), (bx, by, bz) in zip(world, world[1:]):
+            n = max(1, math.ceil(math.hypot(bx - ax, by - ay) / spacing))
+            for k in range(n):
+                t = k / n
+                pts.append((ax + (bx - ax) * t, ay + (by - ay) * t, az + (bz - az) * t))
+        if len(world) > 1:
+            pts.append(world[-1])
+    if not pts:
+        return None
+    kd = KDTree(len(pts))
+    for i, (x, y, _z) in enumerate(pts):
+        kd.insert((x, y, 0.0), i)
+    kd.balance()
+
+    def lookup(x, y):
+        hits = kd.find_range((x, y, 0.0), radius)
+        return max(pts[idx][2] for _co, idx, _d in hits) if hits else None
+
+    return lookup
+
+
 def _trail_section_profile(line, half_width, step, bvh, z_probe):
     """Cross-sections along LINE every STEP mm: returns (stations, heights),
     each height the highest terrain Z (hit on BVH, cast down from Z_PROBE)
@@ -2720,7 +2761,7 @@ def _replace_curve_with_mesh(crv, mesh):
 
 
 def extruded_trail_strip(
-    crv, target, height=None, embed=EXTRUDED_TRAIL_EMBED, exclude=None
+    crv, target, height=None, embed=EXTRUDED_TRAIL_EMBED, exclude=None, follow_curve_z=None
 ):
     """Build the extruded trail (trailStyle EXTRUDED) from trail CURVE CRV on
     map/tile/piece TARGET, converting CRV into the strip in place.
@@ -2730,6 +2771,11 @@ def extruded_trail_strip(
     into TARGET; its top is level across the trail's width -- every
     cross-section sits HEIGHT mm above the highest terrain point across it --
     and follows the terrain along the trail. No groove is cut into TARGET.
+
+    FOLLOW_CURVE_Z (default: Snap Trail to Terrain off; always for an IGC
+    trail, see io_gpx.OWN_ELEVATION_KEY): HEIGHT is only the minimum -- where
+    the curve's own elevation (e.g. a flight's GPS altitude) is higher, the
+    top rises to it.
 
     EXCLUDE: optional world-space Shapely geometry left out of the ribbon
     (earlier trails, so crossing trails don't overlap).
@@ -2747,6 +2793,12 @@ def extruded_trail_strip(
     tp3d = bpy.context.scene.tp3d
     if height is None:
         height = tp3d.trailHeight
+    if follow_curve_z is None:
+        follow_curve_z = not tp3d.overwritePathElevation
+    from .io_gpx import OWN_ELEVATION_KEY  # deferred to avoid circular import at load time
+
+    if crv.get(OWN_ELEVATION_KEY):
+        follow_curve_z = True  # IGC trail: never snapped, see io_gpx
     half_width = tp3d.pathThickness / 2
 
     def _drop():
@@ -2844,9 +2896,23 @@ def extruded_trail_strip(
     z_probe = max(v.co.z for v in sheet.verts) + 10.0
     bvh = BVHTree.FromBMesh(sheet)
     step = max(0.2, half_width)
+    # The curve's own elevation, so the top can rise above terrain + HEIGHT
+    # (read before CRV is turned into the strip below).
+    curve_z = (
+        _trail_curve_z_lookup(crv, ox, oy, oz, half_width + step, step * 0.5)
+        if follow_curve_z
+        else None
+    )
     profiles = []  # (stations, heights) per centerline
     for line in lines:
         stations, heights = _trail_section_profile(line, half_width, step, bvh, z_probe)
+        if curve_z is not None:
+            # Heights are the base the top sits HEIGHT above: lift each to
+            # curve Z - HEIGHT, so the top lands on the curve where it's higher.
+            for i, (x, y) in enumerate(stations):
+                cz = curve_z(x, y) if heights[i] is not None else None
+                if cz is not None:
+                    heights[i] = max(heights[i], cz - height)
         heights = _fill_and_smooth(heights, _EXTRUDED_TRAIL_SMOOTH_PASSES)
         if heights is not None:
             profiles.append((stations, heights))
@@ -3995,7 +4061,7 @@ def merge_active_with_map(map_obj, active_obj):
         bpy.ops.object.select_all(action="DESELECT")
         bpy.ops.tp3d.popup_merge("INVOKE_DEFAULT")
 
-    elif active_obj.type == "CURVE" and extruded_trail_active(bpy.context.scene.tp3d):
+    elif active_obj.type == "CURVE" and extruded_trail_active(bpy.context.scene.tp3d, active_obj):
         # Extruded trail: a strip on this map built from a copy of the curve,
         # which stays as the source for other maps/pieces (hidden, like the
         # round branch below hides it).

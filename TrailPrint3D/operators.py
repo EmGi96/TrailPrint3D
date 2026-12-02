@@ -4117,8 +4117,12 @@ class TP3D_OT_puzzle_configurator(bpy.types.Operator):
             # forcing 0 used to risk either -- that only happens at exactly
             # minThickness=0.
             # Everything it makes goes into a collection of its own.
+            from .props import igc_trail_generation  # deferred
+
             with utils.generation_collection(context, "puzzle", "Jigsaw Puzzle", history_id=data.get("history_id")):
-                self._apply_puzzle_result(context, data)
+                # IGC trails are always extruded.
+                with igc_trail_generation(data.get("gpx_paths")):
+                    self._apply_puzzle_result(context, data)
         except Exception as exc:
             import traceback
 
@@ -4802,8 +4806,12 @@ class TP3D_OT_map_generator(bpy.types.Operator):
                 pass
             stay_open = bool(data.get("stay_open"))
             # Everything it makes goes into a collection of its own.
+            from .props import igc_trail_generation  # deferred
+
             with utils.generation_collection(context, "map", "Map", history_id=data.get("history_id")):
-                self._apply_result(context, data)
+                # IGC trails are always extruded.
+                with igc_trail_generation(data.get("gpx_paths")):
+                    self._apply_result(context, data)
             succeeded = True
         except Exception as exc:
             import traceback

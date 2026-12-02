@@ -679,6 +679,7 @@ def _rg_build_trail_curves(gen: GenerationContext):
 
     curveObj = None
     curveObjs = None
+    by_file = False  # curveObjs holds one curve per gpx_chain file
     print("Building trail curve(s)")
     try:
         if (
@@ -695,6 +696,7 @@ def _rg_build_trail_curves(gen: GenerationContext):
             and "trail" in flags
         ):
             # Multi-file: one object per file, joining its segments as separate splines
+            by_file = True
             curveObjs = []
             for file_segs in blender_coords_by_file:
                 bpy.ops.object.select_all(action="DESELECT")
@@ -730,6 +732,16 @@ def _rg_build_trail_curves(gen: GenerationContext):
 
     if curveObjs is None:
         raise GenerationError(_rpt("Failed to split curveObj"))
+
+    # Tag IGC trails so they keep their own elevation (never snapped).
+    from ..io_gpx import mark_trail_source  # deferred to avoid circular import at load time
+
+    if by_file:
+        for crv, src in zip(curveObjs, gen.runtime.pathSourcesByFile or []):
+            mark_trail_source(crv, src)
+    elif "gpx_file" in flags:
+        for crv in curveObjs:
+            mark_trail_source(crv, bpy.context.scene.tp3d.file_path)
 
     gen.runtime.curveObjs = curveObjs
     print(f"Curve objects created: {len(curveObjs) or 'unknown'}")
@@ -888,8 +900,12 @@ def _rg_displace_terrain_with_curve(gen: GenerationContext):
                 "No trail curves to snap (overwritePathElevation is True but no curves found)."
             )
         else:
+            from ..io_gpx import trail_snaps_to_terrain  # deferred to avoid circular import at load time
+
             for curve in curves_to_snap:
                 if curve is not None and curve.type == "CURVE":
+                    if not trail_snaps_to_terrain(curve, True):
+                        continue  # IGC trail: keeps its own elevation
                     try:
                         RaycastCurveToMesh(curve, gen.runtime.mapObject)
                     except Exception as e:  # noqa: BLE001

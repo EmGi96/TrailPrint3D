@@ -5,6 +5,31 @@ from datetime import datetime, timezone
 import bpy  # type: ignore
 from bpy.app.translations import pgettext_iface as _
 
+# Custom property set on a trail curve built from an IGC flight log: it keeps
+# its own (GPS) elevation and is never snapped onto the terrain, whatever
+# Snap Trail to Terrain (overwritePathElevation) says.
+OWN_ELEVATION_KEY = "tp3d_own_elevation"
+
+
+def is_igc_path(path):
+    """True when PATH is an IGC flight log (by extension)."""
+    return bool(path) and os.path.splitext(str(path))[1].lower() == ".igc"
+
+
+def mark_trail_source(crv, path):
+    """Tag trail curve CRV with OWN_ELEVATION_KEY when it was built from
+    PATH and PATH is an IGC file."""
+    if crv is not None and is_igc_path(path):
+        crv[OWN_ELEVATION_KEY] = True
+
+
+def trail_snaps_to_terrain(crv, overwrite_path_elevation):
+    """Whether trail curve CRV gets snapped onto the terrain: Snap Trail to
+    Terrain is on and CRV isn't an IGC trail (see OWN_ELEVATION_KEY)."""
+    return bool(overwrite_path_elevation) and not (
+        crv is not None and crv.get(OWN_ELEVATION_KEY)
+    )
+
 
 def _parse_points(points, point_type):
     segcoords = []
@@ -234,8 +259,11 @@ def compute_gpx_details(filepath):
     return bbox, trail_name
 
 
-def read_gpx_directory(directory_path):
-    """Reads all GPX files in a directory and extracts coordinates, elevation, and timestamps."""
+def read_gpx_directory(directory_path, sources=None):
+    """Reads all GPX files in a directory and extracts coordinates, elevation, and timestamps.
+
+    SOURCES: optional list, filled with each returned file group's path (same
+    order), so callers can tell which file a trail came from."""
 
     # List to store all coordinates from all GPX files, grouped by file.
     # Structure: [[seg1, seg2, ...], [seg1, ...], ...] — one inner list per file,
@@ -265,6 +293,8 @@ def read_gpx_directory(directory_path):
             # Keep all segments from this file together as a group
             if co:
                 coordinatesByFile.append(co)
+                if sources is not None:
+                    sources.append(filepath)
                 for coseg in co:
                     lowest = min(coseg, key=lambda x: x[2])
                     lowest_In_coords = lowest[2]
