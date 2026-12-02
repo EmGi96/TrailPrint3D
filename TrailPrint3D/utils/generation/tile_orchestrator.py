@@ -617,6 +617,11 @@ def _rtg_process_tile(
     zobj.select_set(False)
     zobj["lowestZ"] += additionalExtrusion
     zobj["highestZ"] += additionalExtrusion
+    # The popup's warnings and empty/failed elements so far, for the
+    # Post-processing page's Model info panel.
+    from ..metadata import stamp_generation_notes  # deferred to avoid circular import at load time
+
+    stamp_generation_notes(zobj)
 
     return lowestZ, highestZ, additionalExtrusion
 

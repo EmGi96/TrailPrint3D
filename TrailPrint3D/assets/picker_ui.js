@@ -21,6 +21,33 @@ function tp3dAlert(message, title) {
     modal.classList.add('open');
 }
 
+// Parses an imported trail file's text into a GPX DOM Document, so every
+// page's GPX drawing code (trkseg / trkpt lookups) handles IGC flight logs
+// too. XML text is parsed as-is; anything else is read as IGC, whose B
+// records (BHHMMSS DDMMmmmN DDDMMmmmE ...) become one <trkseg>, matching
+// utils/io_gpx.read_igc. Text that is neither yields a document containing
+// <parsererror>, the same failure check callers already use for bad GPX.
+function tp3dParseTrailDoc(text) {
+    text = String(text || '');
+    if (text.replace(/^﻿/, '').trim().charAt(0) === '<') {
+        return new DOMParser().parseFromString(text, 'text/xml');
+    }
+    var trkpts = [];
+    text.split(/\r?\n/).forEach(function(line) {
+        var m = /^B\d{6}(\d{2})(\d{5})([NS])(\d{3})(\d{5})([EW])/.exec(line);
+        if (!m) return;
+        var lat = parseInt(m[1], 10) + parseInt(m[2], 10) / 60000;
+        var lon = parseInt(m[4], 10) + parseInt(m[5], 10) / 60000;
+        if (m[3] === 'S') lat = -lat;
+        if (m[6] === 'W') lon = -lon;
+        trkpts.push('<trkpt lat="' + lat.toFixed(7) + '" lon="' + lon.toFixed(7) + '"/>');
+    });
+    var xml = trkpts.length
+        ? '<gpx><trk><trkseg>' + trkpts.join('') + '</trkseg></trk></gpx>'
+        : '<gpx><parsererror/></gpx>';
+    return new DOMParser().parseFromString(xml, 'text/xml');
+}
+
 // Two-choice dialog. Resolves true for the yes button, false for the no
 // button, and null if dismissed (×, backdrop click, Escape).
 // A number field that works like Blender's: press and drag left / right to

@@ -1351,6 +1351,114 @@ def _map_scene_values(tp3d, map_obj, rotation):
                 print(f"[TrailPrint3D] backplate: could not restore {k}: {exc!r}")
 
 
+# The Model info panel's names for the element chips (utils/ui_state.
+# build_fetch_items abbreviates some of them to fit the chip).
+_NOTE_ELEMENT_NAMES = {
+    "elevation": "Elevation data",
+    "landcover": "Land cover",
+    "forest": "Forest",
+    "water": "Water",
+    "scree": "Scree",
+    "city": "City areas",
+    "greenspace": "Green spaces",
+    "farmland": "Farmland",
+    "glacier": "Glaciers",
+    "buildings": "Buildings",
+    "roads": "Roads",
+    "extras": "Extras",
+}
+
+
+def _fmt(value, digits=2):
+    """A setting's number without trailing zeros: 1.50 -> 1.5, 2.0 -> 2."""
+    return ("{:." + str(digits) + "f}").format(float(value)).rstrip("0").rstrip(".")
+
+
+def generation_notes(map_obj):
+    """The Post-processing page's Model info panel for *map_obj*: what the
+    end-of-generation popup said, which elements came out empty, and the
+    settings it was generated with that change how it looks -- the ones a
+    user may have forgotten they turned on. A list of {"kind", "text"},
+    kind "error" / "warn" / "info", most important first. Only reads what
+    the map itself recorded (metadata.writeMetadata,
+    stamp_generation_notes), so an older map simply has fewer notes."""
+    from .utils.metadata import read_generation_notes, read_trail_stats
+
+    get = map_obj.get
+    recorded = read_generation_notes(map_obj)
+    notes = []
+
+    def add(kind, text):
+        if not any(n["text"] == text for n in notes):
+            notes.append({"kind": kind, "text": text})
+
+    # What the popup said, errors first.
+    warnings = recorded.get("warnings") or []
+    for wanted in ("error", "warn", "ok"):
+        for entry in warnings:
+            if len(entry) == 2 and entry[1] == wanted:
+                add("info" if wanted == "ok" else wanted, str(entry[0]))
+    # Elements that were switched on but didn't make it onto the map.
+    for entry in recorded.get("elements") or []:
+        if len(entry) != 2:
+            continue
+        key, status = entry
+        name = _rpt(_NOTE_ELEMENT_NAMES.get(key, str(key).capitalize()))
+        if status == "empty":
+            add("warn", _rpt("No {} found in this area").format(name))
+        elif status == "filtered":
+            add("warn", _rpt("{} found, but all of it was below the minimum size").format(name))
+        elif status == "failed":
+            add("error", _rpt("{} could not be downloaded").format(name))
+
+    # Settings that change how the map looks. Whether elements were built at
+    # all comes from the run itself (stamp_generation_notes), not the map's
+    # "elementChoice": that is the sidebar's master toggle, which the
+    # generator pages ignore. An older map: assume they were.
+    elements_on = bool(recorded.get("elementsOn", True))
+    if not elements_on:
+        add("info", _rpt("Map elements were turned off"))
+    elif get("elementSource") == "WORLDCOVER":
+        add("info", _rpt("Elements came from WorldCover satellite land cover, not OpenStreetMap"))
+    mode = get("elementMode")
+    if elements_on and mode == "SINGLECOLORMODE_REMESH":
+        add("info", _rpt("Elements were built in Single Extruder Mode (separate pieces)"))
+    elif elements_on and mode == "MULTI_EXTRUDER":
+        add("info", _rpt("Elements were built in Multi Extruder Mode (thin shells in recesses)"))
+    # Trail settings only matter on a map that has a trail (its stats carry
+    # a length then, metadata.stamp_trail_stats).
+    has_trail = "length" in (read_trail_stats(map_obj) or {})
+    if has_trail and get("singleColorMode"):
+        add("info", _rpt("The trail was built in Single Extruder Mode (separate piece with a cutout)"))
+    if has_trail and not get("overwritePathElevation", True):
+        add("info", _rpt("The trail kept its GPX elevation instead of following the terrain"))
+
+    if get("elevationMode") == "FIXED":
+        add("info", _rpt("Terrain height was fixed to {} mm (not true to scale)").format(_fmt(get("fixedHeightMM", 0))))
+    elif get("Elevation Scale") is not None and abs(float(get("Elevation Scale")) - 1.0) > 1e-6:
+        add("info", _rpt("Elevation scale was {}x (1 = true to scale)").format(_fmt(get("Elevation Scale"))))
+    if get("smoothTerrainTop"):
+        add("info", _rpt("Terrain was smoothed (strength {})").format(get("smoothTerrainStrength", 0)))
+    if get("disableElevationOutlierFix"):
+        add("info", _rpt("The elevation outlier fix was off, so spikes in the data were kept"))
+
+    if elements_on and float(get("el_Smoothing", 0) or 0) > 0:
+        add("info", _rpt("Element outlines were smoothed ({})").format(_fmt(get("el_Smoothing"))))
+    water_on = elements_on and get("show_water", True) and get("Generate Water")
+    if water_on:
+        if get("col_wMinorActive"):
+            add("info", _rpt("Minor waterways (streams, canals, ditches) were on"))
+        if get("col_wFlattenTop"):
+            add("info", _rpt("Water surfaces were flattened"))
+        if float(get("col_wInsert", 0) or 0) > 0:
+            add("info", _rpt("Water was sunk {} mm into the map").format(_fmt(get("col_wInsert"))))
+        if abs(float(get("col_wStreamWidth", 1) or 1) - 1.0) > 1e-6:
+            add("info", _rpt("Waterways were widened {}x").format(_fmt(get("col_wStreamWidth"))))
+    if elements_on and get("el_sActive") and abs(float(get("el_sMultiplier", 1) or 1) - 1.0) > 1e-6:
+        add("info", _rpt("Roads were widened {}x").format(_fmt(get("el_sMultiplier"))))
+    return notes
+
+
 def map_info(context, map_obj, companions, index):
     from . import operators
 
@@ -1431,6 +1539,8 @@ def map_info(context, map_obj, companions, index):
                               and ground_mm_per_meter(map_obj) < TREE_MIN_MM_PER_M),
         "trees": bool(map_obj.get(TREES_PROP)),
         "snow": bool(map_obj.get(SNOW_PROP)),
+        # The 3D view's Model info panel (generation_notes).
+        "notes": generation_notes(map_obj),
         "magnetHoles": bool(base.get("MagnetHoles")),
         "dovetail": bool(base.get("Dovetail")),
         "dovetailReason": dovetail_reason,
@@ -3582,6 +3692,8 @@ def settings_state(context) -> dict:
         "has3mf": is_3mf_extension_installed(),
         **build_online_access_state(),
         "premium": bool(temp.PREMIUMVERSION),
+        # The export dock's "Auto-export after generating" toggle.
+        "disableAutoExport": tp3d.disable_auto_export,
         "mountain_treshold": tp3d.mountain_treshold,
         "mountain_color": list(tp3d.mountain_color),
         "mountain_noise": tp3d.mountain_noise,

@@ -236,6 +236,12 @@ def runGeneration(type, locked_scale=None):
 
         if gen.runtime.mapObject:
             gen.runtime.mapObject["GenerationTime"] = round(duration)
+            # The popup's warnings and empty/failed elements, for the
+            # Post-processing page's Model info panel.
+            from ..metadata import stamp_generation_notes  # deferred to avoid circular import at load time
+
+            # The sidebar's Map Elements master toggle applies here (only).
+            stamp_generation_notes(gen.runtime.mapObject, elements_on=gen.settings.elementChoice)
 
         print(
             f"Finished. Generating Map took {duration:.0f} seconds",

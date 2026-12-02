@@ -374,6 +374,9 @@ _SETTINGS_ROW_FIELDS = {
     "singleColorMode": ("singleColorMode", bool),
     "singleColorModeHeight": ("singleColorModeHeight", float),
     "singleColorModeTolerance": ("tolerance", float),
+    # Post-processing page's export dock: "Auto-export after generating"
+    # (inverted there).
+    "disableAutoExport": ("disable_auto_export", bool),
     # Map generator pages' Shape Extras "Text Settings" popup
     # (assets/shape_extras.js) -- mirrors panels.py's Shape Extras box.
     "textFont": ("textFont", str),

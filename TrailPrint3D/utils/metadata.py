@@ -438,3 +438,43 @@ def read_trail_stats(obj):
     except (TypeError, ValueError):
         return None
     return stats if isinstance(stats, dict) else None
+
+
+# What the end-of-generation popup (progress.WarningsOverlay) and the
+# element chips (ProgressOverlay.fetch_items) said about a map, kept on the
+# map for the Post-processing page's Model info panel: JSON
+# {"warnings": [[message, icon], ...], "elements": [[key, status], ...],
+#  "elementsOn": bool} with only the elements that came out "empty",
+# "filtered" or "failed". elementsOn: whether this run built map elements at
+# all -- the map's own "elementChoice" can't say: it is the sidebar's master
+# toggle, which the generator pages ignore (they always build each ticked
+# element).
+GENERATION_NOTES_PROP = "GenerationNotes"
+_NOTE_ELEMENT_STATUSES = ("empty", "filtered", "failed")
+
+
+def stamp_generation_notes(obj, elements_on=True):
+    """Record the current generation's warnings and element outcomes on *obj*.
+    *elements_on*: False only for a sidebar Generate with Map Elements off."""
+    if obj is None:
+        return
+    from .. import progress  # deferred to avoid circular import at load time
+
+    warnings = [[str(msg), str(icon)] for msg, icon in progress.WarningsOverlay._messages]
+    elements = [
+        [str(item.get("key")), item.get("status")]
+        for item in (progress.ProgressOverlay.get().fetch_items or [])
+        if item.get("status") in _NOTE_ELEMENT_STATUSES
+    ]
+    obj[GENERATION_NOTES_PROP] = json.dumps(
+        {"warnings": warnings, "elements": elements, "elementsOn": bool(elements_on)}
+    )
+
+
+def read_generation_notes(obj):
+    """What stamp_generation_notes recorded on *obj* ({} for an older map)."""
+    try:
+        notes = json.loads(obj.get(GENERATION_NOTES_PROP) or "{}")
+    except (TypeError, ValueError):
+        return {}
+    return notes if isinstance(notes, dict) else {}

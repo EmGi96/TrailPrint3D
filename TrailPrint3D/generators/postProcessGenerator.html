@@ -289,6 +289,18 @@ __COMMON_CSS__
         #exportDock .btn-send.export-folder-pick { background: #8f3434; }
         #exportDock .btn-send.export-folder-pick:hover:not(:disabled) { background: #9c3a3a; }
         #exportDock .export-folder-row { margin-top: 0; }
+        /* Auto-export toggle: a small on/off switch (scene's disable_auto_export, inverted). */
+        .export-auto { display: flex; align-items: center; justify-content: space-between; gap: 8px;
+            font-size: 11.5px; color: var(--text-secondary); cursor: pointer; user-select: none; }
+        .export-auto input[type=checkbox] { appearance: none; -webkit-appearance: none; position: relative;
+            width: 30px; height: 16px; margin: 0; flex-shrink: 0; cursor: pointer;
+            background: var(--surface-field); border: 1px solid var(--border); border-radius: 999px; }
+        .export-auto input[type=checkbox]::before { content: ''; position: absolute; top: 1px; left: 1px;
+            width: 12px; height: 12px; border-radius: 50%; background: var(--text-secondary);
+            transition: transform 0.15s, background-color 0.15s; }
+        .export-auto input[type=checkbox]:checked { background: var(--accent); border-color: var(--accent); }
+        .export-auto input[type=checkbox]:checked::before { transform: translateX(14px); background: #fff; }
+        .export-auto input[type=checkbox]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
         #coordLabel { bottom: 140px; }
         #profileRow[hidden] { display: none; }
         .profile-pick { display: flex; gap: 4px; }
@@ -343,7 +355,32 @@ __COMMON_CSS__
             box-shadow: 0 4px 18px rgba(0,0,0,0.5); }
         #busy.show { display: flex; }
         #busy .prefetch-spinner { width: 16px; height: 16px; margin-right: 10px; vertical-align: middle; }
-        .help-wrap { position: absolute; top: 10px; right: 10px; z-index: 10; display: flex; align-items: center; }
+        .help-wrap { position: absolute; top: 10px; right: 10px; z-index: 12; display: flex; align-items: center; }
+        /* Model info: notes about how the map was generated (post_process.generation_notes). */
+        #infoPanel { position: absolute; top: 44px; right: 10px; z-index: 11; width: 280px; max-height: 45%;
+            display: flex; flex-direction: column; background: rgba(26,26,26,0.88); border: 1px solid var(--border);
+            border-radius: 6px; font-size: 12px; color: var(--text-secondary); overflow: hidden; }
+        #infoPanel[hidden] { display: none; }
+        #infoToggle { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 10px; background: none;
+            border: none; color: var(--text-primary); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; text-align: left; }
+        #infoToggle:hover { background: rgba(255,255,255,0.04); }
+        #infoToggle:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+        #infoToggle .info-title { flex: 1; }
+        #infoToggle .info-count { font-weight: 600; font-variant-numeric: tabular-nums; color: var(--text-secondary); }
+        #infoToggle .info-count.has-warn { color: #f2bf1a; }
+        #infoToggle .maps-chevron { transition: transform 0.15s; }
+        #infoToggle[aria-expanded="false"] .maps-chevron { transform: rotate(-90deg); }
+        #infoList { list-style: none; margin: 0; padding: 2px 10px 8px; overflow-y: auto;
+            border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 6px; }
+        #infoList[hidden] { display: none; }
+        #infoList li { display: flex; gap: 8px; align-items: flex-start; line-height: 1.4; padding-top: 6px; }
+        #infoList .note-icon { flex-shrink: 0; width: 16px; height: 16px; border-radius: 50%; display: flex;
+            align-items: center; justify-content: center; font-size: 10.5px; font-weight: 700; margin-top: 1px; }
+        #infoList .note-error .note-icon { background: #e04848; color: #fff; }
+        #infoList .note-warn .note-icon { background: #f2bf1a; color: #1a1a1a; }
+        #infoList .note-info .note-icon { background: var(--surface-raised); color: var(--text-secondary);
+            border: 1px solid var(--border); font-style: italic; font-family: Georgia, serif; }
+        #infoList .note-error, #infoList .note-warn { color: var(--text-primary); }
         .help-icon { width: 26px; height: 26px; display: flex; align-items: center; justify-content: center;
             border: 1px solid var(--border); border-radius: 50%; background: var(--surface-raised); color: var(--text-secondary); font-size: 13px;
             font-weight: bold; cursor: help; user-select: none; }
@@ -719,6 +756,7 @@ __COMMON_CSS__
             <button type="button" id="viewFit" title="Fit everything in view">Fit</button>
             <button type="button" id="viewRotate" aria-pressed="false" title="Slowly turn the map around its center">Rotate</button>
             <button type="button" id="frameToggle" title="Show or hide the puzzle frame" hidden>Hide frame</button>
+            <button type="button" id="dimToggle" title="Show or hide the map's width dimension and scale" hidden>Hide label</button>
         </div>
         <div id="hint"></div>
         <div class="help-wrap">
@@ -730,6 +768,18 @@ __COMMON_CSS__
                 <div><b>Multi-tile:</b> click a tile to switch it off — it turns grey and nothing you apply changes it. Click it again to switch it back on. (Not while Text, SVG or Heightmap is open: there a click places.)</div>
                 <div>Every <b>Apply</b> changes the map in Blender right away — <b>Undo</b> takes back the last steps.</div>
             </div>
+        </div>
+        <!-- Model info: what the end-of-generation popup said, empty
+             elements, and settings that change the look (generation_notes). -->
+        <div id="infoPanel" hidden>
+            <button type="button" id="infoToggle" aria-expanded="true" aria-controls="infoList"
+                    title="How this map was generated -- things that may explain why it looks the way it does">
+                <span class="info-title">Model info</span>
+                <span class="info-count" id="infoCount"></span>
+                <svg class="maps-chevron" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor"
+                     stroke-width="1.6" aria-hidden="true"><path d="M3 4.5 L6 7.5 L9 4.5"/></svg>
+            </button>
+            <ul id="infoList"></ul>
         </div>
         <div id="busy"><span class="prefetch-spinner"></span><span id="busyText">Working…</span></div>
         <div id="dimsLabel">–</div>
@@ -746,6 +796,9 @@ __COMMON_CSS__
                     <button type="button" id="profileEdit" class="profile-icon-btn" title="Manage print profiles" aria-label="Manage print profiles">✎</button>
                 </div></div>
             <div id="exportFolderSlot"></div>
+            <label class="export-auto" title="Export the files automatically after generating a map from the sidebar or a generator page">
+                <span>Auto-export after generating</span>
+                <input type="checkbox" id="autoExportToggle" role="switch"></label>
             <button type="button" id="exportBtn" class="btn-send" title="Export the map and its parts into the export folder">Export</button>
         </div>
         <div id="emptyNote">The map is no longer in the scene.</div>
@@ -980,6 +1033,116 @@ __COMMON_CSS__
             shadowFloor.position.set(c.x, box.min.y - 0.1, c.z);
         }
 
+        // ── Width dimension (single map only) ─────────────────────────────
+        // A technical-drawing dimension lying on the floor behind the map
+        // (Blender +Y = three -Z): from the map's leftmost to its rightmost
+        // point, labelled with the print width and the real-world width
+        // (groundMmPerMeter: print mm per real ground meter).
+        const dimRoot = new THREE.Group();
+        scene.add(dimRoot);
+        const DIM_COLOR = '#d6d9de';
+        // Top bar's "Hide label" button; only shown while there's a dimension.
+        let showDimension = true;
+        function updateDimToggle(available) {
+            $('dimToggle').hidden = !available;
+            $('dimToggle').textContent = showDimension ? 'Hide label' : 'Show label';
+            dimRoot.visible = showDimension;
+        }
+        $('dimToggle').addEventListener('click', function() {
+            showDimension = !showDimension;
+            updateDimToggle(true);
+        });
+        function clearDimension() {
+            dimRoot.children.slice().forEach(function(o) {
+                dimRoot.remove(o);
+                if (o.geometry) o.geometry.dispose();
+                if (o.material) { if (o.material.map) o.material.map.dispose(); o.material.dispose(); }
+            });
+        }
+        function formatMeters(m) {
+            // From 1 km on in km with two decimals (20,815 m -> 20.82 km).
+            if (m >= 1000) return (m / 1000).toFixed(2) + ' km';
+            return Math.round(m) + ' m';
+        }
+        function dimensionLabel(text) {
+            const font = 'bold 56px system-ui, -apple-system, "Segoe UI", sans-serif';
+            const canvas = document.createElement('canvas');
+            let ctx = canvas.getContext('2d');
+            ctx.font = font;
+            const w = Math.ceil(ctx.measureText(text).width) + 40;
+            canvas.width = w;
+            canvas.height = 84;
+            ctx = canvas.getContext('2d');
+            ctx.font = font;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillStyle = DIM_COLOR;
+            ctx.fillText(text, w / 2, 44);
+            const tex = new THREE.CanvasTexture(canvas);
+            tex.colorSpace = THREE.SRGBColorSpace;
+            tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+            return { tex: tex, aspect: w / canvas.height };
+        }
+        function updateDimension() {
+            clearDimension();
+            updateDimToggle(false);   // shown again once the dimension is built below
+            if (!info.maps || info.maps.length !== 1) return;
+            const scale = info.maps[0].groundMmPerMeter;
+            const mapBox = new THREE.Box3();
+            modelRoot.traverse(function(o) {
+                if (o.isMesh && o.userData && o.userData.role === 'map') mapBox.expandByObject(o);
+            });
+            if (mapBox.isEmpty()) return;
+            const all = modelBox();
+            const width = mapBox.max.x - mapBox.min.x;   // three X = Blender X, mm
+            if (!(width > 0)) return;
+            const floorY = all.min.y + 0.02;             // just above the grid
+            const gap = Math.max(4, width * 0.06);       // map edge -> dimension line
+            const lineZ = all.min.z - gap;               // behind the whole model
+            const x0 = mapBox.min.x, x1 = mapBox.max.x;
+            const lineMat = new THREE.LineBasicMaterial({ color: DIM_COLOR });
+            const seg = function(ax, az, bx, bz) {
+                const g = new THREE.BufferGeometry().setFromPoints([
+                    new THREE.Vector3(ax, floorY, az), new THREE.Vector3(bx, floorY, bz)]);
+                dimRoot.add(new THREE.Line(g, lineMat.clone()));
+            };
+            // Extension lines from the map's back edge, a bit past the dimension line.
+            const over = gap * 0.25;
+            seg(x0, mapBox.min.z - gap * 0.15, x0, lineZ - over);
+            seg(x1, mapBox.min.z - gap * 0.15, x1, lineZ - over);
+            // Dimension line with an arrowhead at each end.
+            seg(x0, lineZ, x1, lineZ);
+            const aLen = Math.min(width * 0.2, Math.max(2, width * 0.025));
+            const aHalf = aLen * 0.35;
+            const arrowMat = new THREE.MeshBasicMaterial({ color: DIM_COLOR, side: THREE.DoubleSide });
+            [[x0, 1], [x1, -1]].forEach(function(a) {
+                const tip = a[0], dir = a[1];
+                const g = new THREE.BufferGeometry().setFromPoints([
+                    new THREE.Vector3(tip, floorY, lineZ),
+                    new THREE.Vector3(tip + dir * aLen, floorY, lineZ - aHalf),
+                    new THREE.Vector3(tip + dir * aLen, floorY, lineZ + aHalf)]);
+                dimRoot.add(new THREE.Mesh(g, arrowMat.clone()));
+            });
+            arrowMat.dispose();
+            lineMat.dispose();
+            // Label: lying flat, readable from the front, just behind the line.
+            let text = width.toFixed(1) + ' mm';
+            if (scale > 0) {
+                // Scale ratio, rounded to 10 like post_process._scale_text.
+                const ratio = Math.round(1000 / scale / 10) * 10;
+                text += '  =  ' + formatMeters(width / scale) + '   (1:' + ratio.toLocaleString('en-US') + ')';
+            }
+            const label = dimensionLabel(text);
+            const h = Math.max(3, width * 0.045);
+            const plane = new THREE.Mesh(
+                new THREE.PlaneGeometry(h * label.aspect, h),
+                new THREE.MeshBasicMaterial({ map: label.tex, transparent: true, depthWrite: false }));
+            plane.rotation.x = -Math.PI / 2;
+            plane.position.set((x0 + x1) / 2, floorY + 0.01, lineZ - h * 0.65);
+            dimRoot.add(plane);
+            updateDimToggle(true);
+        }
+
         // Aim the sun at the model and fit its shadow camera tightly around
         // it -- a tight box keeps the shadows sharp on small and large maps.
         function fitSun(box) {
@@ -1205,6 +1368,7 @@ __COMMON_CSS__
                         // three's x/y/z = Blender's x/z/y.
                         $('dimsLabel').textContent = size.x.toFixed(1) + ' × ' + size.z.toFixed(1) + ' × ' + size.y.toFixed(1) + ' mm';
                         updateGrid(box);
+                        updateDimension();
                         fitSun(box);
                         if (!framedOnce) { frame(VIEW_ANGLED); framedOnce = true; }
                     }
@@ -1456,6 +1620,55 @@ __COMMON_CSS__
             if (open && typeof window.tp3dLoadLibrary === 'function') window.tp3dLoadLibrary($('mapsPanel'));
         });
 
+        // ── Model info panel ─────────────────────────────────────────────
+        // post_process.generation_notes per map: the end-of-generation
+        // popup's warnings, elements that came out empty, and settings that
+        // change the look. Several maps: their notes together, once each.
+        const NOTE_ICONS = { error: '✕', warn: '!', info: 'i' };
+        const NOTE_ORDER = { error: 0, warn: 1, info: 2 };
+        let infoOpen = true;
+        function setInfoOpen(open) {
+            infoOpen = open;
+            $('infoToggle').setAttribute('aria-expanded', open ? 'true' : 'false');
+            $('infoList').hidden = !open;
+        }
+        $('infoToggle').addEventListener('click', function() { setInfoOpen(!infoOpen); });
+        function updateInfoPanel() {
+            const seen = new Set();
+            const notes = [];
+            (info.maps || []).forEach(function(m) {
+                (m.notes || []).forEach(function(n) {
+                    const key = n.kind + '|' + n.text;
+                    if (seen.has(key)) return;
+                    seen.add(key);
+                    notes.push(n);
+                });
+            });
+            notes.sort(function(a, b) { return (NOTE_ORDER[a.kind] ?? 2) - (NOTE_ORDER[b.kind] ?? 2); });
+            $('infoPanel').hidden = !notes.length;
+            const list = $('infoList');
+            list.innerHTML = '';
+            notes.forEach(function(n) {
+                const kind = NOTE_ICONS[n.kind] ? n.kind : 'info';
+                const li = document.createElement('li');
+                li.className = 'note-' + kind;
+                const icon = document.createElement('span');
+                icon.className = 'note-icon';
+                icon.setAttribute('aria-label', kind === 'info' ? 'Info' : kind === 'warn' ? 'Warning' : 'Error');
+                icon.textContent = NOTE_ICONS[kind];
+                const text = document.createElement('span');
+                text.textContent = n.text;
+                li.appendChild(icon);
+                li.appendChild(text);
+                list.appendChild(li);
+            });
+            const problems = notes.filter(function(n) { return n.kind !== 'info'; }).length;
+            $('infoCount').textContent = notes.length;
+            $('infoCount').classList.toggle('has-warn', problems > 0);
+            $('infoCount').title = problems ? problems + ' warning(s)' : '';
+            setInfoOpen(infoOpen);
+        }
+
         function applyInfo(next) {
             info = next;
             updateSaveBtn();
@@ -1467,6 +1680,8 @@ __COMMON_CSS__
             });
             updateSummary();
             updateExportLabel();
+            updateDimension();   // only for a single map
+            updateInfoPanel();
             const undo = info.undo || [];
             $('undoBtn').disabled = !undo.length;
             $('undoBtn').textContent = undo.length ? 'Undo ' + undo[undo.length - 1] : 'Undo';
@@ -3725,6 +3940,18 @@ __COMMON_CSS__
         let exportNameEdited = false;
         $('exportName').addEventListener('input', function() { exportNameEdited = true; updateSaveBtn(); });
         $('exportName').addEventListener('keydown', function(e) { if (e.key === 'Enter') $('exportBtn').click(); });
+
+        // Auto-export toggle: the scene's "Disable Auto Export" setting
+        // (inverted), through the shared /update_setting endpoint -- applies
+        // to the sidebar's Generate and every generator page.
+        $('autoExportToggle').checked = !S.disableAutoExport;
+        $('autoExportToggle').addEventListener('change', function() {
+            S.disableAutoExport = !this.checked;
+            fetch(BASE + '/update_setting', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ key: 'disableAutoExport', value: S.disableAutoExport }),
+            }).catch(function() {});
+        });
 
         // ── Print profile (3MF only) ────────────────────────────────────
         // The 3MF add-on's shared slicer profiles, through the same picker

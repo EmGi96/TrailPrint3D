@@ -2644,6 +2644,101 @@ def test_palette_rename():
         constants.color_style_dir = real_dir
 
 
+# ── Model info panel ─────────────────────────────────────────────────────
+
+
+def test_generation_notes_from_popup_elements_and_settings():
+    """The Model info panel: the end-of-generation popup's messages and the
+    element chips are stamped on the map, and the settings that change the
+    look are read back from its metadata -- warnings first."""
+    from TrailPrint3D import progress
+    from TrailPrint3D.utils.metadata import stamp_generation_notes, stamp_trail_stats
+
+    _clear_scene()
+    map_obj = _terrain_map()
+    ov = progress.ProgressOverlay.get()
+    saved_items = ov.fetch_items
+    progress.WarningsOverlay.clear()
+    try:
+        progress.WarningsOverlay.add_warning("Map too big for Buildings.", "warn")
+        progress.WarningsOverlay.add_warning("Elevation download failed twice", "error")
+        ov.fetch_items = [
+            {"key": "forest", "status": "empty"},
+            {"key": "glacier", "status": "filtered"},
+            {"key": "roads", "status": "failed"},
+            {"key": "water", "status": "done"},
+        ]
+        stamp_generation_notes(map_obj)
+    finally:
+        ov.fetch_items = saved_items
+        progress.WarningsOverlay.clear()
+
+    for key, value in {
+        "elementChoice": True, "elementMode": "MULTI_EXTRUDER", "elementSource": "OSM",
+        "singleColorMode": False, "trailStyle": "EXTRUDED", "trailHeight": 0.6,
+        "overwritePathElevation": False, "elevationMode": "PROPORTIONAL", "Elevation Scale": 1.5,
+        "smoothTerrainTop": True, "smoothTerrainStrength": 3, "disableElevationOutlierFix": False,
+        "el_Smoothing": 0.25, "show_water": True, "Generate Water": True,
+        "col_wMinorActive": True, "col_wFlattenTop": True, "col_wInsert": 0.4, "col_wStreamWidth": 1.0,
+        "el_sActive": True, "el_sMultiplier": 1.0,
+    }.items():
+        map_obj[key] = value
+    stamp_trail_stats(map_obj, "Hike", length=12.0, elevation=800, hours=4)
+
+    notes = post_process.generation_notes(map_obj)
+    texts = [n["text"] for n in notes]
+    kinds = [n["kind"] for n in notes]
+    # Problems before the settings, errors first.
+    first_info = kinds.index("info")
+    assert all(k == "info" for k in kinds[first_info:]), kinds
+    assert texts[0] == "Elevation download failed twice", texts
+    assert "Map too big for Buildings." in texts
+    assert "No Forest found in this area" in texts
+    assert "Glaciers found, but all of it was below the minimum size" in texts
+    assert "Roads could not be downloaded" in texts
+    assert not any(t.startswith("Water") and "found" in t for t in texts), "done elements stay out"
+    for expected in (
+        "Elements were built in Multi Extruder Mode (thin shells in recesses)",
+        "The trail kept its GPX elevation instead of following the terrain",
+        "Elevation scale was 1.5x (1 = true to scale)",
+        "Terrain was smoothed (strength 3)",
+        "Element outlines were smoothed (0.25)",
+        "Minor waterways (streams, canals, ditches) were on",
+        "Water surfaces were flattened",
+        "Water was sunk 0.4 mm into the map",
+    ):
+        assert expected in texts, (expected, texts)
+    # Settings at their neutral values say nothing; the trail style is
+    # visible on the model, so it isn't a note either.
+    assert not any("widened" in t for t in texts), texts
+    assert not any("extruded" in t for t in texts), texts
+
+    # A map without a trail gets no trail notes; one without recorded notes
+    # (an older map) still gets its settings.
+    stamp_trail_stats(map_obj, "No trail")
+    del map_obj["GenerationNotes"]
+    texts = [n["text"] for n in post_process.generation_notes(map_obj)]
+    assert not any("trail" in t.lower() for t in texts), texts
+    assert "Water surfaces were flattened" in texts and "No Forest found in this area" not in texts
+
+    # The sidebar's Map Elements toggle off, but the map came from a
+    # generator page (which ignores it): the elements were built.
+    map_obj["elementChoice"] = False
+    stamp_generation_notes(map_obj)
+    texts = [n["text"] for n in post_process.generation_notes(map_obj)]
+    assert "Map elements were turned off" not in texts, texts
+    assert "Water surfaces were flattened" in texts, texts
+    # A sidebar Generate with Map Elements off: said once, no element notes.
+    stamp_generation_notes(map_obj, elements_on=False)
+    texts = [n["text"] for n in post_process.generation_notes(map_obj)]
+    assert "Map elements were turned off" in texts, texts
+    assert "Water surfaces were flattened" not in texts, texts
+
+    # The page gets them with the map.
+    entry = _session([map_obj]).info(bpy.context)["maps"][0]
+    assert entry["notes"] == post_process.generation_notes(map_obj)
+
+
 def main():
     print(f"Post-processing tests (premium={bool(temp.PREMIUMVERSION)})")
     for name, fn in list(globals().items()):

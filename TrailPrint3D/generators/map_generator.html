@@ -37,7 +37,7 @@
             <input type="number" id="objSizeInput" min="5" max="10000" step="1" value="100" title="Object Size">
         </div>
         <hr class="sidebar-divider">
-        <input type="file" id="gpxInput" accept=".gpx" style="display: none;">
+        <input type="file" id="gpxInput" accept=".gpx,.igc" style="display: none;">
         <button class="btn-import" id="importGpx">Import GPX</button>
         <div class="import-list" id="gpxList" style="display:none;"></div>
         <button class="btn-clear" id="clearGpx" style="display:none;">Clear GPX</button>
@@ -429,7 +429,7 @@
                             .then(function(r) { return r.ok ? r.text() : null; })
                             .then(function(xmlText) {
                                 if (!xmlText) return;
-                                var gpxDoc = new DOMParser().parseFromString(xmlText, 'text/xml');
+                                var gpxDoc = tp3dParseTrailDoc(xmlText);
                                 if (gpxDoc.getElementsByTagName('parsererror').length) return;
                                 drawGpxTrkSegs(gpxDoc);
                             })
@@ -751,7 +751,7 @@
                 var reader = new FileReader();
                 reader.onload = function(event) {
                     try {
-                        var gpxDoc = new DOMParser().parseFromString(event.target.result, 'text/xml');
+                        var gpxDoc = tp3dParseTrailDoc(event.target.result);
                         if (gpxDoc.getElementsByTagName('parsererror').length) { tp3dAlert('Error parsing ' + file.name); return; }
                         drawGpxTrkSegs(gpxDoc);
                         fetch('http://127.0.0.1:' + PORT + '/upload_gpx', {

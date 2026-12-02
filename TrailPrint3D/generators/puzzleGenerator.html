@@ -58,7 +58,7 @@
             </div>
         </div>
         <hr class="sidebar-divider">
-        <input type="file" id="gpxInput" accept=".gpx" style="display: none;">
+        <input type="file" id="gpxInput" accept=".gpx,.igc" style="display: none;">
         <button class="btn-import" id="importGpx">Import GPX</button>
         <div class="import-list" id="gpxList" style="display:none;"></div>
         <button class="btn-clear" id="clearGpx" style="display:none;">Clear GPX</button>
@@ -1115,7 +1115,7 @@
             // content itself). Returns null on a genuine XML parse error,
             // false for validly-parsed XML with no track points (not an
             // error -- still worth uploading), true if a trail was drawn.
-            var gpxDoc = new DOMParser().parseFromString(xmlText, 'text/xml');
+            var gpxDoc = tp3dParseTrailDoc(xmlText);
             if (gpxDoc.getElementsByTagName('parsererror').length) return null;
             var trkpts = gpxDoc.getElementsByTagName('trkpt');
             if (trkpts.length === 0) return false;
