@@ -658,8 +658,8 @@ def _draw_element_box(layout, props):
 
                 # Both Single Extruder and Paint on Map modes honour these
                 # (see terrain.py), so they're shown in every mode. Insert
-                # only applies while flattening is on -- greyed out, not
-                # hidden, same as the settings modal's water card.
+                # works with or without flattening (unflattened water keeps
+                # following the terrain, just sunk).
                 flatten_row = col.row(align=True)
                 flatten_row.prop(
                     props,
@@ -668,13 +668,11 @@ def _draw_element_box(layout, props):
                     if props.col_wFlattenTop
                     else "CHECKBOX_DEHLT",
                 )
-                insert_row = flatten_row.row(align=True)
-                insert_row.enabled = props.col_wFlattenTop
-                insert_row.prop(props, "col_wInsert")
+                flatten_row.prop(props, "col_wInsert")
                 _insert_cap = max(
                     0.0, props.minThickness - const.WATER_INSERT_MARGIN
                 )
-                if props.col_wFlattenTop and props.col_wInsert > _insert_cap:
+                if props.col_wInsert > _insert_cap:
                     col.label(
                         text=_(
                             "Insert is capped to {:.1f}mm (Extra Map Height - {}mm)"

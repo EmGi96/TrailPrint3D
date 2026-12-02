@@ -9,7 +9,7 @@ import bmesh  # type: ignore
 import bpy  # type: ignore
 from bpy.app.translations import pgettext_iface as _
 from bpy.app.translations import pgettext_rpt as _rpt
-from mathutils import Vector  # type: ignore
+from mathutils import Matrix, Vector  # type: ignore
 from shapely import clip_by_rect
 from shapely.geometry import LineString, MultiLineString, Point, Polygon, box
 
@@ -409,6 +409,8 @@ def coloring_main(
 
     elementMode = gen.settings.elementMode
     flatten_water_top = bpy.context.scene.tp3d.col_wFlattenTop
+    # Paint on Map: Insert recesses the water even with flattening off
+    paint_water_pocket = flatten_water_top or bpy.context.scene.tp3d.col_wInsert > 0
     exportformat = "STL"
     if elementMode == "PAINT":
         exportformat = "OBJ"
@@ -794,7 +796,7 @@ def coloring_main(
                 p for p in _g2d.iter_polygons(final_geom, min_area=col_Area)
             ]
             final_geom = _g2d.union(filtered_parts) if filtered_parts else final_geom
-        if kind == "WATER" and flatten_water_top:
+        if kind == "WATER" and paint_water_pocket:
             _flatten_painted_water(gen, map, polygon=final_geom)
         return _ColoringTextureResult(kind=kind, polygon=final_geom)
 
@@ -971,7 +973,7 @@ def coloring_main(
             map, merged_object, touch=_extras.is_line_kind(kind)
         )
 
-        if kind == "WATER" and flatten_water_top and merged_object.active_material:
+        if kind == "WATER" and paint_water_pocket and merged_object.active_material:
             _water_idx = map.data.materials.find(merged_object.active_material.name)
             if _water_idx >= 0:
                 _water_geom = _g2d.union(
@@ -1477,13 +1479,23 @@ def _snap_shoreline_verts(top_faces, polygon):
     return groups
 
 
-def cut_water_pocket(gen: GenerationContext, map_obj, polygon, insert, water_mat_index=None):
+def cut_water_pocket(
+    gen: GenerationContext, map_obj, polygon, insert, water_mat_index=None, follow_terrain=False
+):
     """Recess already-flattened water by `insert` mm: subtract one prism per
     water part (floor at that part's water level minus insert) from the map.
     Gives a flat floor with vertical walls exactly along the shoreline.
 
     Must run after flatten_terrain_water -- the terrain inside each part is
     then level, so the prism cuts an even depth everywhere.
+
+    `follow_terrain` (Insert with Flatten Water Surface off): the terrain is
+    not level, so instead of a flat floor the cutter's floor is the map's own
+    top surface shifted down by `insert` -- built as the prisms minus a sunk
+    copy of the map. Same vertical walls, but the floor keeps every terrain
+    bump, `insert` mm below where the surface was.
+
+    Returns True if the pocket was cut.
 
     Walls get the land colour: in texture mode vertical faces are already
     pinned to the BASE anchor pixel (setup_paint_texture); in PAINT mode
@@ -1503,7 +1515,7 @@ def cut_water_pocket(gen: GenerationContext, map_obj, polygon, insert, water_mat
     from .mesh_ops import _clean_solid_mesh, _extrude_flat_polygon, applyModifier
 
     if insert <= 0:
-        return
+        return False
     # matrix_world is only refreshed on a depsgraph update: a Plate/Shell
     # lifts the map via location.z right before the elements are built, and
     # a stale matrix put the cutter plateThickness too low -- its floor then
@@ -1511,7 +1523,7 @@ def cut_water_pocket(gen: GenerationContext, map_obj, polygon, insert, water_mat
     bpy.context.view_layer.update()
     parts = list(_g2d.iter_polygons(_water_geom_to_local(map_obj, polygon)))
     if not parts:
-        return
+        return False
 
     bm = bmesh.new()
     bm.from_mesh(map_obj.data)
@@ -1525,9 +1537,16 @@ def cut_water_pocket(gen: GenerationContext, map_obj, polygon, insert, water_mat
         max((e.verts[0].co.xy - e.verts[1].co.xy).length for e in f.edges)
         for f in sample
     ) if sample else 1.0
+    # Original top surface, to tell the terrain-following pocket floor from
+    # its walls once the boolean is done (PAINT recolouring below).
+    surface_bvh = None
+    if follow_terrain and water_mat_index is not None:
+        from mathutils.bvhtree import BVHTree  # type: ignore
+
+        surface_bvh = BVHTree.FromBMesh(bm)
     bm.free()
     if not len(world):
-        return
+        return False
     map_top_z, map_bottom_z = max(all_z), min(all_z)
 
     # Water level per part = median of its (already flattened) top vertices
@@ -1563,9 +1582,13 @@ def cut_water_pocket(gen: GenerationContext, map_obj, polygon, insert, water_mat
     pocket_floors = []  # floor z per entry of pocket_parts
     taken = None  # grown pockets must not overlap (one closed cutter shell each)
     for k, part in enumerate(parts):
-        if k not in zs:
+        if follow_terrain:
+            # The sunk map copy carves the real floor out of this prism below
+            floor = map_bottom_z + 0.4
+        elif k not in zs:
             continue  # narrower than a face: nothing was flattened there
-        floor = max(statistics.median(zs[k]) - insert, map_bottom_z + 0.4)
+        else:
+            floor = max(statistics.median(zs[k]) - insert, map_bottom_z + 0.4)
         if margin > 0:
             grown = part.buffer(margin)
             if taken is not None:
@@ -1581,7 +1604,7 @@ def cut_water_pocket(gen: GenerationContext, map_obj, polygon, insert, water_mat
             pocket_parts.append(poly)
             pocket_floors.append(floor)
     if not faces:
-        return
+        return False
 
     mesh = bpy.data.meshes.new(f"{map_obj.name}_water_pocket")
     mesh.from_pydata(verts, [], faces)
@@ -1592,6 +1615,30 @@ def cut_water_pocket(gen: GenerationContext, map_obj, polygon, insert, water_mat
     # Same transform as the map -> the boolean's relative transform is an
     # exact identity, no large-offset round trip through 32-bit floats.
     cutter.matrix_world = map_obj.matrix_world.copy()
+
+    if follow_terrain:
+        # Cutter = prisms minus the map sunk by `insert`: what stays is the
+        # band between the sunk surface and the prism tops, so the pocket's
+        # floor follows the terrain (clamped to the prism floor above the
+        # map bottom). Sunk copy shares the map transform, like the cutter.
+        sunk_mesh = map_obj.data.copy()
+        sunk_mesh.transform(Matrix.Translation((0.0, 0.0, -insert)))
+        sunk = bpy.data.objects.new(f"{map_obj.name}_water_sunk", sunk_mesh)
+        bpy.context.collection.objects.link(sunk)
+        sunk.matrix_world = map_obj.matrix_world.copy()
+        smod = cutter.modifiers.new(name="WaterSunk", type="BOOLEAN")
+        smod.operation = "DIFFERENCE"
+        smod.object = sunk
+        smod.solver = "MANIFOLD"
+        applyModifier(cutter, smod)  # replaces (and frees) cutter's mesh
+        mesh = cutter.data
+        bpy.data.objects.remove(sunk, do_unlink=True)
+        bpy.data.meshes.remove(sunk_mesh)
+        if len(mesh.polygons) == 0:
+            print("  [cut_water_pocket] terrain-following cutter failed -- no recess")
+            bpy.data.objects.remove(cutter, do_unlink=True)
+            bpy.data.meshes.remove(mesh)
+            return False
 
     n_before = len(map_obj.data.polygons)
     backup = map_obj.data.copy()
@@ -1609,7 +1656,7 @@ def cut_water_pocket(gen: GenerationContext, map_obj, polygon, insert, water_mat
         failed = map_obj.data
         map_obj.data = backup
         bpy.data.meshes.remove(failed)
-        return
+        return False
     bpy.data.meshes.remove(backup)
 
     if water_mat_index is not None:
@@ -1621,6 +1668,14 @@ def cut_water_pocket(gen: GenerationContext, map_obj, polygon, insert, water_mat
         shapely.prepare(wall_zone)
         pocket_tree = shapely.STRtree(pocket_parts)
         me = map_obj.data
+        min_floor_z = map_bottom_z + 0.4
+
+        def _floor_at(x, y):
+            # follow_terrain: the original surface below (x, y), sunk by insert
+            hit = surface_bvh.ray_cast(Vector((x, y, map_top_z + 10.0)), Vector((0.0, 0.0, -1.0)))
+            if hit[0] is None:
+                return None
+            return max(hit[0].z - insert, min_floor_z)
         for f in me.polygons:
             c = f.center
             nz = f.normal.z
@@ -1630,10 +1685,22 @@ def cut_water_pocket(gen: GenerationContext, map_obj, polygon, insert, water_mat
                     # level: where the wall runs through snapped shoreline
                     # vertices the boolean can leave leaning wall triangles
                     # that face partly upward -- those are wall, i.e. land.
-                    hit = pocket_tree.query(shapely.Point(c.x, c.y), predicate="intersects")
-                    floor_z = min(pocket_floors[i] for i in hit) if len(hit) else None
-                    top_z = max(me.vertices[i].co.z for i in f.vertices)
-                    if floor_z is not None and top_z <= floor_z + 1e-3:
+                    if surface_bvh is not None:
+                        # Every vertex at the sunk surface (a rim vertex at
+                        # the original height makes it a leaning wall)
+                        on_floor = True
+                        for i in f.vertices:
+                            co = me.vertices[i].co
+                            fz = _floor_at(co.x, co.y)
+                            if fz is not None and co.z > fz + 1e-3:
+                                on_floor = False
+                                break
+                    else:
+                        hit = pocket_tree.query(shapely.Point(c.x, c.y), predicate="intersects")
+                        floor_z = min(pocket_floors[i] for i in hit) if len(hit) else None
+                        top_z = max(me.vertices[i].co.z for i in f.vertices)
+                        on_floor = floor_z is not None and top_z <= floor_z + 1e-3
+                    if on_floor:
                         f.material_index = water_mat_index  # pocket floor
                     else:
                         f.material_index = 0  # leaning wall -> land
@@ -1645,19 +1712,17 @@ def cut_water_pocket(gen: GenerationContext, map_obj, polygon, insert, water_mat
     print(
         f"  [cut_water_pocket] recessed {len(pocket_parts)} water parts by {insert}mm "
         f"({n_before} -> {len(map_obj.data.polygons)} faces)"
+        + (" following the terrain" if follow_terrain else "")
     )
+    return True
 
 
 def effective_water_insert(tp3d):
     """col_wInsert capped to minThickness - WATER_INSERT_MARGIN (never
     negative) -- deeper would sink the water through the bottom of the map.
-    0 while Flatten Water Surface is off: Insert is a sub-option of it (the
-    sidebar and generator pages grey it out then), so a value left over from
-    when flattening was on must not still sink the water."""
+    Independent of Flatten Water Surface: without flattening the water keeps
+    following the terrain, just sunk by this amount."""
     from .. import constants as _const  # deferred to avoid circular import at load time
-
-    if not tp3d.col_wFlattenTop:
-        return 0.0
 
     cap = max(0.0, tp3d.minThickness - _const.WATER_INSERT_MARGIN)
     if tp3d.col_wInsert > cap:
@@ -1696,7 +1761,8 @@ def _warn_water_flatten_raise(max_raise):
 
 def _flatten_painted_water(gen: GenerationContext, map_obj, polygon, mat_index=None):
     """Flatten the water (painted faces via `mat_index`, else the texture
-    `polygon`), recess it by the scene's Insert with cut_water_pocket, then
+    `polygon`) if Flatten Water Surface is on, recess it by the scene's Insert
+    with cut_water_pocket (terrain-following floor when not flattened), then
     re-snap any trail curve that crosses it -- the trail was raycast onto the
     terrain before the elements were built and would otherwise float above (or
     sink into) the new water level."""
@@ -1704,14 +1770,28 @@ def _flatten_painted_water(gen: GenerationContext, map_obj, polygon, mat_index=N
         RaycastCurveToMesh,  # deferred to avoid circular import at load time
     )
 
-    insert = effective_water_insert(bpy.context.scene.tp3d)
-    boxes = flatten_terrain_water(
-        map_obj,
-        polygon=None if mat_index is not None else polygon,
-        mat_index=mat_index,
-    )
-    if boxes and insert > 0 and polygon is not None:
-        cut_water_pocket(gen, map_obj, polygon, insert, water_mat_index=mat_index)
+    tp3d = bpy.context.scene.tp3d
+    insert = effective_water_insert(tp3d)
+    if tp3d.col_wFlattenTop:
+        boxes = flatten_terrain_water(
+            map_obj,
+            polygon=None if mat_index is not None else polygon,
+            mat_index=mat_index,
+        )
+        if boxes and insert > 0 and polygon is not None:
+            cut_water_pocket(gen, map_obj, polygon, insert, water_mat_index=mat_index)
+    else:
+        # Insert without flattening: the pocket floor follows the terrain,
+        # sunk by `insert`, instead of sitting at one level per water body.
+        boxes = []
+        if insert > 0 and polygon is not None and not polygon.is_empty:
+            if cut_water_pocket(
+                gen, map_obj, polygon, insert,
+                water_mat_index=mat_index, follow_terrain=True,
+            ):
+                from . import geometry2d as _g2d
+
+                boxes = [p.bounds for p in _g2d.iter_polygons(polygon)]
     if not boxes or not gen.settings.overwritePathElevation:
         return
 
@@ -1745,7 +1825,8 @@ def _flatten_painted_ocean(gen: GenerationContext, map_obj, polygon):
     finds the ocean faces by the WATER material slot); texture mode before
     the paint texture is generated, same as the WATER call.
     """
-    if not bpy.context.scene.tp3d.col_wFlattenTop or polygon is None or polygon.is_empty:
+    tp3d = bpy.context.scene.tp3d
+    if not (tp3d.col_wFlattenTop or tp3d.col_wInsert > 0) or polygon is None or polygon.is_empty:
         return
     if gen.texture.useTexture:
         _flatten_painted_water(gen, map_obj, polygon)

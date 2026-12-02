@@ -1017,8 +1017,8 @@ function tp3dBuildCompositeElementCard(key) {
 }
 
 // Water card's Flatten Water Surface checkbox + Insert (mm) field --
-// Insert only applies while col_wFlattenTop is on, so it's greyed out
-// (disabled) rather than hidden while flattening is off.
+// Insert works with or without flattening (unflattened water keeps
+// following the terrain, just sunk).
 function tp3dBuildWaterFlattenFields() {
     var wrap = document.createElement('div');
     var flatten = tp3dBuildCheckboxField({
@@ -1043,13 +1043,10 @@ function tp3dBuildWaterFlattenFields() {
     var note = document.createElement('div');
     note.className = 'card-field warning-text';
     function refresh() {
-        var flat = !!ADVANCED_SETTINGS_STATE.colWFlattenTop;
-        insertInput.disabled = !flat;
-        insert.classList.toggle('locked', !flat);
         var minT = parseFloat(MAP_TAB_CONTROL_VALUES.minThickness != null
             ? MAP_TAB_CONTROL_VALUES.minThickness : SETTINGS_STATE.minThickness);
         var cap = Math.max(0, minT - TP3D_WATER_INSERT_MARGIN);
-        var over = flat && !isNaN(cap) && parseFloat(insertInput.value) > cap;
+        var over = !isNaN(cap) && parseFloat(insertInput.value) > cap;
         note.textContent = over
             ? 'ⓘ Deeper than Extra Map Height allows — capped to ' + tp3dRoundForDisplay(cap, 2) + ' mm'
             : '';
