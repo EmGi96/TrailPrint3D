@@ -30,6 +30,7 @@ def _rg_validate_inputs(flags, gen_type: int = 0, locked_scale: float | None = N
 
     from ...props import (  # deferred to avoid circular import at load time
         any_road_active,
+        extruded_trail_active,
         single_extruder_active,
         texture_trail_active,
     )
@@ -89,6 +90,8 @@ def _rg_validate_inputs(flags, gen_type: int = 0, locked_scale: float | None = N
         shellWallThickness: float = tp3d.shellWallThickness
         plateInsertValue: float = tp3d.plateInsertValue
         pathThickness: float = tp3d.pathThickness
+        extrudedTrail: bool = extruded_trail_active(tp3d)
+        trailHeight: float = tp3d.trailHeight
         el_sCutTolerance: float = tp3d.el_sCutTolerance
         el_sCutDepth: float = tp3d.el_sCutDepth
         smoothTerrainTop: bool = tp3d.smoothTerrainTop
@@ -239,6 +242,8 @@ def _rg_validate_inputs(flags, gen_type: int = 0, locked_scale: float | None = N
             shellWallThickness=shellWallThickness,
             plateInsertValue=plateInsertValue,
             pathThickness=pathThickness,
+            extrudedTrail=extrudedTrail,
+            trailHeight=trailHeight,
             genType=gen_type,
             lockedScale=locked_scale,
             smoothTerrainTop=smoothTerrainTop,

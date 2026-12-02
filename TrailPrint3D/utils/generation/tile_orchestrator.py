@@ -261,7 +261,8 @@ def _rtg_handle_trail(zobj, duplicate, singleColorMode):
     In normal mode (singleColorMode=False): creates one extruded duplicate per
     _Trail curve and intersects each individually, returning a list of results.
     In single-color mode (singleColorMode=True): copies each trail curve for later
-    processing by _rg_apply_single_color_mode.
+    processing by _rg_apply_single_color_mode. The extruded trail style passes
+    True here too -- its strips are built there as well.
 
     Returns curveObjs list (may be empty).
     """
@@ -515,7 +516,9 @@ def _rtg_process_tile(
         "Building Trail",
         f"{tile_label} — projecting trail onto terrain…",
     )
-    curveObjs = _rtg_handle_trail(zobj, None, gen.settings.singleColorMode)
+    curveObjs = _rtg_handle_trail(
+        zobj, None, gen.settings.singleColorMode or gen.settings.extrudedTrail
+    )
     if snap_trails and gen.settings.overwritePathElevation:
         # The caller built these trails before this tile had any terrain
         # (generateJustTrail(raycast=False)), so snap them now, same as

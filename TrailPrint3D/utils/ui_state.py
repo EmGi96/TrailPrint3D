@@ -366,6 +366,8 @@ _SETTINGS_ROW_FIELDS = {
     "smoothTerrainTop": ("smoothTerrainTop", bool),
     "smoothTerrainStrength": ("smoothTerrainStrength", int),
     "pathThickness": ("pathThickness", float),
+    "trailStyle": ("trailStyle", str),
+    "trailHeight": ("trailHeight", float),
     "overwritePathElevation": ("overwritePathElevation", bool),
     "objSize": ("objSize", int),
     "resolution": ("num_subdivisions", int),

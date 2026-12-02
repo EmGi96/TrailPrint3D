@@ -2503,6 +2503,427 @@ def single_color_mode_curve(
     return (crv, crv_thick, thick_ribbon)
 
 
+# Extruded trail (trailStyle EXTRUDED): how far the strip's bottom reaches
+# into the map (mm), so it overlaps the terrain instead of only touching it.
+EXTRUDED_TRAIL_EMBED = 0.05
+# Where the level top (smoothed along the trail) would come closer to the
+# terrain than this fraction of the trail height, it is held up to it.
+_EXTRUDED_TRAIL_MIN_CLEAR = 0.5
+# Terrain samples across the trail's width per cross-section.
+_EXTRUDED_TRAIL_SECTION_SAMPLES = 7
+# Smoothing passes over the cross-section heights along the trail.
+_EXTRUDED_TRAIL_SMOOTH_PASSES = 2
+# Grow/shrink (mm) that merges pinch points in the ribbon before extruding.
+_EXTRUDED_TRAIL_PINCH_EPS = 0.002
+# Ribbon parts smaller than this (mm^2) are slivers, not trail.
+_EXTRUDED_TRAIL_MIN_AREA = 0.01
+
+
+def _trail_centerlines(crv, ox=0.0, oy=0.0):
+    """2D centerlines of a trail CURVE's splines relative to world point
+    (OX, OY), smoothed like single_color_mode_curve smooths them. Computed in
+    double precision: maps sit hundreds of km from the world origin, where
+    float32 (mathutils) world coordinates only resolve ~0.016 mm."""
+    m = [[float(c) for c in row] for row in crv.matrix_world]
+    tx, ty = m[0][3] - ox, m[1][3] - oy
+    lines = []
+    for spline in crv.data.splines:
+        pts = spline.points if len(spline.points) > 0 else spline.bezier_points
+        if len(pts) < 2:
+            continue
+        line = []
+        for p in pts:
+            x, y, z = float(p.co.x), float(p.co.y), float(p.co.z)
+            line.append(
+                (
+                    m[0][0] * x + m[0][1] * y + m[0][2] * z + tx,
+                    m[1][0] * x + m[1][1] * y + m[1][2] * z + ty,
+                )
+            )
+        line = _smooth_polyline_2d(line, passes=3)
+        # Drop sub-0.01 mm jitter (noisy GPX, float32 curve coordinates):
+        # it gives the ribbon near-degenerate bits the boolean chokes on.
+        from shapely.geometry import LineString  # deferred: shapely is a bundled wheel
+
+        simplified = LineString(line).simplify(0.01)
+        if simplified.length > 0:
+            line = list(simplified.coords)
+        lines.append(line)
+    return lines
+
+
+def _trail_section_profile(line, half_width, step, bvh, z_probe):
+    """Cross-sections along LINE every STEP mm: returns (stations, heights),
+    each height the highest terrain Z (hit on BVH, cast down from Z_PROBE)
+    across the trail's width there, or None where nothing was hit."""
+    stations = []
+    for (ax, ay), (bx, by) in zip(line, line[1:]):
+        n = max(1, math.ceil(math.hypot(bx - ax, by - ay) / step))
+        for k in range(n):
+            t = k / n
+            stations.append((ax + (bx - ax) * t, ay + (by - ay) * t))
+    stations.append(tuple(line[-1]))
+
+    n_samples = _EXTRUDED_TRAIL_SECTION_SAMPLES
+    # Stay just inside the ribbon's edge so the outermost rays still land.
+    offsets = [
+        half_width * 0.98 * (2.0 * j / (n_samples - 1) - 1.0) for j in range(n_samples)
+    ]
+    down = Vector((0.0, 0.0, -1.0))
+    heights = []
+    last = len(stations) - 1
+    for i, (x, y) in enumerate(stations):
+        px, py = stations[max(i - 1, 0)]
+        nx, ny = stations[min(i + 1, last)]
+        tx, ty = nx - px, ny - py
+        tl = math.hypot(tx, ty)
+        side = (-ty / tl, tx / tl) if tl > 1e-9 else (0.0, 0.0)
+        best = None
+        for o in offsets:
+            hit = bvh.ray_cast(Vector((x + side[0] * o, y + side[1] * o, z_probe)), down)[0]
+            if hit is not None and (best is None or hit.z > best):
+                best = hit.z
+        heights.append(best)
+    return stations, heights
+
+
+def _fill_and_smooth(heights, passes):
+    """Fill None gaps from the nearest known height, then smooth with a
+    [1, 2, 1] kernel. Returns None when no height is known at all."""
+    known = [h for h in heights if h is not None]
+    if not known:
+        return None
+    out = list(heights)
+    prev = None
+    for i, h in enumerate(out):
+        if h is None:
+            out[i] = prev
+        else:
+            prev = h
+    nxt = None
+    for i in range(len(out) - 1, -1, -1):
+        if heights[i] is not None:
+            nxt = heights[i]
+        elif out[i] is None:
+            out[i] = nxt
+    for _ in range(passes):
+        if len(out) < 3:
+            break
+        out = (
+            [out[0]]
+            + [(out[i - 1] + 2.0 * out[i] + out[i + 1]) * 0.25 for i in range(1, len(out) - 1)]
+            + [out[-1]]
+        )
+    return out
+
+
+def _clean_trail_sheet(bm):
+    """Repair the boolean's terrain sheet before it is refined and extruded:
+    weld near-duplicate verts, drop duplicate faces (same verts) and extra
+    faces on edges shared by more than two, and give each face fan at a
+    pinch vertex its own vertex again."""
+    bmesh.ops.remove_doubles(bm, verts=bm.verts[:], dist=1e-4)
+    seen = set()
+    dup = []
+    for f in bm.faces:
+        # The BMVerts themselves: id() of their Python wrappers is reused
+        # (wrappers are made on access), which flagged real faces as dupes.
+        key = frozenset(f.verts)
+        if key in seen:
+            dup.append(f)
+        else:
+            seen.add(key)
+    if dup:
+        bmesh.ops.delete(bm, geom=dup, context="FACES_ONLY")
+    # Edges still shared by more than two faces can't be extruded into a
+    # closed solid: drop the extra faces.
+    for e in [e for e in bm.edges if len(e.link_faces) > 2]:
+        if e.is_valid and len(e.link_faces) > 2:
+            bmesh.ops.delete(bm, geom=list(e.link_faces)[2:], context="FACES_ONLY")
+    loose_e = [e for e in bm.edges if not e.link_faces]
+    if loose_e:
+        bmesh.ops.delete(bm, geom=loose_e, context="EDGES")
+    loose = [v for v in bm.verts if not v.link_faces]
+    if loose:
+        bmesh.ops.delete(bm, geom=loose, context="VERTS")
+    for v in [v for v in bm.verts if v.is_valid and not v.is_manifold]:
+        boundary = [e for e in v.link_edges if len(e.link_faces) == 1]
+        if len(boundary) > 2:
+            bmesh.utils.vert_separate(v, boundary)
+
+
+def _orient_closed_outward(bm):
+    """Point every face of closed mesh BM outward, per connected piece.
+
+    recalc_face_normals makes the winding consistent but guesses the
+    direction from the face farthest from the piece's centre, which goes
+    wrong on long, thin, winding strips (the extruded trail): whole pieces
+    came out inside-out. A closed piece's signed volume is exact: negative
+    means inside-out, so flip it."""
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+    seen = set()
+    for start in bm.faces:
+        if start in seen:
+            continue
+        island = []
+        stack = [start]
+        seen.add(start)
+        while stack:
+            f = stack.pop()
+            island.append(f)
+            for e in f.edges:
+                for g in e.link_faces:
+                    if g not in seen:
+                        seen.add(g)
+                        stack.append(g)
+        # Python floats (double), relative to a point on the piece: maps sit
+        # hundreds of km from the world origin, where float32 Vector math
+        # would drown the volume in rounding error.
+        ox, oy, oz = (float(c) for c in island[0].verts[0].co)
+        volume = 0.0
+        for f in island:
+            co = [(v.co.x - ox, v.co.y - oy, v.co.z - oz) for v in f.verts]
+            ax, ay, az = co[0]
+            for i in range(1, len(co) - 1):
+                bx, by, bz = co[i]
+                cx, cy, cz = co[i + 1]
+                volume += ax * (by * cz - bz * cy) + ay * (bz * cx - bx * cz) + az * (bx * cy - by * cx)
+        if volume < 0.0:
+            bmesh.ops.reverse_faces(bm, faces=island)
+
+
+def _replace_curve_with_mesh(crv, mesh):
+    """Turn trail CURVE object CRV into a MESH object holding MESH, keeping
+    the object itself (callers hold references to it), with an identity
+    transform for the caller to place. The curve's materials (TRAIL/YELLOW) carry over."""
+    for mat in crv.data.materials:
+        mesh.materials.append(mat)
+    if crv.type == "CURVE":
+        # Same as single_color_mode_curve: degenerate real spline data
+        # crashes Blender's parallelised BM_mesh_bm_from_me in convert.
+        for _sp in list(crv.data.splines):
+            crv.data.splines.remove(_sp)
+        _sp = crv.data.splines.new("POLY")
+        _sp.points.add(1)
+        _sp.points[0].co = (0.0, 0.0, 0.0, 1.0)
+        _sp.points[1].co = (1.0, 0.0, 0.0, 1.0)
+        bpy.ops.object.select_all(action="DESELECT")
+        crv.select_set(True)
+        bpy.context.view_layer.objects.active = crv
+        bpy.ops.object.convert(target="MESH")
+    crv.modifiers.clear()
+    old_mesh = crv.data
+    crv.data = mesh
+    if old_mesh.users == 0:
+        bpy.data.meshes.remove(old_mesh)
+    crv.matrix_world = Matrix.Identity(4)
+
+
+def extruded_trail_strip(
+    crv, target, height=None, embed=EXTRUDED_TRAIL_EMBED, exclude=None
+):
+    """Build the extruded trail (trailStyle EXTRUDED) from trail CURVE CRV on
+    map/tile/piece TARGET, converting CRV into the strip in place.
+
+    The strip covers the trail's ribbon (pathThickness wide) clipped to
+    TARGET's true outline. Its bottom is the terrain surface sunk EMBED mm
+    into TARGET; its top is level across the trail's width -- every
+    cross-section sits HEIGHT mm above the highest terrain point across it --
+    and follows the terrain along the trail. No groove is cut into TARGET.
+
+    EXCLUDE: optional world-space Shapely geometry left out of the ribbon
+    (earlier trails, so crossing trails don't overlap).
+
+    Returns (crv, ribbon) with the ribbon actually built, or None -- with CRV
+    removed -- when the trail doesn't cover TARGET. Non-CURVE input returns
+    None and is left untouched."""
+    from mathutils.kdtree import KDTree
+    from shapely.affinity import translate as _shp_translate
+
+    from . import geometry2d as g2d  # deferred to avoid circular import at load time
+
+    if crv is None or crv.type != "CURVE":
+        return None
+    tp3d = bpy.context.scene.tp3d
+    if height is None:
+        height = tp3d.trailHeight
+    half_width = tp3d.pathThickness / 2
+
+    def _drop():
+        bpy.data.objects.remove(crv, do_unlink=True)
+        return None
+
+    # Everything below is built relative to TARGET's origin, and the strip
+    # object is placed there: maps sit hundreds of km from the world origin,
+    # where world-space mesh coordinates (float32) only resolve ~0.016 mm --
+    # enough to break a 1.2 mm strip into a non-closed, inside-out mesh.
+    ox, oy, oz = (float(c) for c in target.matrix_world.translation)
+
+    lines = _trail_centerlines(crv, ox, oy)
+    if not lines:
+        return _drop()
+    ribbon = g2d.polylines_to_ribbon(lines, half_width, quad_segs=4)
+    if ribbon is not None and exclude is not None and not exclude.is_empty:
+        ribbon = ribbon.difference(_shp_translate(exclude, xoff=-ox, yoff=-oy))
+    if ribbon is not None and not ribbon.is_empty:
+        # Merge pinch points (an out-and-back ribbon, or one with an earlier
+        # trail cut out, touching itself at a single point): their prism
+        # isn't manifold and MANIFOLD's INTERSECT then silently does nothing.
+        # Then drop the slivers the difference can leave.
+        ribbon = ribbon.buffer(_EXTRUDED_TRAIL_PINCH_EPS, quad_segs=1).buffer(
+            -_EXTRUDED_TRAIL_PINCH_EPS, quad_segs=1
+        )
+        ribbon = g2d.union(
+            [p for p in g2d.iter_polygons(ribbon) if p.area > _EXTRUDED_TRAIL_MIN_AREA]
+        )
+    if ribbon is None or ribbon.is_empty:
+        return _drop()
+
+    # Tall prism of the ribbon, kept only where it's inside TARGET: its top
+    # is then exactly the terrain under the trail, cut at TARGET's real edge.
+    t_corners = [target.matrix_world @ Vector(c) for c in target.bound_box]
+    t_bottom = min(c.z for c in t_corners) - oz - 1.0
+    t_top = max(c.z for c in t_corners) - oz + 10.0
+    verts, faces = [], []
+    for poly in g2d.iter_polygons(ribbon):
+        _extrude_flat_polygon(g2d, poly, t_bottom, t_top, verts, faces)
+    if not verts:
+        return _drop()
+
+    def _new_prism():
+        mesh = bpy.data.meshes.new(f"{crv.name}_strip")
+        mesh.from_pydata(verts, [], faces)
+        mesh.update()
+        _clean_solid_mesh(mesh)
+        obj = bpy.data.objects.new(f"{crv.name}_strip", mesh)
+        bpy.context.collection.objects.link(obj)
+        obj.location = (ox, oy, oz)
+        bpy.context.view_layer.update()
+        return obj
+
+    def _remove_prism(obj):
+        mesh = obj.data
+        bpy.data.objects.remove(obj, do_unlink=True)
+        if mesh.users == 0:
+            bpy.data.meshes.remove(mesh)
+
+    def _intersected(obj):
+        # A boolean that silently did nothing leaves the prism's own lid
+        # (t_top, far above the map) in place -- the strip then floats.
+        return not obj.data.vertices or max(v.co.z for v in obj.data.vertices) < t_top - 1.0
+
+    sheet = None
+    for solver in ("MANIFOLD", "EXACT"):
+        prism = _new_prism()
+        try:
+            boolean_operation(prism, target, "INTERSECT", solver=solver)
+            if _intersected(prism):
+                # Read the result in its own (target-relative) coordinates.
+                prism.matrix_world = Matrix.Identity(4)
+                sheet = _element_top_sheet(prism)
+                break
+            print(f"[TP3D trail] '{crv.name}': {solver} INTERSECT did nothing")
+        finally:
+            _remove_prism(prism)
+    if sheet is None:
+        from .. import progress as _progress  # deferred to avoid circular import at load time
+
+        _progress.WarningsOverlay.add_warning(
+            _("Could not build the extruded trail '{name}' on the map -- it was left out.").format(
+                name=crv.name
+            ),
+            "warn",
+        )
+        return _drop()
+    _clean_trail_sheet(sheet)
+    if not sheet.faces:
+        sheet.free()
+        return _drop()
+
+    # Cross-section heights, sampled on the terrain sheet itself.
+    z_probe = max(v.co.z for v in sheet.verts) + 10.0
+    bvh = BVHTree.FromBMesh(sheet)
+    step = max(0.2, half_width)
+    profiles = []  # (stations, heights) per centerline
+    for line in lines:
+        stations, heights = _trail_section_profile(line, half_width, step, bvh, z_probe)
+        heights = _fill_and_smooth(heights, _EXTRUDED_TRAIL_SMOOTH_PASSES)
+        if heights is not None:
+            profiles.append((stations, heights))
+
+    # Densify so the level top can follow the cross-sections instead of
+    # the terrain's own (possibly coarse) triangles. Splitting a planar
+    # triangle keeps the bottom exactly on the terrain.
+    max_edge = max(0.2, half_width * 0.6)
+    # Triangulate first: the boolean leaves concave n-gons along the
+    # trail's edge, and subdivide_edges' fill folds those into overlapping
+    # faces that every later pass copies again (edges shared by 4, 8, 16
+    # faces -- an open, inside-out strip). Triangles always split cleanly.
+    bmesh.ops.triangulate(sheet, faces=sheet.faces[:])
+    for _pass in range(6):
+        long_edges = [e for e in sheet.edges if e.calc_length() > max_edge]
+        if not long_edges:
+            break
+        bmesh.ops.subdivide_edges(sheet, edges=long_edges, cuts=1, use_grid_fill=True)
+        bmesh.ops.triangulate(sheet, faces=sheet.faces[:])
+
+    kd = None
+    owners = []
+    if profiles:
+        n_st = sum(len(s) for s, _h in profiles)
+        kd = KDTree(n_st)
+        for pi, (stations, _h) in enumerate(profiles):
+            for si, (x, y) in enumerate(stations):
+                kd.insert((x, y, 0.0), len(owners))
+                owners.append((pi, si))
+        kd.balance()
+
+    def _level_z(x, y):
+        """Interpolated cross-section height at (x, y), or None."""
+        if kd is None:
+            return None
+        _co, idx, _d = kd.find((x, y, 0.0))
+        pi, si = owners[idx]
+        stations, heights = profiles[pi]
+        best = (float("inf"), heights[si])
+        for a in (si - 1, si):
+            b = a + 1
+            if a < 0 or b >= len(stations):
+                continue
+            ax, ay = stations[a]
+            bx, by = stations[b]
+            dx, dy = bx - ax, by - ay
+            ll = dx * dx + dy * dy
+            t = 0.0 if ll < 1e-12 else max(0.0, min(1.0, ((x - ax) * dx + (y - ay) * dy) / ll))
+            px, py = ax + dx * t, ay + dy * t
+            d = (x - px) ** 2 + (y - py) ** 2
+            if d < best[0]:
+                best = (d, heights[a] + (heights[b] - heights[a]) * t)
+        return best[1]
+
+    min_clear = height * _EXTRUDED_TRAIL_MIN_CLEAR
+    bottom_verts = sheet.verts[:]
+    ret = bmesh.ops.extrude_face_region(sheet, geom=sheet.faces[:])
+    for v in ret["geom"]:
+        if isinstance(v, bmesh.types.BMVert):
+            level = _level_z(v.co.x, v.co.y)
+            top = v.co.z + height if level is None else level + height
+            v.co.z = max(top, v.co.z + min_clear)
+    for v in bottom_verts:
+        v.co.z -= embed
+    _orient_closed_outward(sheet)
+
+    strip_mesh = bpy.data.meshes.new(crv.data.name)
+    sheet.to_mesh(strip_mesh)
+    sheet.free()
+    strip_mesh.update()
+    _replace_curve_with_mesh(crv, strip_mesh)
+    # Origin at TARGET's own, which the mesh above is relative to (the map's
+    # location -- where single_color_mode_curve's cursor convention puts it).
+    crv.location = (ox, oy, oz)
+    return crv, _shp_translate(ribbon, xoff=ox, yoff=oy)
+
+
 def single_color_mode_mesh_wireframe(original, map, tolerance=None):
 
     # Original = Element usually
@@ -3551,8 +3972,9 @@ def merge_active_with_map(map_obj, active_obj):
     True otherwise -- including the "invalid active type" case, which only
     warns and lets the caller continue on to the next object.
     """
-    from ..props import (
-        single_extruder_active,  # deferred to avoid circular import at load time
+    from ..props import (  # deferred to avoid circular import at load time
+        extruded_trail_active,
+        single_extruder_active,
     )
     from .scene import (
         show_message_box,  # deferred to avoid circular import at load time
@@ -3572,6 +3994,26 @@ def merge_active_with_map(map_obj, active_obj):
         bpy.context.view_layer.objects.active = active_obj
         bpy.ops.object.select_all(action="DESELECT")
         bpy.ops.tp3d.popup_merge("INVOKE_DEFAULT")
+
+    elif active_obj.type == "CURVE" and extruded_trail_active(bpy.context.scene.tp3d):
+        # Extruded trail: a strip on this map built from a copy of the curve,
+        # which stays as the source for other maps/pieces (hidden, like the
+        # round branch below hides it).
+        dup = active_obj.copy()
+        dup.data = active_obj.data.copy()
+        bpy.context.collection.objects.link(dup)
+        result = extruded_trail_strip(dup, map_obj)
+        active_obj.hide_set(True)
+        if result is None:
+            print("Trail does not intersect the Map")
+        else:
+            if not dup.data.materials:
+                dup.data.materials.append(bpy.data.materials.get("TRAIL"))
+            from .metadata import (
+                writeMetadata,  # deferred to avoid circular import at load time
+            )
+
+            writeMetadata(dup, "TRAIL")
 
     elif active_obj.type == "CURVE":
         if not single_extruder_active(bpy.context.scene.tp3d):

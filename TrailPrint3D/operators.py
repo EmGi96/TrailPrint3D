@@ -5053,6 +5053,16 @@ class TP3D_OT_map_generator(bpy.types.Operator):
                 _progress.WarningsOverlay.add_warning(
                     _rpt("Use 'Merge with Map' to apply it manually."), "warn"
                 )
+            else:
+                from .props import extruded_trail_active  # deferred
+
+                if extruded_trail_active(props):
+                    _progress.WarningsOverlay.add_warning(
+                        _rpt(
+                            "The extruded trail is not applied automatically here. Use 'Merge with Map' to build it."
+                        ),
+                        "warn",
+                    )
             self.report(
                 {"INFO"},
                 _("Generated {num_trails} trail(s)").format(num_trails=len(gpx_paths)),
@@ -5371,8 +5381,12 @@ class TP3D_OT_map_generator(bpy.types.Operator):
         # cut into, leaving the road's gap in the trail. They're snapped onto
         # the terrain inside runTileGeneration (snap_trails), since the tile
         # is still flat here.
+        # The extruded trail too: merged after the tile, it would follow the
+        # recesses Multi Extruder elements and roads cut into the map.
+        from .props import extruded_trail_active  # deferred
+
         early_trails = []
-        if gpx_paths and single_extruder_active(props):
+        if gpx_paths and (single_extruder_active(props) or extruded_trail_active(props)):
             early_trails = _generate_trails(
                 context, gpx_paths, overlay, 0.32, 0.33, raycast=False
             )

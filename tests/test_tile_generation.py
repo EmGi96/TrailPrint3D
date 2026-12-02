@@ -99,6 +99,7 @@ def _tile_context():
     return SimpleNamespace(
         settings=SimpleNamespace(
             singleColorMode=True,
+            extrudedTrail=False,
             elementMode="SINGLECOLORMODE_REMESH",
             size=250,
         ),

@@ -57,6 +57,8 @@ class RunSettings:
     shellWallThickness: float = 2.0
     plateInsertValue: float = 0.0
     pathThickness: float = 1.2
+    extrudedTrail: bool = False
+    trailHeight: float = 0.6
     genType: int = 0
     lockedScale: float | None = None
     smoothTerrainTop: bool = False

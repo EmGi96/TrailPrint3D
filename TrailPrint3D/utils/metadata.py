@@ -15,6 +15,7 @@ def writeMetadata(obj, type="MAP"):
 
     from ..props import (
         any_road_active,  # deferred to avoid circular import at load time
+        extruded_trail_active,
         get_road_active,
         single_extruder_active,
     )
@@ -51,6 +52,8 @@ def writeMetadata(obj, type="MAP"):
         obj["pathThickness"] = round(bpy.context.scene.tp3d.pathThickness,2)
         obj["overwritePathElevation"] = bpy.context.scene.tp3d.overwritePathElevation
         obj["singleColorModeHeight"] = bpy.context.scene.tp3d.singleColorModeHeight
+        obj["trailStyle"] = bpy.context.scene.tp3d.trailStyle
+        obj["trailHeight"] = round(bpy.context.scene.tp3d.trailHeight, 2)
         obj["api"] = bpy.context.scene.tp3d.api
         obj["elevationMode"] = bpy.context.scene.tp3d.elevationMode
         obj["fixedHeightMM"] = bpy.context.scene.tp3d.fixedHeightMM
@@ -242,6 +245,7 @@ def writeMetadata(obj, type="MAP"):
         obj["xTerrainOffset"] = bpy.context.scene.tp3d.xTerrainOffset
         obj["yTerrainOffset"] = bpy.context.scene.tp3d.yTerrainOffset
         obj["singleColorModeTrail"] = single_extruder_active(bpy.context.scene.tp3d)
+        obj["extrudedTrail"] = extruded_trail_active(bpy.context.scene.tp3d)
 
         obj["overwritePathElevation"] = bpy.context.scene.tp3d.overwritePathElevation
 

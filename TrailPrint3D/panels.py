@@ -522,6 +522,15 @@ def _draw_trail_box(layout, props):
 
     col = box.column(align=True)
     col.prop(props, "pathThickness")
+    # Single Extruder Mode and Trail in texture build their own trail.
+    from .props import single_extruder_active, texture_trail_active  # deferred
+
+    style_col = col.column(align=True)
+    style_col.enabled = not single_extruder_active(props) and not texture_trail_active(props)
+    style_col.row(align=True).prop(props, "trailStyle", expand=True)
+    height_row = style_col.row(align=True)
+    height_row.enabled = props.trailStyle == "EXTRUDED"
+    height_row.prop(props, "trailHeight")
     _elem_scm = props.elementMode == "SINGLECOLORMODE_REMESH"
     scm_row = col.row(align=True)
     scm_row.enabled = not _elem_scm

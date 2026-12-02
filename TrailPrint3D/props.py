@@ -480,6 +480,17 @@ def single_extruder_active(tp3d):
     return tp3d.singleColorMode or tp3d.elementMode == "SINGLECOLORMODE_REMESH"
 
 
+def extruded_trail_active(tp3d):
+    """The trail is built as a flat-topped strip standing on the terrain
+    (trailStyle EXTRUDED) instead of a round tube. Single Extruder Mode and
+    Trail in texture both build the trail their own way, so they win."""
+    return (
+        tp3d.trailStyle == "EXTRUDED"
+        and not single_extruder_active(tp3d)
+        and not texture_trail_active(tp3d)
+    )
+
+
 def texture_trail_active(tp3d):
     """Trail in texture is in effect. Single Extruder Mode wins: it builds a
     separate trail piece plus cutout, so the stored checkbox (greyed out in
@@ -845,6 +856,28 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
         default=1.2,
         min=0.1,
         description=_tip("Thickness of the path in mm"),
+    )  # type: ignore
+    trailStyle: EnumProperty(
+        name=_("Trail Style"),
+        items=[
+            ("ROUND", _("Round"), _("The trail is a round tube lying half in the terrain")),
+            (
+                "EXTRUDED",
+                _("Extruded"),
+                _("The trail is a strip standing on the terrain with a level top across its width"),
+            ),
+        ],
+        default="ROUND",
+        description=_tip("Shape of the trail. Single Extruder Mode and Trail in texture build their own trail and ignore this"),
+    )  # type: ignore
+    trailHeight: FloatProperty(
+        name=_("Trail Height (mm)"),
+        default=0.6,
+        min=0.05,
+        max=10.0,
+        description=_tip(
+            "How far the extruded trail rises above the highest terrain point across its width (mm)"
+        ),
     )  # type: ignore
     shapeRotation: IntProperty(
         name=_("Shape Rotation"),

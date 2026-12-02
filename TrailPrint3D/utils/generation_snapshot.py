@@ -67,6 +67,9 @@ _SNAPSHOT_SECTIONS = (
             "pathVertices",
             "singleColorModeTrail",
             "singleColorModeHeight",
+            "trailStyle",
+            "trailHeight",
+            "extrudedTrail",
         ),
     ),
     (

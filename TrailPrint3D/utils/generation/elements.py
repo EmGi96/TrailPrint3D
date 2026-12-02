@@ -867,6 +867,58 @@ def _rg_apply_single_color_mode(
                 _("Failed to process curve projections: {e}").format(e=str(e))
             ) from e
 
+    def _process_extruded_trails(gen: GenerationContext, obj):
+        """trailStyle EXTRUDED: turn every trail curve into a strip standing on
+        the map. Later trails leave out earlier ones' footprint, so crossing
+        trails (alternating TRAIL/YELLOW) don't overlap. Returns the ribbons
+        actually built."""
+        from .. import geometry2d as _g2d
+        from ..mesh_ops import extruded_trail_strip
+
+        ribbons = []
+        surviving = []
+        try:
+            for tcrv in gen.runtime.curveObjs or []:
+                exclude = _g2d.union(ribbons) if ribbons else None
+                result = extruded_trail_strip(
+                    tcrv, obj, gen.settings.trailHeight, exclude=exclude
+                )
+                if result is None:
+                    continue
+                surviving.append(result[0])
+                ribbons.append(result[1])
+            gen.runtime.curveObjs = surviving
+            return ribbons
+        except Exception as e:
+            raise GenerationError(
+                _("Failed to build the extruded trail: {e}").format(e=str(e))
+            ) from e
+
+    def _subtract_extruded_trails_from_buildings(gen, terrain: dict, ribbons):
+        """Buildings stand on the terrain, so they'd poke up through the strip:
+        cut a tall prism of the trail footprint out of them."""
+        from .. import geometry2d as _g2d
+        from ..mesh_ops import _clean_solid_mesh, _extrude_flat_polygon
+
+        if terrain.get("buildings") is None or not ribbons:
+            return
+        verts, faces = [], []
+        for poly in _g2d.iter_polygons(_g2d.union(ribbons)):
+            _extrude_flat_polygon(_g2d, poly, -1e4, 1e4, verts, faces)
+        if not verts:
+            return
+        mesh = bpy.data.meshes.new("TrailBuildingCutter")
+        mesh.from_pydata(verts, [], faces)
+        mesh.update()
+        _clean_solid_mesh(mesh)
+        cutter = bpy.data.objects.new("TrailBuildingCutter", mesh)
+        bpy.context.collection.objects.link(cutter)
+        try:
+            _subtract_trail_from_buildings(gen, [cutter], terrain)
+        finally:
+            bpy.data.objects.remove(cutter, do_unlink=True)
+            bpy.data.meshes.remove(mesh)
+
     def _clip_paint_trail_curves_to_map(gen: GenerationContext, map_obj):
         """Trim each PAINT-mode trail curve's spline points to the map's true
         2D outline, so a path that runs outside the printed shape (common
@@ -1519,9 +1571,23 @@ def _rg_apply_single_color_mode(
         if gen.settings.singleColorMode and gen.runtime.curveObjs:
             trail_thick_ribbons = _process_curve_projections(gen, obj, thickerCurves)
 
+        # Step 1b: Extruded trail -- strips on the map instead of round tubes.
+        # Runs here, after the terrain and its elements are final (water
+        # flattening re-snaps only curves).
+        extruded_ribbons = []
+        if gen.settings.extrudedTrail and gen.runtime.curveObjs:
+            extruded_ribbons = _process_extruded_trails(gen, obj)
+            # Paint-mode roads sit on the terrain and would overlap the strip;
+            # _finalise_roads leaves these out of them. Multi Extruder roads
+            # are cut into the map first, so removing them under the trail
+            # would leave a hole -- the strip overlaps them instead.
+            if gen.settings.elementMode == "PAINT":
+                trail_thick_ribbons.extend(extruded_ribbons)
+
         # Step 2: In PAINT mode, clip trail curves to the map shape and collect
-        # trail ribbons from the (now-clipped) _Trail curves
-        if gen.settings.elementMode == "PAINT":
+        # trail ribbons from the (now-clipped) _Trail curves. The extruded
+        # strips are already clipped to the map and collected above.
+        if gen.settings.elementMode == "PAINT" and not gen.settings.extrudedTrail:
             _clip_paint_trail_curves_to_map(gen, obj)
             paint_ribbons = _collect_paint_trail_ribbons(gen)
             trail_thick_ribbons.extend(paint_ribbons)
@@ -1555,6 +1621,8 @@ def _rg_apply_single_color_mode(
         # Step 6: Subtract trail grooves from buildings
         if thickerCurves:
             _subtract_trail_from_buildings(gen, thickerCurves, terrain)
+        if extruded_ribbons:
+            _subtract_extruded_trails_from_buildings(gen, terrain, extruded_ribbons)
 
         # Step 7: Finalise roads
         if gen.runtime.roadObj is not None:

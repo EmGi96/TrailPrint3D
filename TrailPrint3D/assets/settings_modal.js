@@ -100,6 +100,22 @@ var SETTINGS_MODAL_MAP_FIELDS = [
       title: 'Thickness of the path in mm',
       preview: 'https://trailprint3d.com/images/howto/PathThicknessGif.webp',
       previewCaption: 'Thickness of the trail in mm.' },
+    // Mirrors panels.py's trailStyle/trailHeight rows: only the Normal trail
+    // has a style -- Single Extruder Mode and Paint Trail build their own.
+    { type: 'subsection', title: 'Normal Trail', fields: [
+        { key: 'trailStyle', source: 'SETTINGS_STATE', endpoint: 'update_setting',
+          label: 'Trail Style', type: 'select',
+          title: 'Round: a tube lying half in the terrain. Extruded: a strip standing on the terrain with a level top across its width',
+          // Same order and identifiers as props.py's `trailStyle` EnumProperty.
+          options: [['ROUND', 'Round'], ['EXTRUDED', 'Extruded']],
+          enabledWhen: tp3dTrailIsNormal },
+        { key: 'trailHeight', source: 'SETTINGS_STATE', endpoint: 'update_setting',
+          label: 'Trail Height', type: 'number', step: 0.05, min: 0.05, max: 10, decimals: 2,
+          title: 'How far the extruded trail rises above the highest terrain point across its width (mm)',
+          enabledWhen: function() {
+              return tp3dTrailIsNormal() && MAP_TAB_CONTROL_VALUES.trailStyle === 'EXTRUDED';
+          } }
+    ] },
     { type: 'subsection', title: 'Single Extruder Mode', fields: [
         { key: 'singleColorModeHeight', source: 'SETTINGS_STATE', endpoint: 'update_setting',
           label: 'Trail Height', type: 'number', step: 0.05, min: 0, max: 10,
@@ -223,6 +239,10 @@ function tp3dElementsForceScmTrail() {
 }
 function tp3dTrailIsSingleExtruder() {
     return MAP_TAB_CONTROL_VALUES.singleColorMode === true || tp3dElementsForceScmTrail();
+}
+// Trail Appearance is Normal: neither Single Extruder Mode nor Paint Trail.
+function tp3dTrailIsNormal() {
+    return !tp3dTrailIsSingleExtruder() && MAP_TAB_CONTROL_VALUES.texIncludeTrail !== true;
 }
 
 // "Trail Appearance": Normal / Single Extruder Mode / Paint Trail, writing
