@@ -755,6 +755,7 @@ __COMMON_CSS__
             <button type="button" id="viewBottom" title="Look at the underside">Bottom</button>
             <button type="button" id="viewFit" title="Fit everything in view">Fit</button>
             <button type="button" id="viewRotate" aria-pressed="false" title="Slowly turn the map around its center">Rotate</button>
+            <button type="button" id="viewExplode" aria-pressed="false" title="Lift the parts apart to see each piece -- the lower a part starts, the lower it stays" hidden>Explode</button>
             <button type="button" id="frameToggle" title="Show or hide the puzzle frame" hidden>Hide frame</button>
             <button type="button" id="dimToggle" title="Show or hide the map's width dimension and scale" hidden>Hide label</button>
         </div>
@@ -1360,7 +1361,8 @@ __COMMON_CSS__
                     modelRoot.add(gltf.scene);
                     updateTileLook();
                     updateFrameLook();
-                    const box = modelBox();
+                    updateExplodeLayout();
+                    const box = modelBox();   // parts still together here
                     const empty = box.isEmpty();
                     $('emptyNote').style.display = empty ? 'flex' : 'none';
                     if (!empty) {
@@ -1372,6 +1374,9 @@ __COMMON_CSS__
                         fitSun(box);
                         if (!framedOnce) { frame(VIEW_ANGLED); framedOnce = true; }
                     }
+                    // A reload while apart shows the new parts apart straight away.
+                    applyExplode();
+                    if (!empty && explodeP > 0) fitSun(modelBox());
                     refreshPreviews();
                     resolve();
                 }, undefined, function(err) {
@@ -1399,13 +1404,114 @@ __COMMON_CSS__
             controls.autoRotate = on;
             this.setAttribute('aria-pressed', on ? 'true' : 'false');
         });
+        // ── Explode view ─────────────────────────────────────────────────
+        // Lifts a map made of several parts (Single Extruder colors, trail,
+        // text, ...) apart so each piece can be seen. Parts are ranked by
+        // their lowest Z: the lowest part stays put and each next part slides
+        // up one more step. Every part gets its own step -- parts that start
+        // at the same height are ordered by their top Z, then by name.
+        // Only the 3D view moves; nothing in Blender changes.
+        // While apart, the tool previews (which sit at the real positions)
+        // are hidden and clicks don't place anything; opening a tool puts
+        // the parts back.
+        const EXPLODE_SECONDS = 0.9;
+        const EXPLODE_STAGGER = 0.3;   // share of the slide spent staggering the levels
+        let explodeTarget = 0;         // 0 together, 1 apart
+        let explodeP = 0;              // where the slide is now (linear in time)
+        let explodeLevels = 0;
+        function isExploded() { return explodeTarget > 0 || explodeP > 0; }
+        function explodeEase(t) { return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2; }
+
+        // Each mesh's lift when fully apart (userData.explodeDz, Blender mm)
+        // and its start delay. A textured object comes as two nodes with the
+        // same name; they are one part and move together.
+        function updateExplodeLayout() {
+            const parts = new Map();   // object name -> { low, high } (Blender Z)
+            const meshes = [];
+            modelRoot.traverse(function(o) {
+                if (!o.isMesh) return;
+                o.position.z = 0;
+                if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+                const name = (o.userData && o.userData.name) || o.name;
+                const bb = o.geometry.boundingBox;
+                const p = parts.get(name) || { low: Infinity, high: -Infinity };
+                p.low = Math.min(p.low, bb.min.z);
+                p.high = Math.max(p.high, bb.max.z);
+                parts.set(name, p);
+                meshes.push([o, name]);
+            });
+            // Lowest Z within 0.01 mm counts as equal; ties go by top Z, then name.
+            const mm100 = function(z) { return Math.round(z * 100); };
+            const order = Array.from(parts.keys()).sort(function(a, b) {
+                const pa = parts.get(a), pb = parts.get(b);
+                return (mm100(pa.low) - mm100(pb.low)) || (mm100(pa.high) - mm100(pb.high)) || (a < b ? -1 : a > b ? 1 : 0);
+            });
+            const rankOf = new Map(order.map(function(name, i) { return [name, i]; }));
+            explodeLevels = order.length;
+            const box = modelBox();
+            let step = 0;
+            if (!box.isEmpty()) {
+                const size = box.getSize(new THREE.Vector3());
+                // three Y = Blender Z: one step clears about the model's own
+                // height, but never shrinks to nothing on a flat map.
+                step = Math.max(size.y, Math.max(size.x, size.z) * 0.08, 4);
+            }
+            const top = Math.max(1, order.length - 1);
+            meshes.forEach(function(e) {
+                const rank = rankOf.get(e[1]);
+                e[0].userData.explodeDz = rank * step;
+                e[0].userData.explodeDelay = EXPLODE_STAGGER * rank / top;
+            });
+            const btn = $('viewExplode');
+            btn.hidden = explodeLevels < 2;
+            if (explodeLevels < 2) { explodeTarget = 0; explodeP = 0; }
+            btn.setAttribute('aria-pressed', explodeTarget > 0 ? 'true' : 'false');
+        }
+
+        function applyExplode() {
+            modelRoot.traverse(function(o) {
+                if (!o.isMesh || o.userData.explodeDz === undefined) return;
+                const d = o.userData.explodeDelay || 0;
+                const local = Math.min(1, Math.max(0, (explodeP - d) / (1 - EXPLODE_STAGGER)));
+                o.position.z = o.userData.explodeDz * explodeEase(local);
+            });
+            const together = !isExploded();
+            overlayRoot.visible = together;
+            placementRoot.visible = together;
+            guideRoot.visible = together;
+            thresholdRoot.visible = together;
+        }
+
+        // Called every frame: moves explodeP toward the target.
+        function stepExplode(dt) {
+            if (explodeP === explodeTarget) return;
+            const dir = explodeTarget > explodeP ? 1 : -1;
+            explodeP = Math.min(1, Math.max(0, explodeP + dir * dt / EXPLODE_SECONDS));
+            applyExplode();
+            // The sun's shadow box follows the model once it has settled.
+            if (explodeP === explodeTarget) {
+                const box = modelBox();
+                if (!box.isEmpty()) fitSun(box);
+            }
+        }
+
+        function setExploded(on) {
+            if (explodeLevels < 2) on = false;
+            explodeTarget = on ? 1 : 0;
+            $('viewExplode').setAttribute('aria-pressed', on ? 'true' : 'false');
+            if (on) renderer.domElement.style.cursor = '';
+        }
+        $('viewExplode').addEventListener('click', function() { setExploded(explodeTarget === 0); });
+
         const clock = new THREE.Clock();
 
         function animate() {
             requestAnimationFrame(animate);
             // Seconds since the last frame, so the speed doesn't depend on the
             // screen's refresh rate; capped so a backgrounded tab doesn't jump.
-            controls.update(Math.min(clock.getDelta(), 0.1));
+            const dt = Math.min(clock.getDelta(), 0.1);
+            stepExplode(dt);
+            controls.update(dt);
             // The ground grid would sit between the camera and the underside.
             const fromBelow = viewingBottom();
             if (grid) grid.visible = !fromBelow;
@@ -1793,6 +1899,8 @@ __COMMON_CSS__
 
         function setOpenTool(name) {
             openTool = name;
+            // Tools place things at the parts' real positions.
+            if (name) setExploded(false);
             if (name !== 'snow') clearThresholdPlane();
             if (name === 'dovetails') autoSelectDovetailSides();
             // Text / SVG / heightmap show up straight away, on the center of
@@ -3720,7 +3828,7 @@ __COMMON_CSS__
         let downAt = null;
         renderer.domElement.addEventListener('pointerdown', function(ev) {
             downAt = [ev.clientX, ev.clientY];
-            if (ev.button !== 0) return;
+            if (ev.button !== 0 || isExploded()) return;
             const key = PLACEMENT_TOOLS[openTool];
             if (!key || !placementRoot.children.length) return;
             setPointer(ev);
@@ -3736,6 +3844,7 @@ __COMMON_CSS__
                 movePlacement(dragging, ev.shiftKey);
                 return;
             }
+            if (isExploded()) return;
             let cursor = '';
             if (PLACEMENT_TOOLS[openTool] && raycaster.intersectObjects(placementRoot.children, false).length) cursor = 'move';
             else if (openTool === 'dovetails' || openTool === 'backplate_text') {
@@ -3761,6 +3870,8 @@ __COMMON_CSS__
                 return;
             }
             if (!downAt || Math.hypot(ev.clientX - downAt[0], ev.clientY - downAt[1]) > 5 || ev.button !== 0) return;
+            // Apart, the tool previews are hidden -- nothing to place or pick.
+            if (isExploded()) return;
             setPointer(ev);
             const key = PLACEMENT_TOOLS[openTool];
             if (key) {
