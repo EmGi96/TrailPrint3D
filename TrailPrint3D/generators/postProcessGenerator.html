@@ -61,6 +61,9 @@ __COMMON_CSS__
         .tool-head svg { flex-shrink: 0; color: var(--text-secondary); }
         .tool.open .tool-head svg { color: var(--focus); }
         .tool-head .tool-title { flex: 1; }
+        /* A tool these maps can't take (Contour Lines / Trees / Snow on Single or Multi Extruder maps). */
+        .tool.unavailable .tool-head { opacity: 0.45; cursor: not-allowed; }
+        .tool.unavailable .tool-head:hover { background: none; }
         .tool-badge { font-size: 10px; font-weight: 600; padding: 1px 7px; border-radius: 9px; background: var(--surface-raised);
             color: var(--text-secondary); white-space: nowrap; }
         .tool-badge.done { background: rgba(139,200,155,0.16); color: var(--success); }
@@ -1358,7 +1361,7 @@ __COMMON_CSS__
             updateSummary();
             updateBottomMarkUI();
             updateTreesUI();
-            document.querySelector('[data-apply="snow"]').disabled = !info.maps.some(function(m) { return !m.snow && tileEnabled(m.name); });
+            document.querySelector('[data-apply="snow"]').disabled = !info.maps.some(function(m) { return !m.snow && !m.recessReason && tileEnabled(m.name); });
             updateBackplateUI();
             if (openTool === 'dovetails') autoSelectDovetailSides();
             updateBackplateTextUI();
@@ -1916,11 +1919,12 @@ __COMMON_CSS__
                     || (b.dataset.apply === 'heightmap' && !heightmapAvailable);
             });
             updateBadges();
+            updateRecessGate();
             updateColorHeightUI();
             updateContourUI();
             updateBottomMarkUI();
             updateTreesUI();
-            document.querySelector('[data-apply="snow"]').disabled = !info.maps.some(function(m) { return !m.snow && tileEnabled(m.name); });
+            document.querySelector('[data-apply="snow"]').disabled = !info.maps.some(function(m) { return !m.snow && !m.recessReason && tileEnabled(m.name); });
             updateDovetailUI();
             updateBackplateUI();
             updateBackplateTextUI();
@@ -1966,6 +1970,7 @@ __COMMON_CSS__
                 return;
             }
             head.addEventListener('click', function() {
+                if (tool.classList.contains('unavailable')) return;
                 setOpenTool(openTool === tool.dataset.tool ? null : tool.dataset.tool);
             });
         });
@@ -2477,6 +2482,26 @@ __COMMON_CSS__
                 mode: chMode,
                 tolerance: num('ch_tolerance', 0.2), thickness: num('ch_thickness', 1),
             };
+        }
+
+        // ── Single / Multi Extruder maps ───────────────────────────────
+        // Their elements sit as pieces in recesses cut into the map, so
+        // Contour Lines, Trees and Snow don't fit them: greyed out when every map
+        // shown was generated that way (post_process.recess_elements_reason).
+        const RECESS_GATED_TOOLS = ['contour_lines', 'trees', 'snow'];
+        function updateRecessGate() {
+            const maps = info.maps;
+            const blocked = maps.length > 0 && maps.every(function(m) { return m.recessReason; });
+            const reason = blocked ? maps[0].recessReason : '';
+            RECESS_GATED_TOOLS.forEach(function(name) {
+                const tool = document.querySelector('.tool[data-tool="' + name + '"]');
+                tool.classList.toggle('unavailable', blocked);
+                const head = tool.querySelector('.tool-head');
+                head.title = reason;
+                head.setAttribute('aria-disabled', blocked ? 'true' : 'false');
+                if (blocked) document.querySelector('[data-apply="' + name + '"]').disabled = true;
+                if (blocked && openTool === name) setOpenTool(null);
+            });
         }
 
         // ── Contour Lines ──────────────────────────────────────────────

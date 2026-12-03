@@ -1628,6 +1628,9 @@ def map_info(context, map_obj, companions, index):
         # this map (too small a scale, no forest, already planted) or None.
         "groundMmPerMeter": ground_mm_per_meter(map_obj),
         "treesReason": trees_ineligible_reason(map_obj, companions),
+        # Elements built in Single / Multi Extruder Mode: the page greys out
+        # Contour Lines, Trees and Snow (recess_elements_reason), else None.
+        "recessReason": recess_elements_reason(map_obj),
         # Too large a map for trees (they'd be too small to see): the page
         # says so once for the whole map instead of per tile.
         "treesTooSmall": bool(ground_mm_per_meter(map_obj) is not None
@@ -2222,6 +2225,10 @@ class PostProcessSession:
         tp3d.cl_offset = float(params.get("offset", tp3d.cl_offset))
         valid = []
         for obj in maps:
+            recess = recess_elements_reason(obj)
+            if recess:
+                messages.append({"level": "WARNING", "text": f"{obj.name}: {recess}"})
+                continue
             _d, _o, ok = get_effective_cl_values(
                 obj, tp3d.cl_distance, tp3d.cl_offset, tp3d.cl_thickness, tp3d.cl_useRealMeters
             )
@@ -2891,6 +2898,10 @@ class PostProcessSession:
                 messages.append({"level": "WARNING", "text": _rpt(
                     "{name}: already has snow -- undo it to make it again.").format(name=map_obj.name)})
                 continue
+            recess = recess_elements_reason(map_obj)
+            if recess:
+                messages.append({"level": "WARNING", "text": f"{map_obj.name}: {recess}"})
+                continue
             state = operators._paint_texture_state(map_obj.data)
             if state == "incomplete":
                 messages.append({"level": "ERROR", "text": _rpt(
@@ -2923,6 +2934,11 @@ class PostProcessSession:
             entry = {"map": map_obj.name, "triangles": [], "faces": 0, "percent": 0.0}
             if map_obj.get(SNOW_PROP):
                 entry["problem"] = _rpt("Already has snow")
+                result.append(entry)
+                continue
+            recess = recess_elements_reason(map_obj)
+            if recess:
+                entry["problem"] = recess
                 result.append(entry)
                 continue
             surface = self._snow_surface(context, map_obj)
@@ -3353,6 +3369,9 @@ def trees_ineligible_reason(map_obj, companions):
         ).format(scale=_scale_text(mm_per_meter), limit=_scale_text(TREE_MIN_MM_PER_M))
     if map_obj.get(TREES_PROP):
         return _rpt("Already has trees")
+    recess = recess_elements_reason(map_obj)
+    if recess:
+        return recess
     try:
         if forest_source(map_obj, companions, check_only=True) is None:
             return _rpt("No forest on this map")
@@ -3407,6 +3426,22 @@ def _world_triangles(objects, depsgraph):
 
 # Element modes whose pieces sit in recesses cut into the map.
 _RECESS_FILL_MODES = {"SINGLECOLORMODE_REMESH", "MULTI_EXTRUDER"}
+
+
+def recess_elements_reason(map_obj):
+    """Why Contour Lines, Trees and Snow can't go on *map_obj* because its elements
+    were built in Single / Multi Extruder Mode (pieces in recesses cut into
+    the map), or None. An older map without a recorded run: elements on."""
+    from .utils.metadata import read_generation_notes
+
+    if not bool(read_generation_notes(map_obj).get("elementsOn", True)):
+        return None
+    mode = map_obj.get("elementMode")
+    if mode == "SINGLECOLORMODE_REMESH":
+        return _rpt("Not for maps generated in Single Extruder Mode")
+    if mode == "MULTI_EXTRUDER":
+        return _rpt("Not for maps generated in Multi Extruder Mode")
+    return None
 _ELEMENT_KINDS = {"CITY", "WATER", "FOREST", "GLACIER", "FARMLAND", "SCREE", "GREENSPACE", "ROADS"}
 
 
