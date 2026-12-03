@@ -702,6 +702,62 @@ _BACKPLATE_SETTINGS = {
 }
 
 
+def _box_piece(name, kind, x0, x1, y0, y1, top, **props):
+    bm = bmesh.new()
+    bmesh.ops.create_cube(bm, size=1.0)
+    for v in bm.verts:
+        v.co.x = x0 if v.co.x < 0 else x1
+        v.co.y = y0 if v.co.y < 0 else y1
+        v.co.z = 0.5 if v.co.z < 0 else top
+    mesh = bpy.data.meshes.new(name)
+    bm.to_mesh(mesh)
+    bm.free()
+    obj = bpy.data.objects.new(name, mesh)
+    bpy.context.scene.collection.objects.link(obj)
+    obj["Object type"] = kind
+    for key, value in props.items():
+        obj[key] = value
+    return obj
+
+
+def test_shell_wall_follows_element_pieces_not_their_recesses():
+    if not temp.PREMIUMVERSION:
+        return  # the Shell is a Premium backplate
+    m = _backplate_map()   # x -20..80, y -30..70; terrain about 3 mm high at the edges
+    # A Single Extruder element piece at the +X edge, standing in for one
+    # filling a recess there; its top is the printed surface. A building at
+    # the -X edge stands on the map and must not raise the wall.
+    _box_piece("EdgeForest", "FOREST", 72.0, 80.0, 15.0, 25.0, 9.0, elementMode="SINGLECOLORMODE_REMESH")
+    _box_piece("EdgeHouse", "BUILDINGS", -20.0, -12.0, 15.0, 25.0, 9.0, elementMode="SINGLECOLORMODE_REMESH")
+    # Its neighbour, with the tolerance gap two pieces leave between them
+    # (2 x 0.12 mm): the wall must not dip into it.
+    _box_piece("EdgeScree", "SCREE", 72.0, 80.0, 25.24, 35.0, 9.0, elementMode="SINGLECOLORMODE_REMESH")
+    m["toleranceElements"] = 0.12
+    assert post_process._fills_map_recess(bpy.data.objects["EdgeForest"])
+    assert not post_process._fills_map_recess(bpy.data.objects["EdgeHouse"])
+    session = _session([m])
+    result = session.apply(bpy.context, "backplate", {
+        "plateMode": "SHELL", "textLayout": "NONE", "settings": _BACKPLATE_SETTINGS})
+    assert result["messages"][0]["level"] == "INFO", _messages_text(result)
+    shell = next(o for o in bpy.context.scene.objects if o.get("Object type") == "SHELL")
+    pts = [shell.matrix_world @ v.co for v in shell.data.vertices]
+
+    def wall_top(on_side):
+        return max(p.z for p in pts if on_side(p.x) and 17.0 < p.y < 23.0)
+
+    forest_side = wall_top(lambda x: x > 80.0)
+    house_side = wall_top(lambda x: x < -20.0)
+    # The whole shell sits `tolerance` higher than the map it holds.
+    map_lift = bpy.data.objects["PlateMap"].location.z + bpy.context.scene.tp3d.tolerance
+    assert abs(forest_side - (9.0 + map_lift)) < 0.05, (forest_side, map_lift)
+    assert forest_side - house_side > 5.0, (forest_side, house_side)
+    # (the wall's top ring: the floor and underside lie below the map)
+    gap_points = [p for p in pts if p.x > 80.0 and 24.5 < p.y < 26.0 and p.z > map_lift + 1.0]
+    assert any(25.0 < p.y < 25.24 for p in gap_points), "no wall point over the gap"
+    assert min(p.z for p in gap_points) > 9.0 + map_lift - 0.05, sorted((round(p.y, 2), round(p.z, 2)) for p in gap_points)
+    session.dispose()
+
+
 def test_backplate_solid_plate_apply_and_undo():
     m = _backplate_map()
     trail_name = _element("PlateTrail", m).name

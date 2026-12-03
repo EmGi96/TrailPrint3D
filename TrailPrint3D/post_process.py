@@ -2505,8 +2505,11 @@ class PostProcessSession:
             ),
             runtime=SimpleNamespace(
                 mapObject=map_obj, curveObjs=None, roadObj=None, elements=None,
-                # No pre-element terrain snapshot here: a Shell reads the map as it is.
-                shellHeightBVH=None, textObj=None, plateObj=None, shellObj=None,
+                # The elements' recesses are already cut: a Shell's wall
+                # follows the map with its recess-filling pieces instead.
+                shellHeightBVH=(shell_surface_bvh(context, map_obj, riders)
+                                if plate_mode == "SHELL" else None),
+                textObj=None, plateObj=None, shellObj=None,
             ),
         )
         _select_only(context, [map_obj])
@@ -3400,6 +3403,76 @@ def _world_triangles(objects, depsgraph):
         return None
     return (np.concatenate(cos), np.concatenate(tris), np.concatenate(loops),
             np.concatenate(mats), uvs[0] if uvs else None)
+
+
+# Element modes whose pieces sit in recesses cut into the map.
+_RECESS_FILL_MODES = {"SINGLECOLORMODE_REMESH", "MULTI_EXTRUDER"}
+_ELEMENT_KINDS = {"CITY", "WATER", "FOREST", "GLACIER", "FARMLAND", "SCREE", "GREENSPACE", "ROADS"}
+
+
+def _fills_map_recess(obj) -> bool:
+    """Whether *obj* is a piece seated in a recess cut into its map --
+    Single / Multi Extruder Mode elements, a Single Extruder trail (not
+    an extruded one, which stands above the ground), Color by Height's
+    split pieces -- so its top is the map's printed surface there."""
+    from .utils.osm.extras import EXTRA_KIND_NAMES
+
+    if obj.type != "MESH":
+        return False
+    if obj.get("IsMountainPiece"):
+        return True
+    kind = obj.get("Object type")
+    if kind == "TRAIL":
+        return bool(obj.get("singleColorModeTrail")) and not obj.get("extrudedTrail")
+    if kind in _ELEMENT_KINDS or kind in EXTRA_KIND_NAMES:
+        return obj.get("elementMode") in _RECESS_FILL_MODES
+    return False
+
+
+def shell_surface_bvh(context, map_obj, riders):
+    """A world-space BVH of *map_obj*'s printed top -- the map with the
+    pieces filling its recesses (_fills_map_recess) -- for a Shell built
+    after those recesses were cut (utils_pe.build_map_shell's height_bvh):
+    its wall then follows the surface, not dips into every recess that
+    reaches the border. None when nothing fills a recess (the map alone is
+    its surface)."""
+    fills = [o for o in riders if _fills_map_recess(o)]
+    if not fills:
+        return None
+    data = _world_triangles([map_obj] + fills, context.evaluated_depsgraph_get())
+    if data is None:
+        return None
+    # Each piece is smaller than its recess by the element tolerance, all
+    # round: a thin gap (two of them between neighbouring pieces) that a
+    # single ray could fall into and pull the wall down in a spike.
+    tolerance = float(map_obj.get("toleranceElements", context.scene.tp3d.toleranceElements) or 0.0)
+    return _HighestNearby(_bvh(data), max(0.3, 3.0 * tolerance))
+
+
+class _HighestNearby:
+    """A BVH whose ray_cast answers with the highest hit within *radius*
+    (mm, horizontally) of the ray -- what the Shell's wall reads, so it
+    bridges the tolerance gaps around element pieces instead of dipping
+    into them. Same call and return as BVHTree.ray_cast (downward rays)."""
+
+    _RINGS = (0.5, 1.0)
+    _DIRECTIONS = 8
+
+    def __init__(self, bvh, radius):
+        self.bvh = bvh
+        self.offsets = [(0.0, 0.0)] + [
+            (r * radius * math.cos(2 * math.pi * k / self._DIRECTIONS),
+             r * radius * math.sin(2 * math.pi * k / self._DIRECTIONS))
+            for r in self._RINGS for k in range(self._DIRECTIONS)
+        ]
+
+    def ray_cast(self, origin, direction):
+        best = (None, None, None, None)
+        for dx, dy in self.offsets:
+            hit = self.bvh.ray_cast(Vector((origin.x + dx, origin.y + dy, origin.z)), direction)
+            if hit[0] is not None and (best[0] is None or hit[0].z > best[0].z):
+                best = hit
+        return best
 
 
 def _bvh(data):

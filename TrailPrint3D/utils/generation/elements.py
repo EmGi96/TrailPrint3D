@@ -183,6 +183,9 @@ def _rg_create_text_and_overlays(gen: GenerationContext):
             gen.settings.tolerance,
             wall=gen.settings.shellWallThickness,
             bottom_wall=gen.settings.plateThickness,
+            # The surface to follow when the map's element recesses are
+            # already cut (post_process.shell_surface_bvh); None: the map.
+            height_bvh=getattr(gen.runtime, "shellHeightBVH", None),
         )
         if shellobj is not None:
             shellobj.data.materials.clear()
