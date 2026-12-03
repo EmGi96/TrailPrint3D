@@ -247,6 +247,63 @@ def test_info_and_glb():
     assert pos["count"] % 3 == 0 and pos["max"][2] > 14
 
 
+def test_satellite_references_are_debug_viewer_only_and_side_by_side():
+    from TrailPrint3D.utils.satellite import DEBUG_RAW_PLANE_NAME, SATELLITE_PLANE_NAME
+
+    map_obj = _terrain_map("TileA", size=100)
+    bpy.ops.mesh.primitive_plane_add(size=100, location=(0, 0, 20))
+    landcover = bpy.context.object
+    landcover.name = SATELLITE_PLANE_NAME
+    bpy.ops.mesh.primitive_plane_add(size=100, location=(105, 0, 20))
+    photo = bpy.context.object
+    photo.name = DEBUG_RAW_PLANE_NAME
+
+    assert post_process._satellite_preview_parts(bpy.context, [map_obj], False) == []
+    parts = post_process._satellite_preview_parts(bpy.context, [map_obj], True)
+    assert {obj.name for obj, _extras in parts} == {landcover.name, photo.name}
+    offsets = {obj.name: extras["_previewOffsetX"] for obj, extras in parts}
+    assert offsets[landcover.name] == 105.0
+    assert offsets[photo.name] == -210.0
+    for _obj, extras in parts:
+        assert extras["role"] == "satellite_reference"
+    assert landcover.location.x == 0 and photo.location.x == 105
+
+
+def test_glb_embeds_emission_texture_and_preview_offset():
+    import numpy as np
+
+    bpy.ops.mesh.primitive_plane_add(size=10)
+    obj = bpy.context.object
+    image = bpy.data.images.new("SatellitePreview", width=2, height=2)
+    image.pixels.foreach_set(np.array([1.0, 0.0, 0.0, 1.0] * 4, dtype=np.float32))
+    uv = obj.data.uv_layers.new(name="UVMap")
+    for loop in uv.data:
+        loop.uv = (0.25, 0.25)
+    material = bpy.data.materials.new("SatelliteEmission")
+    material.use_nodes = True
+    material.node_tree.nodes.clear()
+    output = material.node_tree.nodes.new("ShaderNodeOutputMaterial")
+    emission = material.node_tree.nodes.new("ShaderNodeEmission")
+    texture = material.node_tree.nodes.new("ShaderNodeTexImage")
+    texture.image = image
+    material.node_tree.links.new(texture.outputs["Color"], emission.inputs["Color"])
+    material.node_tree.links.new(emission.outputs["Emission"], output.inputs["Surface"])
+    obj.data.materials.append(material)
+
+    path = os.path.join(_TMP.name, "satellite-preview.glb")
+    post_process.write_scene_glb(
+        path, [(obj, {"role": "satellite_reference", "_previewOffsetX": 25.0})],
+        bpy.context.evaluated_depsgraph_get(),
+    )
+    gltf, _binary = _read_glb(path)
+    assert len(gltf["images"]) == 1
+    node = gltf["nodes"][0]
+    assert node["extras"]["role"] == "satellite_reference"
+    assert "_previewOffsetX" not in node["extras"]
+    position = gltf["accessors"][gltf["meshes"][0]["primitives"][0]["attributes"]["POSITION"]]
+    assert position["min"][0] == 20.0 and position["max"][0] == 30.0
+
+
 def _paint_textured_map(pixels, width, uv_of_loop):
     """TileA with a width x 1 paint texture of *pixels* (RGBA floats) and
     each loop's UV from *uv_of_loop(i)*."""
@@ -2159,15 +2216,20 @@ def test_trees_placed_by_hand():
     assert any(x > 15.0 for x in xs) and max(xs) < 25.0, max(xs)
 
 
-def test_trees_refused_where_they_would_be_too_small():
-    assert _session([_tree_map(scale_mm_per_km=20.0)]).info(bpy.context)["maps"][0]["treesReason"] is None  # 1:50,000
-    m = _tree_map("TreeMapFar", scale_mm_per_km=10.0)  # 1:100,000
+def test_trees_planted_with_thin_crown_warning():
+    m = _tree_map("TreeMapThin", scale_mm_per_km=20.0)  # 1:50,000; 8 m crowns are under 0.8 mm
     session = _session([m])
-    reason = session.info(bpy.context)["maps"][0]["treesReason"]
-    assert reason and "too small" in reason, reason
-    result = session.handle(bpy.context, {"kind": "apply", "action": "trees", "params": {}})
-    assert not _trees_of(m)
-    assert "Trees applied" not in _messages_text(result)
+    assert session.info(bpy.context)["maps"][0]["treesReason"] is None
+    params = {"size": 8, "spacing": 12, "shape": "mixed"}
+    preview = session.handle(bpy.context, {"kind": "preview", "action": "trees", "params": params})["preview"]
+    assert preview["trees"][0]["count"] > 0
+    result = session.handle(bpy.context, {"kind": "apply", "action": "trees", "params": params})
+    assert _trees_of(m)
+    assert "Trees may be too thin for printing" in _messages_text(result)
+    assert any(message["level"] == "WARNING"
+               and message["text"] == "Trees may be too thin for printing"
+               for message in result["messages"])
+    assert "Planted " in _messages_text(result)
 
 
 def test_trees_refused_without_forest():
