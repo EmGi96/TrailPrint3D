@@ -239,6 +239,23 @@ __COMMON_CSS__
         .note.warn { color: var(--warning); }
         .note.error { color: var(--danger); }
         .note:empty { display: none; }
+        /* A read-only size summary (Pin): equal cells, small label over value. */
+        .size-strip { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr);
+            border: 1px solid var(--border); border-radius: 6px; background: var(--surface-field); overflow: hidden; }
+        .size-cell { padding: 6px 8px; display: flex; flex-direction: column; gap: 3px; min-width: 0; cursor: text; }
+        .size-cell-wide { grid-column: span 2; }
+        .size-cell + .size-cell { border-left: 1px solid var(--border); }
+        .size-cell:focus-within { background: rgba(255, 255, 255, 0.04); }
+        .size-cell > span:first-child { font-size: 10px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); }
+        .size-val { display: flex; align-items: baseline; gap: 3px; min-width: 0; }
+        .size-val i { font-style: normal; font-size: 11px; color: var(--text-muted); flex-shrink: 0; }
+        /* Values typed in place: no box of their own, an underline on hover / focus. */
+        .size-val input[type=number] { width: 100%; min-width: 0; flex: 1 1 0; padding: 0 0 1px; background: transparent; border: 0;
+            border-bottom: 1px solid transparent; border-radius: 0; color: var(--text-primary); font: inherit; font-size: 12.5px;
+            font-weight: 600; font-variant-numeric: tabular-nums; outline: none; -moz-appearance: textfield; }
+        .size-val input[type=number]::-webkit-inner-spin-button, .size-val input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+        .size-val input[type=number]:hover { border-bottom-color: var(--border); }
+        .size-val input[type=number]:focus { border-bottom-color: var(--accent); }
         .apply-btn { padding: 9px 14px; background: var(--send-action); color: #fff; border: none; border-radius: 4px;
             cursor: pointer; font: inherit; font-size: 13px; font-weight: 600; }
         .apply-btn:hover:not(:disabled) { background: var(--send-action-hover); filter: brightness(1.1); }
@@ -687,6 +704,35 @@ __COMMON_CSS__
                 </div>
             </section>
 
+            <!-- Pin -->
+            <section class="tool" data-tool="pin">
+                <button class="tool-head" type="button">
+                    <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M6 3h8l-3 12h-2z"/><path d="M3 17h14"/></svg>
+                    <span class="tool-title">Pin</span><span class="tool-badge" id="badge_pin"></span>
+                </button>
+                <div class="tool-body">
+                    <div class="field-row"><span>Style</span>
+                        <div class="seg seg-narrow" id="pn_style">
+                            <button type="button" class="element-mode-btn active" data-style="cone" title="The sidebar's cone pin">Pin</button>
+                            <button type="button" class="element-mode-btn" data-style="flag" title="A pole with a triangular flag on top — turn it with Rotation">Flag</button>
+                        </div>
+                    </div>
+                    <label class="field-row clickable-label" title="Also cut a matching socket into the map and its elements, so the printed pin can be pushed in afterwards"><span>Cut a socket for the pin</span><input type="checkbox" id="pn_cutout"></label>
+                    <div class="field-row" id="pn_clearance_row" hidden><label for="pn_clearance" title="Extra size added to the socket so the printed pin fits">Clearance (mm)</label><input type="number" id="pn_clearance" min="0" max="2" step="0.05" value="0.2"></div>
+                    <div class="placement" data-for="pn"></div>
+                    <div class="size-strip" id="pn_sizes_cone" role="group" aria-label="Pin size">
+                        <label class="size-cell"><span>Height</span><span class="size-val"><input type="number" class="pn-size" id="pn_cone_height" min="2" max="100" step="0.5" value="4" aria-label="Pin height in mm"><i>mm</i></span></label>
+                        <label class="size-cell"><span>Top Ø</span><span class="size-val"><input type="number" class="pn-size" id="pn_cone_diameter" min="0.4" max="50" step="0.1" value="1.6" aria-label="Pin top diameter in mm"><i>mm</i></span></label>
+                    </div>
+                    <div class="size-strip" id="pn_sizes_flag" role="group" aria-label="Flag size" hidden>
+                        <label class="size-cell"><span>Height</span><span class="size-val"><input type="number" class="pn-size" id="pn_flag_height" min="2" max="100" step="0.5" value="12" aria-label="Flag pole height in mm"><i>mm</i></span></label>
+                        <div class="size-cell size-cell-wide"><span>Flag</span><span class="size-val"><input type="number" class="pn-size" id="pn_flag_length" min="0.4" max="100" step="0.5" value="6" aria-label="Flag width in mm, from the pole's center" title="Width, from the pole's center"><i>×</i><input type="number" class="pn-size" id="pn_flag_flag_height" min="0.4" max="100" step="0.5" value="4" aria-label="Flag height in mm" title="Height"><i>mm</i></span></div>
+                        <label class="size-cell"><span>Pole Ø</span><span class="size-val"><input type="number" class="pn-size" id="pn_pole_diameter" min="0.4" max="20" step="0.1" value="1.2" aria-label="Pole diameter in mm"><i>mm</i></span></label>
+                    </div>
+                    <button type="button" class="apply-btn" data-apply="pin">Apply Pin</button>
+                </div>
+            </section>
+
             <!-- 2D Heightmap -->
             <section class="tool" data-tool="heightmap">
                 <button class="tool-head" type="button">
@@ -773,9 +819,9 @@ __COMMON_CSS__
             <span class="help-icon" tabindex="0" aria-label="3D view help">?</span>
             <div class="help-tip" role="tooltip">
                 <div><b>Rotate:</b> drag with the left mouse button. <b>Pan:</b> right button. <b>Zoom:</b> mouse wheel.</div>
-                <div><b>Text, SVG, Heightmap:</b> click on the map to place, drag the preview to move it. For exact placement, type the X/Y position (mm from the map center, marked by the blue cross).</div>
+                <div><b>Text, SVG, Heightmap, Pin:</b> click on the map to place, drag the preview to move it. For exact placement, type the X/Y position (mm from the map center, marked by the blue cross).</div>
                 <div><b>Dovetails:</b> click the balls on the tile edges to switch a side on or off.</div>
-                <div><b>Multi-tile:</b> click a tile to switch it off — it turns grey and nothing you apply changes it. Click it again to switch it back on. (Not while Text, SVG or Heightmap is open: there a click places.)</div>
+                <div><b>Multi-tile:</b> click a tile to switch it off — it turns grey and nothing you apply changes it. Click it again to switch it back on. (Not while Text, SVG, Heightmap or Pin is open: there a click places.)</div>
                 <div>Every <b>Apply</b> changes the map in Blender right away — <b>Undo</b> takes back the last steps.</div>
             </div>
         </div>
@@ -1454,16 +1500,26 @@ __COMMON_CSS__
         function explodeEase(t) { return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2; }
 
         // Each mesh's lift when fully apart (userData.explodeDz, Blender mm)
-        // and its start delay. A textured object comes as two nodes with the
-        // same name; they are one part and move together.
+        // and its start delay. Only what is printed apart gets a level of its
+        // own: everything printed with the map (ExportGroup 1 -- elements, a
+        // pin without a socket...) moves with it as one block, the plate
+        // (ExportGroup 2) is one block, and each part printed on its own
+        // (ExportGroup 0, or none recorded) is lifted by itself. A textured
+        // object comes as two nodes with the same name; they move together.
+        function explodeUnit(o) {
+            const d = o.userData || {};
+            if (d.exportGroup === 1 || d.role === 'map') return '\u0000with-map';
+            if (d.exportGroup === 2) return '\u0000plate';
+            return d.name || o.name;
+        }
         function updateExplodeLayout() {
-            const parts = new Map();   // object name -> { low, high } (Blender Z)
+            const parts = new Map();   // unit -> { low, high } (Blender Z)
             const meshes = [];
             modelRoot.traverse(function(o) {
                 if (!o.isMesh) return;
                 o.position.z = 0;
                 if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
-                const name = (o.userData && o.userData.name) || o.name;
+                const name = explodeUnit(o);
                 const bb = o.geometry.boundingBox;
                 const p = parts.get(name) || { low: Infinity, high: -Infinity };
                 p.low = Math.min(p.low, bb.min.z);
@@ -1491,7 +1547,8 @@ __COMMON_CSS__
             meshes.forEach(function(e) {
                 const rank = rankOf.get(e[1]);
                 e[0].userData.explodeDz = rank * step;
-                e[0].userData.explodeDelay = EXPLODE_STAGGER * rank / top;
+                // The highest-bound part sets off first, the ones below follow.
+                e[0].userData.explodeDelay = EXPLODE_STAGGER * (top - rank) / top;
             });
             const btn = $('viewExplode');
             btn.hidden = explodeLevels < 2;
@@ -1845,7 +1902,7 @@ __COMMON_CSS__
             // Open already (restored, or tiles switched): the shared edges of
             // the tiles that are on now.
             if (openTool === 'dovetails') autoSelectDovetailSides();
-            ['tx', 'sv', 'hm'].forEach(function(k) {
+            ['tx', 'sv', 'hm', 'pn'].forEach(function(k) {
                 const pl = placements[k];
                 if (!n || (pl.map && info.maps.some(function(m) { return m.name === pl.map; }))) return;
                 // Its map is gone (another map is shown now): start over on this one.
@@ -1892,7 +1949,7 @@ __COMMON_CSS__
         }
 
         // ══ Tool cards ════════════════════════════════════════════════════
-        const PLACEMENT_TOOLS = { text: 'tx', svg: 'sv', heightmap: 'hm' };
+        const PLACEMENT_TOOLS = { text: 'tx', svg: 'sv', heightmap: 'hm', pin: 'pn' };
         // Each card's settings, kept by reference: they move into the
         // floating #toolPanel while open and back into the card after.
         const toolBodies = new Map();
@@ -3560,7 +3617,10 @@ __COMMON_CSS__
             tx: { x: null, y: null, map: null, bottom: false, op: 'paint', color: '#ffffff', rotation: 0, placed: false, shape: null },
             sv: { x: null, y: null, map: null, bottom: false, op: 'paint', color: '#ffffff', rotation: 0, placed: false, shape: null, scale: 1, path: '', name: '' },
             hm: { x: null, y: null, map: null, bottom: true, op: 'paint', color: '#ffffff', rotation: 0, placed: false, shape: null, path: '', name: '' },
+            // The pin needs no shape from Blender: its cone is always the same.
+            pn: { x: null, y: null, map: null, bottom: false, op: 'paint', color: '#ffffff', rotation: 0, placed: false, shape: null, style: 'cone' },
         };
+        const PLACEMENT_KEYS = ['tx', 'sv', 'hm', 'pn'];
         document.querySelectorAll('.placement').forEach(function(slot) {
             const key = slot.dataset.for;
             slot.appendChild($('placementTpl').content.cloneNode(true));
@@ -3569,6 +3629,12 @@ __COMMON_CSS__
                 // The heightmap always goes on the underside.
                 slot.querySelector('.pl-side').closest('.field-row').hidden = true;
                 slot.querySelector('.pl-type-wrap').hidden = true;
+            } else if (key === 'pn') {
+                // Always on top, no type to choose; rotation only turns the
+                // flag (syncPlacementControls shows it for that).
+                slot.querySelector('.pl-side').closest('.field-row').hidden = true;
+                slot.querySelector('.pl-type-wrap').hidden = true;
+                slot.querySelector('.pl-where').hidden = true;
             }
             slot.querySelectorAll('.pl-side .element-mode-btn').forEach(function(b) {
                 b.addEventListener('click', function() {
@@ -3657,28 +3723,37 @@ __COMMON_CSS__
             // bottom-side shapes, always cut in) would change the pieces.
             const puzzle = key !== 'hm' && isPuzzle();
             if (puzzle) { pl.op = 'paint'; pl.bottom = false; }
-            slot.querySelector('.pl-side').parentElement.hidden = puzzle;
-            slot.querySelector('.pl-type').hidden = puzzle;
-            slot.querySelector('.pl-type').previousElementSibling.hidden = puzzle;
+            // The pin's side / type rows stay hidden (set up once above).
+            if (key !== 'pn') {
+                slot.querySelector('.pl-side').parentElement.hidden = puzzle;
+                slot.querySelector('.pl-type').hidden = puzzle;
+                slot.querySelector('.pl-type').previousElementSibling.hidden = puzzle;
+            }
             setSeg(slot.querySelector('.pl-side'), 'side', pl.bottom ? 'bottom' : 'top');
             setSeg(slot.querySelector('.pl-type'), 'op', pl.op);
             // Bottom-side shapes are always cut in (like the sidebar popups).
-            if (key !== 'hm') slot.querySelector('.pl-type-wrap').hidden = pl.bottom;
+            if (key !== 'hm' && key !== 'pn') slot.querySelector('.pl-type-wrap').hidden = pl.bottom;
+            if (key === 'pn') {
+                slot.querySelector('.pl-rot-num').closest('.slider-row').hidden = pl.style !== 'flag';
+                setSeg($('pn_style'), 'style', pl.style);
+                $('pn_sizes_cone').hidden = pl.style === 'flag';
+                $('pn_sizes_flag').hidden = pl.style !== 'flag';
+            }
             slot.querySelector('.pl-color-row').hidden = pl.op !== 'paint';
             slot.querySelector('.pl-color').value = pl.color;
             slot.querySelector('.pl-rot-num').value = pl.rotation;
             const where = slot.querySelector('.pl-where');
             if (pl.placed && pl.x !== null) {
                 const m = mapByName(pl.map);
-                where.textContent = (!hasShape(pl)
-                    ? ({ tx: 'Enter some text', sv: 'Choose an SVG', hm: 'Choose a GPX track' })[key] + ' — the dashed box marks where it goes. '
+                where.textContent = (key !== 'pn' && !hasShape(pl)
+                    ?({ tx: 'Enter some text', sv: 'Choose an SVG', hm: 'Choose a GPX track' })[key] + ' — the dashed box marks where it goes. '
                     : '') + 'Placed on ' + (m ? m.name : '?') + (pl.bottom ? ' (underside)' : '') + ' — drag it in the view to move (hold Shift for 1 mm steps).';
             } else {
                 where.textContent = 'Click on the map or enter a position to place it.';
             }
             syncCoords(key, skipInputs);
         }
-        ['tx', 'sv', 'hm'].forEach(function(k) { syncPlacementControls(k); });
+        PLACEMENT_KEYS.forEach(function(k) { syncPlacementControls(k); });
 
         function placementZ(key) {
             const pl = placements[key];
@@ -3703,6 +3778,7 @@ __COMMON_CSS__
             syncPlacementControls(key, skipInputs === true);
             const pl = placements[key];
             if (!pl.placed || pl.x === null) { updateHint(); return; }
+            if (key === 'pn') { showPinPreview(pl, skipInputs); return; }
             let geometry = null;
             const placeholder = !hasShape(pl);
             if (placeholder) {
@@ -3760,9 +3836,67 @@ __COMMON_CSS__
             updateHint();
         }
 
+        // The pin's sizes (mm), typed into the size bar -- post_process.py's
+        // PIN_SIZE_DEFAULTS / pin_sizes keep them buildable the same way.
+        const PIN_SIZE_FIELDS = {
+            cone: { height: ['pn_cone_height', 4], diameter: ['pn_cone_diameter', 1.6] },
+            flag: { height: ['pn_flag_height', 12], flagLength: ['pn_flag_length', 6], flagHeight: ['pn_flag_flag_height', 4], poleDiameter: ['pn_pole_diameter', 1.2] },
+        };
+        function pinSizes(style) {
+            const out = {};
+            Object.keys(PIN_SIZE_FIELDS[style]).forEach(function(k) {
+                const f = PIN_SIZE_FIELDS[style][k];
+                const v = num(f[0], f[1]);
+                out[k] = v > 0 ? v : f[1];
+            });
+            return out;
+        }
+        function pinSizeProblem(style) {
+            const z = pinSizes(style);
+            if (z.height < 2) return 'The height must be at least 2 mm (1 mm of it goes into the map).';
+            if (style === 'flag' && z.flagHeight > z.height - 1) return 'The flag must be at least 1 mm shorter than the pole.';
+            return null;
+        }
+        // The pin seen from above: its top inside a larger ring that is easy
+        // to grab and drag. The flag: its pole and, pointing the way Rotation
+        // turns it, the flag (as thick as the pole).
+        function showPinPreview(pl, skipInputs) {
+            const flag = pl.style === 'flag';
+            const z = pinSizes(pl.style);
+            const top = (flag ? z.poleDiameter : z.diameter) / 2;
+            const grab = Math.max(3, flag ? z.flagLength * 1.15 : top * 2.5);
+            const hit = new THREE.Mesh(new THREE.CircleGeometry(grab, 40), new THREE.MeshBasicMaterial({
+                color: 0xff8a4c, side: THREE.DoubleSide, transparent: true, opacity: 0.15, depthTest: false,
+            }));
+            const ring = new THREE.Mesh(new THREE.RingGeometry(grab * 0.9, grab, 40), new THREE.MeshBasicMaterial({
+                color: 0xff8a4c, side: THREE.DoubleSide, transparent: true, opacity: 0.9, depthTest: false,
+            }));
+            const head = new THREE.Mesh(new THREE.CircleGeometry(top, 16), new THREE.MeshBasicMaterial({
+                color: 0xff8a4c, side: THREE.DoubleSide, depthTest: false,
+            }));
+            ring.renderOrder = head.renderOrder = 8;
+            hit.add(ring, head);
+            if (flag) {
+                const cloth = new THREE.Mesh(new THREE.PlaneGeometry(z.flagLength, z.poleDiameter), new THREE.MeshBasicMaterial({
+                    color: 0xff8a4c, side: THREE.DoubleSide, depthTest: false,
+                }));
+                cloth.position.x = z.flagLength / 2;
+                cloth.renderOrder = 8;
+                hit.add(cloth);
+                hit.rotation.z = THREE.MathUtils.degToRad(pl.rotation);
+            }
+            hit.position.set(pl.x, pl.y, placementZ('pn'));
+            hit.renderOrder = 7;
+            hit.userData.placementKey = 'pn';
+            placementRoot.add(hit);
+            syncCoords('pn', skipInputs === true);
+            updateHint();
+        }
+
         // Shape previews come from Blender (exact font / SVG / profile).
         let shapeTimer = {};
         function requestShape(key) {
+            if (key === 'pn') return;   // the pin's cone needs no preview from Blender
             clearTimeout(shapeTimer[key]);
             shapeTimer[key] = setTimeout(function() {
                 let action, params;
@@ -3799,6 +3933,15 @@ __COMMON_CSS__
         $('tx_font').addEventListener('change', function() { requestShape('tx'); saveState(); });
         onNumber($('tx_size'), function() { requestShape('tx'); saveState(); });
         onNumber($('sv_scale'), function() { updatePlacementPreview(); saveState(); });
+        document.querySelectorAll('.pn-size').forEach(function(input) {
+            onNumber(input, function() { updatePlacementPreview(); saveState(); });
+        });
+        $('pn_style').querySelectorAll('.element-mode-btn').forEach(function(b) {
+            b.addEventListener('click', function() { placements.pn.style = b.dataset.style; updatePlacementPreview(); saveState(); });
+        });
+        // Cutout + clearance are the scene's own (the sidebar's Pin Cutout), set on Apply.
+        function updatePinCutoutUI() { $('pn_clearance_row').hidden = !$('pn_cutout').checked; }
+        $('pn_cutout').addEventListener('change', updatePinCutoutUI);
         ['hm_length', 'hm_height'].forEach(function(id) {
             $(id).addEventListener('input', function() {
                 if (!hasShape(placements.hm)) updatePlacementPreview();   // resize the dashed box now
@@ -4015,6 +4158,9 @@ __COMMON_CSS__
                 return Object.assign(placementParams('tx'), { text: $('tx_text').value, font: $('tx_font').value, size: num('tx_size', 10) });
             },
             svg: function() { return Object.assign(placementParams('sv'), { svgPath: placements.sv.path, scale: num('sv_scale', 1) }); },
+            pin: function() {
+                return Object.assign(placementParams('pn'), Object.assign({ style: placements.pn.style }, pinSizes(placements.pn.style)), { cutout: $('pn_cutout').checked, clearance: num('pn_clearance', 0.2) });
+            },
             heightmap: function() {
                 return Object.assign(placementParams('hm'), { gpxPath: placements.hm.path, length: num('hm_length', 50), height: num('hm_height', 10) });
             },
@@ -4030,6 +4176,7 @@ __COMMON_CSS__
                 if (key === 'tx' && !$('tx_text').value.trim()) return 'Enter some text first.';
                 if (key === 'sv' && !placements.sv.path) return 'Choose an SVG file first.';
                 if (key === 'sv' && !(num('sv_scale', 1) > 0)) return 'The SVG scale must be larger than 0.';
+                if (key === 'pn' && pinSizeProblem(placements.pn.style)) return pinSizeProblem(placements.pn.style);
                 if (!placements[key].placed || placements[key].x === null) return 'Click on the map to place it first.';
             }
             return null;
@@ -4373,16 +4520,16 @@ __COMMON_CSS__
                 const s = {
                     clUnits: clUnits, chBands: chBands, chEdge: chEdge,
                     text: $('tx_text').value, font: $('tx_font').value, textSize: num('tx_size', 10),
-                    svgPath: placements.sv.path, svgName: placements.sv.name, svgScale: num('sv_scale', 1),
+                    svgPath: placements.sv.path, svgName: placements.sv.name, svgScale: num('sv_scale', 1), pinSizes: { cone: pinSizes('cone'), flag: pinSizes('flag') },
                     gpxPath: placements.hm.path, gpxName: placements.hm.name,
                     hmLength: num('hm_length', 50), hmHeight: num('hm_height', 10),
                     trees: { shape: trShape, size: num('tr_size', 8), spacing: num('tr_spacing', 12), seed: num('tr_seed', 0) },
                     snow: snowParams(),
                     placements: {},
                 };
-                ['tx', 'sv', 'hm'].forEach(function(k) {
+                ['tx', 'sv', 'hm', 'pn'].forEach(function(k) {
                     const p = placements[k];
-                    s.placements[k] = { bottom: p.bottom, op: p.op, color: p.color, rotation: p.rotation };
+                    s.placements[k] = { bottom: p.bottom, op: p.op, color: p.color, rotation: p.rotation, style: p.style };
                 });
                 fetch(BASE + '/save_state', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(s) })
                     .catch(function() {});
@@ -4416,6 +4563,9 @@ __COMMON_CSS__
             setVal('mg_diameter', S.magnetDiameter); setVal('mg_depth', S.magnetHeight);
             setVal('mg_margin', S.magnetMargin); setVal('mg_count', S.magnetCount);
             $('bm_cutout').checked = !!S.bottomMarkCutout;
+            $('pn_cutout').checked = !!S.pinCutout;
+            setVal('pn_clearance', S.pinCutoutClearance);
+            updatePinCutoutUI();
             if (S.gpxPath) {
                 $('hm_name').textContent = 'Scene track: ' + S.gpxPath.split(/[\\/]/).pop();
                 $('hm_name').title = S.gpxPath;
@@ -4456,6 +4606,14 @@ __COMMON_CSS__
                 $('sv_name').textContent = s.svgName || s.svgPath.split(/[\\/]/).pop();
             }
             if (s.svgScale > 0) { $('sv_scale').value = s.svgScale; }
+            if (s.pinSizes && typeof s.pinSizes === 'object') {
+                Object.keys(PIN_SIZE_FIELDS).forEach(function(style) {
+                    const saved = s.pinSizes[style] || {};
+                    Object.keys(PIN_SIZE_FIELDS[style]).forEach(function(k) {
+                        if (typeof saved[k] === 'number' && saved[k] > 0) $(PIN_SIZE_FIELDS[style][k][0]).value = saved[k];
+                    });
+                });
+            }
             if (s.gpxPath) {
                 placements.hm.path = s.gpxPath; placements.hm.name = s.gpxName || '';
                 $('hm_name').textContent = s.gpxName || s.gpxPath.split(/[\\/]/).pop();
@@ -4479,6 +4637,7 @@ __COMMON_CSS__
                 if (['paint', 'singleColorMode_remesh', 'negative'].indexOf(p.op) >= 0) placements[k].op = p.op;
                 if (typeof p.color === 'string') placements[k].color = p.color;
                 if (typeof p.rotation === 'number') placements[k].rotation = p.rotation;
+                if (k === 'pn' && (p.style === 'cone' || p.style === 'flag')) placements.pn.style = p.style;
                 syncPlacementControls(k);
             });
             // The page always starts with every tool card closed.

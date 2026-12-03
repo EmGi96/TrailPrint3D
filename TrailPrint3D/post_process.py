@@ -52,6 +52,42 @@ DOVETAIL_SHAPES = {"SQUARE", "HEXAGON", "OCTAGON"}
 # Text / SVG / heightmap operation choices (utils.projection's names).
 PROJECTION_OPERATIONS = {"paint", "singleColorMode_remesh", "negative"}
 
+# The Pin tool's shapes, sized in mm on the page; both stand on their
+# origin, their lowest point 1 mm in the ground.
+# "cone": the sidebar's Place Pin cone (its tip half the top's width).
+# "flag": a pole with a triangular flag at the top, pointing along +X (the
+# page's rotation turns it). The flag is as thick as the pole, both sides
+# flush with it, so the whole flag can be printed lying flat on its side.
+PIN_STYLES = ("cone", "flag")
+PIN_SIZE_DEFAULTS = {
+    "cone": {"height": 4.0, "diameter": 1.6},
+    "flag": {"height": 12.0, "flagLength": 6.0, "flagHeight": 4.0, "poleDiameter": 1.2},
+}
+PIN_MIN_HEIGHT = 2.0      # 1 mm of it goes into the map
+PIN_MIN_DIAMETER = 0.4
+
+
+def pin_sizes(style, params):
+    """The sizes for *style* from a page request, defaults filling the gaps
+    and every value kept to something that can be built (the flag fits on
+    its pole and reaches out past it)."""
+    sizes = dict(PIN_SIZE_DEFAULTS[style])
+    for key in sizes:
+        try:
+            value = float(params.get(key, sizes[key]))
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(value) and value > 0:
+            sizes[key] = value
+    sizes["height"] = max(sizes["height"], PIN_MIN_HEIGHT)
+    if style == "flag":
+        sizes["poleDiameter"] = max(sizes["poleDiameter"], PIN_MIN_DIAMETER)
+        sizes["flagHeight"] = min(sizes["flagHeight"], sizes["height"] - 1.0)
+        sizes["flagLength"] = max(sizes["flagLength"], sizes["poleDiameter"])
+    else:
+        sizes["diameter"] = max(sizes["diameter"], PIN_MIN_DIAMETER)
+    return sizes
+
 _FALLBACK_SRGB = (200, 200, 200)
 
 # The page's Export button: 3MF (colored models, needs the 3MF add-on), or
@@ -1992,6 +2028,10 @@ class PostProcessSession:
                 "map": owner,
                 # The tile it sits on -- the page greys a switched-off tile's parts too.
                 "tile": owner or tile_of(obj, maps, companions),
+                # How it's printed (export.py): 1 with the map, 2 the plate,
+                # 0 on its own -- the exploded view lifts only what is
+                # printed apart. None: not recorded.
+                "exportGroup": _export_group(obj),
             }))
         parts.extend(_satellite_preview_parts(context, maps, bool(bpy.app.debug)))
         return write_scene_glb(path, parts, context.evaluated_depsgraph_get())
@@ -2042,6 +2082,7 @@ class PostProcessSession:
         "colors": "Colors",
         "backplate": "Backplate",
         "backplate_text": "Backplate Text",
+        "pin": "Pin",
     }
 
     def apply(self, context, action, params, disabled=()):
@@ -2637,6 +2678,73 @@ class PostProcessSession:
             operators_pe.finish_heightmap_placement(context, target, piece)
         return True
 
+    def _apply_pin(self, context, maps, companions, params, messages):
+        """The sidebar's Place Pin: its cone (or a flag, turned by the page's
+        rotation), sized as the page asks (pin_sizes), standing 1 mm deep
+        in the map's surface at the clicked spot, optionally with a socket
+        cut into the map and its elements (Pin Cutout)."""
+        from .operators import apply_pin_cutout, tag_pin
+        from .utils.mesh_ops import RaycastPointToMeshZ
+
+        map_obj = self._map(context, params.get("map"))
+        if map_obj not in maps:
+            messages.append(_off_tiles_only_message())
+            return False
+        x, y, rotation, _bottom, _operation, _color = self._placement(params, map_obj)
+        style = params.get("style", "cone")
+        if style not in PIN_STYLES:
+            style = "cone"
+        sizes = pin_sizes(style, params)
+        tp3d = context.scene.tp3d
+        tp3d.pinCutout = bool(params.get("cutout", tp3d.pinCutout))
+        tp3d.pinCutoutClearance = max(0.0, float(params.get("clearance", tp3d.pinCutoutClearance)))
+
+        hit_z = RaycastPointToMeshZ((x, y, 0.0), map_obj)
+        if hit_z is None:
+            # Off the mesh's top (shouldn't happen on the map): stand it on the top.
+            if "highestZ" in map_obj and "minThickness" in map_obj:
+                hit_z = map_obj["highestZ"] + map_obj["minThickness"] + 0.5 + map_obj.location.z
+            else:
+                from .utils.scene import getHighestLowest
+
+                hit_z = getHighestLowest(map_obj)[1] + 0.2
+
+        trail_mat = bpy.data.materials.get("TRAIL")
+        home = home_collection(map_obj) or context.collection
+        # "Pin_" prefix: apply_pin_cutout never cuts one pin into another.
+        pin = bpy.data.objects.new("Pin_Flag" if style == "flag" else "Pin_Placement",
+                                   _pin_mesh(style, sizes, with_flag=True))
+        if trail_mat is not None:
+            pin.data.materials.append(trail_mat)
+        home.objects.link(pin)
+        # With a socket it's printed on its own; without, with the map.
+        tag_pin(pin, map_obj, tp3d.pinCutout)
+        pin.rotation_euler.z = rotation if style == "flag" else 0.0
+        # Its lowest point (its origin) 1 mm into the surface, like the sidebar's cone.
+        pin.location = (x, y, hit_z - 1)
+        context.view_layer.update()
+
+        if tp3d.pinCutout:
+            # Only what goes into the ground makes the socket: for the flag
+            # that's its pole (the pennant would widen the hole by its reach).
+            cutter_src = pin
+            if style == "flag":
+                cutter_src = bpy.data.objects.new(pin.name + "_pole", _pin_mesh(style, sizes, with_flag=False))
+                home.objects.link(cutter_src)
+                cutter_src.matrix_world = pin.matrix_world.copy()
+                context.view_layer.update()
+            try:
+                cut = apply_pin_cutout(context, cutter_src, tp3d.pinCutoutClearance)
+            finally:
+                if cutter_src is not pin:
+                    pole_mesh = cutter_src.data
+                    bpy.data.objects.remove(cutter_src, do_unlink=True)
+                    bpy.data.meshes.remove(pole_mesh)
+            if not cut:
+                messages.append({"level": "WARNING", "text": _rpt(
+                    "The pin was placed, but nothing under it could be cut.")})
+        return True
+
     @staticmethod
     def _tree_params(params):
         """(crown width m, spacing m, shape, seed) from a page request."""
@@ -3023,6 +3131,54 @@ def maps_covered_by(context, obj, maps, primary):
 def _off_tiles_only_message():
     return {"level": "WARNING", "text": _rpt(
         "It only lies on tiles that are switched off. Click a tile in the 3D view to switch it back on.")}
+
+
+def _export_group(obj):
+    """*obj*'s ExportGroup as an int, or None when it has none (or a value
+    that isn't a number)."""
+    value = obj.get("ExportGroup")
+    try:
+        return int(value) if value is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _pin_mesh(style, sizes, with_flag=True):
+    """A new mesh for a Pin tool *style* (see PIN_STYLES) with *sizes*
+    (pin_sizes), standing on its origin. For the flag, *with_flag* False
+    gives the pole alone (the socket cutter)."""
+    import bmesh  # type: ignore
+
+    bm = bmesh.new()
+    height = sizes["height"]
+    if style == "flag":
+        radius = sizes["poleDiameter"] / 2
+        bmesh.ops.create_cone(bm, cap_ends=True, cap_tris=False, segments=16,
+                              radius1=radius, radius2=radius, depth=height)
+        bmesh.ops.translate(bm, verts=bm.verts[:], vec=(0.0, 0.0, height / 2))
+        if with_flag:
+            # A closed triangular prism from the pole's axis out to its
+            # tip, top edge flush with the pole's top and as thick as the
+            # pole -- its own shell overlapping the pole (slicers merge the two).
+            low = height - sizes["flagHeight"]
+            outline = [(0.0, height), (0.0, low), (sizes["flagLength"], (height + low) / 2)]
+            front = [bm.verts.new((px, -radius, pz)) for px, pz in outline]
+            back = [bm.verts.new((px, radius, pz)) for px, pz in outline]
+            bm.faces.new(front)
+            bm.faces.new(list(reversed(back)))
+            for i in range(3):
+                j = (i + 1) % 3
+                bm.faces.new((front[j], front[i], back[i], back[j]))
+            bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+    else:
+        top = sizes["diameter"] / 2
+        bmesh.ops.create_cone(bm, cap_ends=True, cap_tris=False, segments=16,
+                              radius1=top / 2, radius2=top, depth=height)
+        bmesh.ops.translate(bm, verts=bm.verts[:], vec=(0.0, 0.0, height / 2))
+    mesh = bpy.data.meshes.new("Pin")
+    bm.to_mesh(mesh)
+    bm.free()
+    return mesh
 
 
 def _duplicate(obj):
@@ -3771,6 +3927,8 @@ def settings_state(context) -> dict:
         "magnetMargin": tp3d.magnetMargin,
         "magnetCount": tp3d.magnetCount,
         "bottomMarkCutout": tp3d.bottomMarkCutout,
+        "pinCutout": tp3d.pinCutout,
+        "pinCutoutClearance": tp3d.pinCutoutClearance,
         # Backplate popup (assets/shape_extras.js) -- textFont is also what
         # lets GET /font_file serve the scene's own text font.
         **{key: getattr(tp3d, _SETTINGS_ROW_FIELDS[key][0]) for key in BACKPLATE_SETTING_KEYS},

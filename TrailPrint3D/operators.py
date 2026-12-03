@@ -682,6 +682,20 @@ class TP3D_OT_magnet_holes(bpy.types.Operator):
         return obj.get("minThickness", tp3d.minThickness)
 
 
+def tag_pin(pin, map_obj=None, cutout=False):
+    """Mark *pin* as a pin of *map_obj* and how it is printed: with a socket
+    cut for it, it is printed on its own and pushed in afterwards
+    (ExportGroup 0); without one it stands on the map and is printed with
+    it (ExportGroup 1)."""
+    pin["Object type"] = "PIN"
+    pin["Addon"] = const.ADDON_NAME
+    pin["ExportGroup"] = 0 if cutout else 1
+    if map_obj is not None:
+        pin["PARENT"] = map_obj
+        if "MultitileIndex" in map_obj:
+            pin["MultitileIndex"] = map_obj["MultitileIndex"]
+
+
 def find_pin_cutout_targets(context, pin):
     """Mesh objects sitting under/around the pin's own footprint -- the map
     tile(s) plus any elements (water, forest, buildings, roads...) that a
@@ -3347,6 +3361,7 @@ class TP3D_OT_popup_pin(bpy.types.Operator):
         if self.orig_perspective is not None:
             self.rv3d.view_perspective = self.orig_perspective
 
+        tag_pin(obj, map_obj, context.scene.tp3d.pinCutout)
         if context.scene.tp3d.pinCutout:
             apply_pin_cutout(context, obj, context.scene.tp3d.pinCutoutClearance)
 

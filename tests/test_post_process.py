@@ -14,6 +14,7 @@ import traceback
 
 import bmesh
 import bpy
+import mathutils
 
 _REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if _REPO_ROOT not in sys.path:
@@ -1156,6 +1157,116 @@ def test_text_preview_and_apply():
     session.undo(bpy.context)
     assert set(bpy.data.objects.keys()) == before
     session.dispose()
+
+
+def test_pin_apply_cutout_and_undo():
+    a = _terrain_map("TileA")
+    _select([a])
+    session = _session([a])
+    before = set(bpy.data.objects.keys())
+    n_verts = len(a.data.vertices)
+    tp3d = bpy.context.scene.tp3d
+
+    result = session.apply(bpy.context, "pin", {"map": "TileA", "x": 20, "y": -20, "height": 8, "diameter": 3,
+                                                "cutout": False})
+    assert result["messages"][0]["level"] == "INFO", _messages_text(result)
+    # (The undo snapshot keeps its own backup of the map outside the scene.)
+    pins = [o for o in bpy.context.scene.objects if o.name.startswith("Pin_")]
+    assert len(pins) == 1, pins
+    pin = pins[0]
+    assert abs(pin.location.x - 20) < 1e-4 and abs(pin.location.y + 20) < 1e-4
+    assert tuple(pin.scale) == (1.0, 1.0, 1.0)
+    # 8 mm tall, 3 mm across the top, its tip 1 mm under the surface it stands on.
+    surface = post_process_surface_z(a, 20, -20)
+    corners = [pin.matrix_world @ mathutils.Vector(c) for c in pin.bound_box]
+    assert abs(min(c.z for c in corners) - (surface - 1)) < 1e-3, (corners, surface)
+    assert abs(max(c.z for c in corners) - min(c.z for c in corners) - 8) < 1e-3
+    assert abs(max(c.x for c in corners) - min(c.x for c in corners) - 3) < 1e-3
+    assert len(bpy.data.objects["TileA"].data.vertices) == n_verts  # no socket
+    assert pin in post_process.find_companions(bpy.context, [bpy.data.objects["TileA"]])
+    assert tp3d.pinCutout is False
+
+    result = session.apply(bpy.context, "pin", {"map": "TileA", "x": -20, "y": 20,
+                                                "cutout": True, "clearance": 0.3})
+    assert result["messages"][0]["level"] == "INFO", _messages_text(result)
+    assert len(bpy.data.objects["TileA"].data.vertices) > n_verts  # socket cut
+    assert tp3d.pinCutout is True and abs(tp3d.pinCutoutClearance - 0.3) < 1e-6
+    assert not any(n.endswith("_socket_cutter") for n in bpy.data.objects.keys())
+
+    # Printed with the map without a socket, on its own with one -- in the
+    # export groups and in what the page's exploded view gets.
+    tile = bpy.data.objects["TileA"]
+    pins = sorted((o for o in bpy.context.scene.objects if o.name.startswith("Pin_")), key=lambda o: o.location.x)
+    with_socket, without = pins  # x -20, x 20
+    assert without["ExportGroup"] == 1 and with_socket["ExportGroup"] == 0
+    assert without["Object type"] == "PIN" and without["PARENT"] == tile
+    path = os.path.join(_TMP.name, "pins.glb")
+    session.write_glb(bpy.context, path)
+    gltf, _binary = _read_glb(path)
+    groups = {n["name"]: n["extras"].get("exportGroup") for n in gltf["nodes"]}
+    assert groups[without.name] == 1 and groups[with_socket.name] == 0, groups
+
+    # Sizes that can't be built are kept buildable: 1 mm of height goes
+    # into the map, the flag fits on its pole and reaches out past it.
+    assert post_process.pin_sizes("cone", {}) == {"height": 4.0, "diameter": 1.6}
+    assert post_process.pin_sizes("cone", {"height": 0.5, "diameter": -1}) == {"height": 2.0, "diameter": 1.6}
+    flag = post_process.pin_sizes("flag", {"height": 5, "flagHeight": 9, "flagLength": 0.2, "poleDiameter": "x"})
+    assert flag == {"height": 5.0, "flagLength": 1.2, "flagHeight": 4.0, "poleDiameter": 1.2}, flag
+
+    session.undo(bpy.context)
+    session.undo(bpy.context)
+    assert set(bpy.data.objects.keys()) == before
+    assert len(bpy.data.objects["TileA"].data.vertices) == n_verts
+    session.dispose()
+
+
+def test_flag_pin_apply_cutout_and_undo():
+    a = _terrain_map("TileA")
+    _select([a])
+    session = _session([a])
+    before = set(bpy.data.objects.keys())
+    n_verts = len(a.data.vertices)
+    old_verts = {(round(v.co.x, 3), round(v.co.y, 3), round(v.co.z, 3)) for v in a.data.vertices}
+    surface = post_process_surface_z(a, 15, 10)
+
+    result = session.apply(bpy.context, "pin", {"map": "TileA", "style": "flag", "x": 15, "y": 10,
+                                                "rotation": 90, "height": 18, "flagLength": 9, "flagHeight": 6,
+                                                "poleDiameter": 1.8, "cutout": True, "clearance": 0.2})
+    assert result["messages"][0]["level"] == "INFO", _messages_text(result)
+    flags = [o for o in bpy.context.scene.objects if o.name.startswith("Pin_")]
+    assert len(flags) == 1 and flags[0].name.startswith("Pin_Flag"), flags
+    flag = flags[0]
+    assert abs(math.degrees(flag.rotation_euler.z) - 90) < 1e-4
+    # Pole bottom 1 mm under the surface; the pennant points along +Y (turned 90°).
+    # (surface: measured before the socket was cut)
+    corners = [flag.matrix_world @ mathutils.Vector(c) for c in flag.bound_box]
+    assert abs(min(c.z for c in corners) - (surface - 1)) < 1e-3
+    assert abs(max(c.z for c in corners) - min(c.z for c in corners) - 18) < 1e-3
+    assert abs(max(c.y for c in corners) - 10 - 9) < 1e-3
+    # Flag as thick as the pole, flush with it on both sides (prints lying flat).
+    pole_d = 1.8
+    assert abs((max(c.x for c in corners) - 15) - pole_d / 2) < 1e-3
+    assert abs((15 - min(c.x for c in corners)) - pole_d / 2) < 1e-3
+    # Socket cut from the pole only: the temporary pole cutter is gone, and
+    # the map grew only near the pole (not out to the pennant's tip).
+    tile = bpy.data.objects["TileA"]
+    assert len(tile.data.vertices) > n_verts
+    assert not any(n.endswith("_pole") or n.endswith("_socket_cutter") for n in bpy.data.objects.keys())
+    new_far = [v.co for v in tile.data.vertices
+               if (round(v.co.x, 3), round(v.co.y, 3), round(v.co.z, 3)) not in old_verts
+               and math.hypot(v.co.x - 15, v.co.y - 10) > 0.9 + 0.2 + 0.05]
+    assert not new_far, new_far[:5]
+
+    session.undo(bpy.context)
+    assert set(bpy.data.objects.keys()) == before
+    assert len(bpy.data.objects["TileA"].data.vertices) == n_verts
+    session.dispose()
+
+
+def post_process_surface_z(map_obj, x, y):
+    from TrailPrint3D.utils.mesh_ops import RaycastPointToMeshZ
+
+    return RaycastPointToMeshZ((x, y, 0.0), map_obj)
 
 
 def test_svg_and_heightmap_previews():
