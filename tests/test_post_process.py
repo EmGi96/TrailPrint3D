@@ -2216,15 +2216,20 @@ def test_trees_placed_by_hand():
     assert any(x > 15.0 for x in xs) and max(xs) < 25.0, max(xs)
 
 
-def test_trees_refused_where_they_would_be_too_small():
-    assert _session([_tree_map(scale_mm_per_km=20.0)]).info(bpy.context)["maps"][0]["treesReason"] is None  # 1:50,000
-    m = _tree_map("TreeMapFar", scale_mm_per_km=10.0)  # 1:100,000
+def test_trees_planted_with_thin_crown_warning():
+    m = _tree_map("TreeMapThin", scale_mm_per_km=20.0)  # 1:50,000; 8 m crowns are under 0.8 mm
     session = _session([m])
-    reason = session.info(bpy.context)["maps"][0]["treesReason"]
-    assert reason and "too small" in reason, reason
-    result = session.handle(bpy.context, {"kind": "apply", "action": "trees", "params": {}})
-    assert not _trees_of(m)
-    assert "Trees applied" not in _messages_text(result)
+    assert session.info(bpy.context)["maps"][0]["treesReason"] is None
+    params = {"size": 8, "spacing": 12, "shape": "mixed"}
+    preview = session.handle(bpy.context, {"kind": "preview", "action": "trees", "params": params})["preview"]
+    assert preview["trees"][0]["count"] > 0
+    result = session.handle(bpy.context, {"kind": "apply", "action": "trees", "params": params})
+    assert _trees_of(m)
+    assert "Trees may be too thin for printing" in _messages_text(result)
+    assert any(message["level"] == "WARNING"
+               and message["text"] == "Trees may be too thin for printing"
+               for message in result["messages"])
+    assert "Planted " in _messages_text(result)
 
 
 def test_trees_refused_without_forest():

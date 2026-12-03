@@ -3314,8 +3314,13 @@ __COMMON_CSS__
                 if (!tileEnabled(m.name)) { b.textContent = 'switched off'; li.className = 'done'; }
                 else if (m.trees) { b.textContent = 'has trees'; li.className = 'done'; }
                 else if (m.treesReason) { b.textContent = m.treesReason; }
-                else if (size * m.groundMmPerMeter < TREE_MIN_PRINT_MM) { b.textContent = 'trees too thin'; thin = true; }
-                else { b.textContent = 'will get trees'; todo++; ratios.push(m.groundMmPerMeter); }
+                else {
+                    const mayBeThin = size * m.groundMmPerMeter < TREE_MIN_PRINT_MM;
+                    b.textContent = mayBeThin ? 'may be too thin' : 'will get trees';
+                    thin = thin || mayBeThin;
+                    todo++;
+                    ratios.push(m.groundMmPerMeter);
+                }
                 li.append(a, b);
                 list.appendChild(li);
             });
@@ -3324,17 +3329,14 @@ __COMMON_CSS__
                 const w = size * mmpm;
                 const heights = trShape === 'mixed' ? [TREE_HEIGHT.round, TREE_HEIGHT.pine] : [TREE_HEIGHT[trShape]];
                 const h = heights.map(function(f) { return fmtMm(f * w); }).join('–');
-                el.textContent = 'Scale 1:' + (Math.round(1000 / mmpm / 10) * 10).toLocaleString('en-US') +
+                el.textContent = (thin ? 'Trees may be too thin for printing. ' : '') +
+                    'Scale 1:' + (Math.round(1000 / mmpm / 10) * 10).toLocaleString('en-US') +
                     ' — each tree prints about ' + fmtMm(w) + ' mm wide and ' + h + ' mm tall, ' +
                     fmtMm(num('tr_spacing', 12) * mmpm) + ' mm apart.';
-            } else if (thin) {
-                const minMmpm = Math.min.apply(null, info.maps.filter(function(m) {
-                    return tileEnabled(m.name) && !m.trees && !m.treesReason;
-                }).map(function(m) { return m.groundMmPerMeter; }));
-                el.textContent = 'At this crown width the trees would be thinner than ' + TREE_MIN_PRINT_MM +
-                    ' mm — make them at least ' + Math.ceil(TREE_MIN_PRINT_MM / minMmpm) + ' m wide.';
+                el.className = 'note' + (thin ? ' warn' : '');
             } else {
                 el.textContent = info.maps.length ? 'Nothing to plant on.' : '';
+                el.className = 'note';
             }
             document.querySelector('[data-apply="trees"]').disabled = !todo;
         }
@@ -3934,7 +3936,7 @@ __COMMON_CSS__
                     .then(function(result) {
                         showMessages(result.messages);
                         const key = PLACEMENT_TOOLS[action];
-                        const ok = result.messages && result.messages.length && result.messages[0].level === 'INFO'
+                        const ok = result.messages && result.messages.some(function(m) { return m.level === 'INFO'; })
                             && !result.messages.some(function(m) { return m.level === 'ERROR'; });
                         if (key && ok) {
                             // Placed for real -- the next click places another one.

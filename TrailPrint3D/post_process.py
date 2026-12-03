@@ -2650,16 +2650,11 @@ class PostProcessSession:
         return size_m, spacing_m, shape if shape in TREE_SHAPES else "mixed", seed
 
     @staticmethod
-    def _tree_problem(map_obj, companions, size_m):
-        """Why *map_obj* gets no trees of *size_m* m, or None."""
+    def _tree_problem(map_obj, companions):
+        """Why *map_obj* cannot receive trees, or None."""
         reason = trees_ineligible_reason(map_obj, companions)
         if reason:
             return f"{map_obj.name}: {reason}"
-        width = size_m * ground_mm_per_meter(map_obj)
-        if width < TREE_MIN_PRINT_MM:
-            return _rpt(
-                "{name}: {size} m wide trees would print only {mm} mm wide -- too thin to print."
-            ).format(name=map_obj.name, size=round(size_m, 1), mm=round(width, 2))
         return None
 
     def _apply_trees(self, context, maps, companions, params, messages):
@@ -2670,17 +2665,21 @@ class PostProcessSession:
         added_by_map = params.get("add") or {}
         depsgraph = context.evaluated_depsgraph_get()
         planted = 0
+        thin = False
         for map_obj in maps:
-            problem = self._tree_problem(map_obj, companions, size_m)
+            problem = self._tree_problem(map_obj, companions)
             if problem:
                 messages.append({"level": "WARNING", "text": problem})
                 continue
+            thin = thin or size_m * ground_mm_per_meter(map_obj) < TREE_MIN_PRINT_MM
             skip = {str(k) for k in (skip_by_map.get(map_obj.name) or [])}
             planted += plant_trees(map_obj, companions, depsgraph, size_m, spacing_m,
                                    shape, messages, skip=skip, seed=seed,
                                    added=added_by_map.get(map_obj.name) or ())
         if planted:
             messages.append({"level": "INFO", "text": _rpt("Planted {count} trees.").format(count=planted)})
+        if thin:
+            messages.append({"level": "WARNING", "text": _rpt("Trees may be too thin for printing")})
         return planted > 0
 
     # -- previews (nothing in the scene changes) ------------------------
@@ -2838,7 +2837,7 @@ class PostProcessSession:
         result = []
         for map_obj in maps:
             entry = {"map": map_obj.name, "trees": [], "count": 0, "color": None, "messages": []}
-            problem = self._tree_problem(map_obj, companions, size_m)
+            problem = self._tree_problem(map_obj, companions)
             if problem:
                 entry["problem"] = problem
                 result.append(entry)
