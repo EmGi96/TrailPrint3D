@@ -600,7 +600,7 @@ def _srgb_to_linear(c):
 
 
 def _material_image(material):
-    """The image texture feeding *material*'s Base Color, or None."""
+    """The image texture shown by *material*, or None."""
     if material is not None and material.use_nodes and material.node_tree is not None:
         bsdf = next((n for n in material.node_tree.nodes if n.type == "BSDF_PRINCIPLED"), None)
         if bsdf is not None:
@@ -609,6 +609,16 @@ def _material_image(material):
                 node = base.links[0].from_node
                 if node.type == "TEX_IMAGE" and node.image is not None and node.image.size[0] > 0:
                     return node.image
+        for link in material.node_tree.links:
+            node = link.from_node
+            if (
+                node.type == "TEX_IMAGE"
+                and link.to_node.type == "EMISSION"
+                and link.to_socket.name == "Color"
+                and node.image is not None
+                and node.image.size[0] > 0
+            ):
+                return node.image
     return None
 
 
@@ -882,16 +892,21 @@ def write_scene_glb(path, parts, depsgraph):
         if tris is None:
             continue
         positions, colors = tris["positions"], tris["colors"]
+        preview_offset_x = float(extras.get("_previewOffsetX", 0.0))
+        if preview_offset_x:
+            positions = positions.copy()
+            positions[:, 0] += preview_offset_x
+        node_extras = {key: value for key, value in extras.items() if key != "_previewOffsetX"}
         total_tris += len(positions) // 3
         image = tris["image"]
         if image is None:
-            add_node(obj.name, extras, positions, colors)
+            add_node(obj.name, node_extras, positions, colors)
             continue
         textured = tris["textured"]
-        add_node(obj.name, extras, positions[textured], colors[textured], tris["uv"][textured], image)
+        add_node(obj.name, node_extras, positions[textured], colors[textured], tris["uv"][textured], image)
         if not textured.all():
             plain = ~textured
-            add_node(obj.name, extras, positions[plain], colors[plain])
+            add_node(obj.name, node_extras, positions[plain], colors[plain])
 
     binary = b"".join(chunks)
     gltf = {
@@ -924,6 +939,50 @@ def write_scene_glb(path, parts, depsgraph):
             f.write(struct.pack("<II", len(binary), 0x004E4942))
             f.write(binary)
     return total_tris
+
+
+def _satellite_preview_parts(context, maps, debug_enabled):
+    """The ESA land-cover and Sentinel-2 reference planes for the viewer,
+    positioned beside the map without moving the scene objects themselves."""
+    if not debug_enabled or not maps:
+        return []
+
+    from .utils.satellite import DEBUG_RAW_PLANE_NAME, SATELLITE_PLANE_NAME
+
+    def named_plane(obj, base_name):
+        return (
+            obj.type == "MESH"
+            and (obj.name == base_name or obj.name.startswith(base_name + "."))
+        )
+
+    references = [
+        obj for obj in context.scene.objects
+        if named_plane(obj, SATELLITE_PLANE_NAME)
+        or named_plane(obj, DEBUG_RAW_PLANE_NAME)
+    ]
+    if not references:
+        return []
+
+    map_bounds = [_world_bounds(obj) for obj in maps]
+    map_min_x = min(bounds[0] for bounds in map_bounds)
+    map_max_x = max(bounds[3] for bounds in map_bounds)
+    map_width = map_max_x - map_min_x
+    gap = max(2.0, map_width * 0.05)
+    parts = []
+    for obj in references:
+        bounds = _world_bounds(obj)
+        if obj.name == DEBUG_RAW_PLANE_NAME or obj.name.startswith(DEBUG_RAW_PLANE_NAME + "."):
+            offset_x = map_min_x - gap - bounds[3]
+        else:
+            offset_x = map_max_x + gap - bounds[0]
+        parts.append((obj, {
+            "name": obj.name,
+            "role": "satellite_reference",
+            "map": None,
+            "tile": None,
+            "_previewOffsetX": offset_x,
+        }))
+    return parts
 
 
 # ── Per-map info for the page ────────────────────────────────────────────
@@ -1934,6 +1993,7 @@ class PostProcessSession:
                 # The tile it sits on -- the page greys a switched-off tile's parts too.
                 "tile": owner or tile_of(obj, maps, companions),
             }))
+        parts.extend(_satellite_preview_parts(context, maps, bool(bpy.app.debug)))
         return write_scene_glb(path, parts, context.evaluated_depsgraph_get())
 
     # -- undo -----------------------------------------------------------

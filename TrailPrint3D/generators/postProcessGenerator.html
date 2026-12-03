@@ -247,6 +247,9 @@ __COMMON_CSS__
             border-radius: 4px; cursor: pointer; font: inherit; font-size: 11.5px; }
         .small-btn:hover:not(:disabled) { border-color: var(--accent); }
         .small-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+        .hm-settings { display: flex; flex-direction: column; gap: 8px; min-width: 0; margin: 0; padding: 0; border: 0; }
+        .hm-gate.unavailable { opacity: 0.45; cursor: not-allowed; }
+        .hm-apply-gate { display: inline-block; }
         .btn-row { display: flex; gap: 6px; flex-wrap: wrap; }
         .file-pick { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-secondary); }
         .file-pick .file-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-primary); }
@@ -697,11 +700,17 @@ __COMMON_CSS__
                         <div class="file-pick"><span class="file-name" id="hm_name">Scene track</span>
                             <button type="button" class="small-btn" id="hm_pick">Choose GPX…</button>
                             <input type="file" id="hm_file" accept=".gpx,.igc" hidden></div>
-                        <div class="field-row"><label for="hm_length">Length (mm)</label><input type="number" id="hm_length" min="5" max="500" step="1" value="50"></div>
-                        <div class="field-row"><label for="hm_height">Height (mm)</label><input type="number" id="hm_height" min="3" max="200" step="0.5" value="10"></div>
-                        <div class="placement" data-for="hm"></div>
+                        <div id="hm_settings_gate" class="hm-gate">
+                            <fieldset id="hm_settings" class="hm-settings" disabled>
+                                <div class="field-row"><label for="hm_length">Length (mm)</label><input type="number" id="hm_length" min="5" max="500" step="1" value="50"></div>
+                                <div class="field-row"><label for="hm_height">Height (mm)</label><input type="number" id="hm_height" min="3" max="200" step="0.5" value="10"></div>
+                                <div class="placement" data-for="hm"></div>
+                            </fieldset>
+                        </div>
                     </div>
-                    <button type="button" class="apply-btn" data-apply="heightmap">Apply 2D Heightmap</button>
+                    <span id="hm_apply_gate" class="hm-apply-gate">
+                        <button type="button" class="apply-btn" data-apply="heightmap">Apply 2D Heightmap</button>
+                    </span>
                 </div>
             </section>
         </div>
@@ -977,10 +986,27 @@ __COMMON_CSS__
 
         function modelBox() { return new THREE.Box3().setFromObject(modelRoot); }
 
+        function mapBox() {
+            const box = new THREE.Box3();
+            modelRoot.traverse(function(o) {
+                if (o.isMesh && o.userData && o.userData.role === 'map') box.expandByObject(o);
+            });
+            return box;
+        }
+
+        function printedBox() {
+            const box = new THREE.Box3();
+            modelRoot.traverse(function(o) {
+                if (o.isMesh && (!o.userData || o.userData.role !== 'satellite_reference')) box.expandByObject(o);
+            });
+            return box;
+        }
+
         function frame(direction) {
             const box = modelBox();
             if (box.isEmpty()) return;
-            const center = box.getCenter(new THREE.Vector3());
+            const focusBox = mapBox();
+            const center = (focusBox.isEmpty() ? box : focusBox).getCenter(new THREE.Vector3());
             const size = box.getSize(new THREE.Vector3());
             const radius = Math.max(size.x, size.y, size.z) / 2;
             const dist = radius / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * 1.25;
@@ -1340,18 +1366,23 @@ __COMMON_CSS__
                     gltf.scene.traverse(function(o) { if (o.isMesh) meshes.push(o); });
                     meshes.forEach(function(m) {
                         const ud = m.userData || {};
+                        const isReference = ud.role === 'satellite_reference';
                         // The GLB carries no normals (flat shading doesn't need
                         // them), but receiving shadows does: without them the
                         // shadow lookup is NaN and the map shows no shadow on
                         // itself. The triangles aren't shared, so these are the
                         // plain face normals.
                         if (!m.geometry.getAttribute('normal')) m.geometry.computeVertexNormals();
-                        m.castShadow = true;
-                        m.receiveShadow = true;
+                        m.castShadow = !isReference;
+                        m.receiveShadow = !isReference;
                         // Its paint texture (if any) moves to the page's own material.
                         const tex = m.material && m.material.map;
                         m.material.dispose();
-                        if (ud.role === 'map') {
+                        if (isReference && tex) {
+                            m.material = new THREE.MeshBasicMaterial({
+                                map: viewerTexture(tex), side: THREE.DoubleSide, toneMapped: false
+                            });
+                        } else if (ud.role === 'map') {
                             m.material = mapMaterial(mapBaseColor(ud.map) || (tex ? null : dominantColor(m.geometry)), tex);
                         } else {
                             m.material = partMaterial(tex);
@@ -1364,7 +1395,7 @@ __COMMON_CSS__
                     const empty = box.isEmpty();
                     $('emptyNote').style.display = empty ? 'flex' : 'none';
                     if (!empty) {
-                        const size = box.getSize(new THREE.Vector3());
+                        const size = printedBox().getSize(new THREE.Vector3());
                         // three's x/y/z = Blender's x/z/y.
                         $('dimsLabel').textContent = size.x.toFixed(1) + ' × ' + size.z.toFixed(1) + ' × ' + size.y.toFixed(1) + ' mm';
                         updateGrid(box);
@@ -1424,6 +1455,21 @@ __COMMON_CSS__
         let chain = Promise.resolve();
         let pendingWork = 0;
         const previewTokens = {};
+        let heightmapAvailable = false;
+        const heightmapUnavailableMessage = 'Unavailable: no usable GPX track. Choose a valid GPX file to enable these settings.';
+
+        function setHeightmapAvailable(available, message) {
+            heightmapAvailable = !!available;
+            const title = heightmapAvailable ? '' : (message || heightmapUnavailableMessage);
+            const gate = $('hm_settings_gate');
+            gate.classList.toggle('unavailable', !heightmapAvailable);
+            gate.title = title;
+            $('hm_settings').disabled = !heightmapAvailable;
+            $('hm_apply_gate').title = title;
+            const apply = document.querySelector('[data-apply="heightmap"]');
+            if (!heightmapAvailable) apply.disabled = true;
+            else apply.disabled = !info.maps.length || apply.dataset.locked === '1';
+        }
 
         function setBusy(delta, text) {
             pendingWork = Math.max(0, pendingWork + delta);
@@ -1702,7 +1748,10 @@ __COMMON_CSS__
             });
             // General enable first -- the tool updates below may disable
             // their own button again (nothing to mark, no side chosen...).
-            document.querySelectorAll('.apply-btn').forEach(function(b) { b.disabled = !n || b.dataset.locked === '1'; });
+            document.querySelectorAll('.apply-btn').forEach(function(b) {
+                b.disabled = !n || b.dataset.locked === '1'
+                    || (b.dataset.apply === 'heightmap' && !heightmapAvailable);
+            });
             updateBadges();
             updateColorHeightUI();
             updateContourUI();
@@ -3618,10 +3667,17 @@ __COMMON_CSS__
                 } else {
                     action = 'heightmap';
                     params = { gpxPath: placements.hm.path, length: num('hm_length', 50), height: num('hm_height', 10) };
+                    setHeightmapAvailable(false);
                 }
                 sendPreview(action, params).then(function(preview) {
                     if (!preview) return;
-                    if (preview.error) setStatus(preview.error, 'warn');
+                    if (key === 'hm') {
+                        const usable = !preview.error && preview.outline && preview.outline.length > 2;
+                        setHeightmapAvailable(usable, preview.error || null);
+                        if (!usable) placements.hm.shape = null;
+                    } else if (preview.error) {
+                        setStatus(preview.error, 'warn');
+                    }
                     placements[key].shape = preview;
                     if (key === 'sv' && !(preview.triangles || []).length) $('sv_dims').textContent = '';
                     updatePlacementPreview();
@@ -4259,6 +4315,7 @@ __COMMON_CSS__
                 const b = document.querySelector('[data-apply="heightmap"]');
                 b.dataset.locked = '1';
                 b.disabled = true;
+                $('hm_apply_gate').title = 'The 2D Heightmap is part of TrailPrint3D Premium.';
             }
         }
 
