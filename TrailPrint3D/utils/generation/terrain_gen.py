@@ -422,7 +422,11 @@ def _rg_create_satellite_plane(gen: GenerationContext):
         return
 
     from ...progress import ProgressOverlay
-    from ..satellite import create_satellite_plane, paint_terrain_from_landcover
+    from ..satellite import (
+        create_satellite_plane,
+        paint_terrain_from_landcover,
+        remove_stale_satellite_debug,
+    )
 
     gen.fetch.satelliteThread.join()
     result = gen.fetch.satelliteResult or {}
@@ -430,6 +434,9 @@ def _rg_create_satellite_plane(gen: GenerationContext):
     ProgressOverlay.get().set_fetch_done("landcover", success=landcover is not None)
     if landcover is None:
         print("WorldCover: no land-cover data returned for this area, skipping.")
+        # An earlier run's image would otherwise be vectorized/sampled as if
+        # it covered this area.
+        remove_stale_satellite_debug()
         return
 
     min_lat, max_lat = gen.runtime.tbMinLat, gen.runtime.tbMaxLat

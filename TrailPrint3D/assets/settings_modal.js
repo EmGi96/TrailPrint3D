@@ -2083,14 +2083,10 @@ var ELEMENT_SOURCE_OPTIONS = [
     ] }
 ];
 
-// Small two-button Paint on Map / Single Extruder Mode switch -- mirrors
-// panels.py's own "Paint or Single Extruder Mode" row in the "5. Map
-// Elements" sidebar section, which only shows up there when
-// props.elementSource == "OSM" (ESA WorldCover has no per-element
-// paint-vs-remesh split of its own). Unlike that sidebar row, this stays
-// visible under WorldCover too -- just disabled with neither side marked
-// active -- rather than disappearing, so the row doesn't jump around as the
-// source switch above it is used. Posts straight to /update_setting's
+// Paint / Single Extruder / Multi Extruder switch -- mirrors panels.py's
+// "Multi-Color Mode" row in the "5. Map Elements" sidebar section, for both
+// element sources (ESA WorldCover's land cover is vectorized into polygons
+// for the extruder modes). Posts straight to /update_setting's
 // 'elementMode' key (now part of _SETTINGS_ROW_FIELDS, same whitelist
 // elementSource itself uses) -- no poll-and-resync needed here the way the
 // source switch needs one: unlike elementSource, changing elementMode
@@ -2120,10 +2116,8 @@ function tp3dBuildElementModeSwitch() {
     label.textContent = 'Element Print Mode';
     row.appendChild(tp3dWithPreview(label, ELEMENT_MODE_PREVIEW, null, 'Element Print Mode', row));
 
-    var isWorldCover = tp3dIsWorldCover();
     var wrap = document.createElement('div');
     wrap.className = 'element-mode-switch';
-    wrap.title = isWorldCover ? 'Only available for OpenStreetMap' : '';
     ELEMENT_MODE_OPTIONS.forEach(function(opt) {
         // Option span wraps the button and its "?" (siblings, since a button
         // can't contain another button); hovering it shows that option's guide.
@@ -2131,8 +2125,7 @@ function tp3dBuildElementModeSwitch() {
         option.className = 'element-mode-option';
         var btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = 'element-mode-btn' + (!isWorldCover && SETTINGS_STATE.elementMode === opt[0] ? ' active' : '');
-        btn.disabled = isWorldCover;
+        btn.className = 'element-mode-btn' + (SETTINGS_STATE.elementMode === opt[0] ? ' active' : '');
         btn.textContent = opt[1];
         option.appendChild(btn);
         option.appendChild(tp3dMakePreviewButton(opt[2], opt[3], opt[1], option));
@@ -2159,8 +2152,8 @@ function tp3dBuildElementModeSwitch() {
 // exact value. Min is 0.05 because anything lower rounds down to 0 rounds,
 // i.e. silently off. OFF writes exactly 0; turning it back ON restores the
 // last strength used this session (TP3D_OSM_SMOOTHING_ON the first time).
-// OSM-only, same as panels.py's own placement inside its `elif
-// props.elementSource == "OSM":` branch -- ESA WorldCover has no equivalent.
+// Shown for both sources: ESA WorldCover's extruder-mode polygons go
+// through the same smoothing (it has no effect on WorldCover Paint mode).
 var TP3D_OSM_SMOOTHING_ON = 0.5;
 var TP3D_OSM_SMOOTHING_MIN = 0.05;
 function tp3dBuildOsmSmoothingToggle() {
@@ -2479,15 +2472,15 @@ function tp3dBuildElementsTab() {
     var wrap = document.createElement('div');
     wrap.className = 'settings-sections';
 
-    // Top card: the source switch, then the source's own top-level option --
-    // Element Smoothing under OSM, Min Feature Area under ESA WorldCover.
+    // Top card: the source switch, then Element Smoothing (both sources:
+    // ESA WorldCover's extruder-mode polygons are smoothed the same way),
+    // plus Min Feature Area under ESA WorldCover.
     var sourceSection = tp3dBuildSection('Element Source', 'settings-grid-2');
     if (typeof ELEMENT_SOURCE !== 'undefined') {
         sourceSection.grid.appendChild(tp3dBuildElementSourceSwitch());
     }
-    sourceSection.grid.appendChild(tp3dIsWorldCover()
-        ? tp3dBuildFieldRow(WORLDCOVER_MIN_AREA_FIELD)
-        : tp3dBuildOsmSmoothingToggle());
+    if (tp3dIsWorldCover()) sourceSection.grid.appendChild(tp3dBuildFieldRow(WORLDCOVER_MIN_AREA_FIELD));
+    sourceSection.grid.appendChild(tp3dBuildOsmSmoothingToggle());
     wrap.appendChild(sourceSection.card);
 
     var cardsSection = tp3dBuildSection('Elements', 'elements-grid');
@@ -2523,18 +2516,11 @@ function tp3dBuildElementsTab() {
     }
 
     // The Paint/Single/Multi Extruder switch on its own line, then the
-    // Element Tolerance and Element Thickness it gates side by side
-    // (OSM only, like the sidebar).
+    // Element Tolerance and Element Thickness it gates side by side.
     var modeSection = tp3dBuildSection('Print Mode', 'settings-grid-2');
     if (typeof ELEMENT_SOURCE !== 'undefined') modeSection.grid.appendChild(tp3dBuildElementModeSwitch());
-    if (!tp3dIsWorldCover()) modeSection.grid.appendChild(tp3dBuildFieldRow(ELEMENT_TOLERANCE_FIELD));
-    if (!tp3dIsWorldCover()) modeSection.grid.appendChild(tp3dBuildFieldRow(ELEMENT_SHELL_THICKNESS_FIELD));
-    // ESA WorldCover has no Paint/Single Extruder split -- the whole card is
-    // greyed out (its buttons are already disabled).
-    if (tp3dIsWorldCover()) {
-        modeSection.card.classList.add('section-locked');
-        modeSection.card.title = 'Only available for OpenStreetMap';
-    }
+    modeSection.grid.appendChild(tp3dBuildFieldRow(ELEMENT_TOLERANCE_FIELD));
+    modeSection.grid.appendChild(tp3dBuildFieldRow(ELEMENT_SHELL_THICKNESS_FIELD));
     if (modeSection.grid.children.length) wrap.appendChild(modeSection.card);
     tp3dRefreshMapTabVisibility();
 

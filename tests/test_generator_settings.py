@@ -87,15 +87,18 @@ def test_page_edits_survive_into_a_new_session():
     assert color_styles.scene_colors(restored)["BASE"] == color_styles.hex_to_srgb("#123456")
 
 
-def test_worldcover_keeps_its_forced_element_mode():
+def test_worldcover_keeps_its_element_mode():
+    # WorldCover supports the extruder modes too, so switching to it must
+    # neither force Paint nor lose the restored mode.
     tp3d = _open_map_generator()
+    ui_state.apply_setting_update(tp3d, "elementMode", "SINGLECOLORMODE_REMESH")
     ui_state.apply_setting_update(tp3d, "elementSource", "WORLDCOVER")
+    assert tp3d.elementMode == "SINGLECOLORMODE_REMESH"
 
     restored = _fresh_tp3d()
-    restored.elementMode = "SINGLECOLORMODE_REMESH"
     ui_state.restore_generator_settings(restored, "map")
     assert restored.elementSource == "WORLDCOVER"
-    assert restored.elementMode == "PAINT"
+    assert restored.elementMode == "SINGLECOLORMODE_REMESH"
 
 
 def test_reopening_a_generator_keeps_sidebar_changes():
@@ -492,7 +495,7 @@ def test_generator_menu_lists_the_registered_generators():
 
 _run("page edits survive into a new session", test_page_edits_survive_into_a_new_session)
 _run("reset restores every default", test_reset_restores_every_default)
-_run("WorldCover keeps its forced element mode", test_worldcover_keeps_its_forced_element_mode)
+_run("WorldCover keeps its element mode", test_worldcover_keeps_its_element_mode)
 _run("reopening a generator keeps sidebar changes", test_reopening_a_generator_keeps_sidebar_changes)
 _run("generators keep separate settings across sessions", test_generators_keep_separate_settings_across_sessions)
 _run("switching generators in one scene swaps their settings", test_switching_generators_in_one_scene_swaps_their_settings)

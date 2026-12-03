@@ -1021,9 +1021,8 @@ _GENERATOR_ELEMENT_ATTRS = (
 
 def build_generator_settings_snapshot(tp3d):
     """Every setting a generator page can edit, as JSON-ready values. Dict
-    order is restore order, and it matters: elementSource must come before
-    elementMode (its update callback can force elementMode), and colorStyle
-    before colors (its update callback overwrites the swatches)."""
+    order is restore order, and it matters: colorStyle must come before
+    colors (its update callback overwrites the swatches)."""
     from . import color_styles
 
     remembered = {}
@@ -1120,8 +1119,8 @@ _RESET_SKIPPED_SETTINGS = frozenset(
 
 def _reset_property(tp3d, attr):
     """Set one scene property back to its declared default. Assigned rather
-    than property_unset() so update callbacks run (elementSource can force
-    elementMode, color_style repaints the swatches)."""
+    than property_unset() so update callbacks run (color_style repaints the
+    swatches)."""
     prop = tp3d.bl_rna.properties.get(attr)
     if prop is None:
         return

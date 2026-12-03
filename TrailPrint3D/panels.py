@@ -588,20 +588,22 @@ def _draw_element_box(layout, props):
         elementSource.scale_y = 1.2
         elementSource.prop(props, "elementSource", expand=True, emboss=True)
 
-    def _draw_osm_elements(box, props):
-        def _osm_processing_box(box, props):
-            box.label(text=_("Multi-Color Mode:"))
-            elementMode = box.row(align=True)
-            elementMode.scale_y = 1.2
-            elementMode.prop(props, "elementMode", expand=True, emboss=True)
-            elementSettings = box.row(align=True)
-            elementSettings.prop(props, "col_osmSmoothing", text=_("Smoothing"))
-            semSetting = elementSettings.column(align=True)
-            semSetting.enabled = _elem_scm
-            semSetting.prop(props, "toleranceElements", text=_("Tolerance"))
-            if props.elementMode == "MULTI_EXTRUDER":
-                box.prop(props, "elementShellThickness")
+    # Shared by OSM and ESA WorldCover: both build their elements through the
+    # same paint / extruder pipeline.
+    def _element_mode_box(box, props):
+        box.label(text=_("Multi-Color Mode:"))
+        elementMode = box.row(align=True)
+        elementMode.scale_y = 1.2
+        elementMode.prop(props, "elementMode", expand=True, emboss=True)
+        elementSettings = box.row(align=True)
+        elementSettings.prop(props, "col_osmSmoothing", text=_("Smoothing"))
+        semSetting = elementSettings.column(align=True)
+        semSetting.enabled = _elem_scm
+        semSetting.prop(props, "toleranceElements", text=_("Tolerance"))
+        if props.elementMode == "MULTI_EXTRUDER":
+            box.prop(props, "elementShellThickness")
 
+    def _draw_osm_elements(box, props):
         def _draw_water_category(box, props):
             _any_water_not_ocean = (
                 props.col_wBodiesActive
@@ -882,7 +884,7 @@ def _draw_element_box(layout, props):
                         icon="ERROR",
                     )
 
-        _osm_processing_box(box, props)
+        _element_mode_box(box, props)
 
         _draw_water_category(box, props)
         # Forests
@@ -962,6 +964,7 @@ def _draw_element_box(layout, props):
                 text=label,
                 icon="CHECKBOX_HLT" if is_active else "CHECKBOX_DEHLT",
             )
+        _element_mode_box(box, props)
 
     box = _create_box_with_header(
         layout,

@@ -325,8 +325,21 @@ def _fetch_all_kinds_parallel(
 
 
 def coloring_main(
-    gen: GenerationContext, kind="WATER", prefetched_tiles=None, cutter_out=None
+    gen: GenerationContext,
+    kind="WATER",
+    prefetched_tiles=None,
+    cutter_out=None,
+    prebuilt_geom=None,
+    min_area=None,
 ):
+    """Build one coloring element (*kind*) from OSM data and paint it onto,
+    or build it as solids against, the map.
+
+    prebuilt_geom: a ready polygon in convert_to_blender_coordinates space
+    from another source (ESA WorldCover, satellite.landcover_polygons) --
+    skips the OSM fetch and feeds the same union/clip/smooth/extrude steps.
+    min_area: overrides the kind's own OSM area threshold.
+    """
     from . import geometry2d as _g2d  # Shapely-based 2D geometry helpers
     from .geo import (
         convert_to_blender_coordinates,  # deferred to avoid circular import at load time
@@ -406,6 +419,8 @@ def coloring_main(
         col_Area = _extras.area_threshold(bpy.context.scene.tp3d, kind)
     else:
         col_Area = 0.0
+    if min_area is not None:
+        col_Area = min_area
 
     elementMode = gen.settings.elementMode
     flatten_water_top = bpy.context.scene.tp3d.col_wFlattenTop
@@ -456,7 +471,12 @@ def coloring_main(
     _t_tiles_start = time.time()
     _ov = _progress.ProgressOverlay.get()
 
-    if prefetched_tiles is not None:
+    if prebuilt_geom is not None:
+        _tile_sources = []
+        if not prebuilt_geom.is_empty:
+            pos_geoms.append(prebuilt_geom)
+            total_fetched = waterCreated = 1
+    elif prefetched_tiles is not None:
         # A prefetch dataset may be tiled differently than this tile's own
         # lat_step/lon_step grid -- e.g. one combined fetch shared across
         # every physical tile of a multi-tile batch (see

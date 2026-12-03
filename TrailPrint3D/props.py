@@ -443,16 +443,6 @@ def text_layout_update(self, context):
         self.plateModeCache = "SOLID_PLATE"
 
 
-def element_source_update(self, context):
-    # ESA WorldCover face-painting (paint_terrain_from_landcover) only runs
-    # in PAINT elementMode -- the "Element handling" control is hidden
-    # whenever WorldCover is selected (panels.py), so force the stored value
-    # to match what that hidden state implies, rather than silently doing
-    # nothing if elementMode was last left on SEPARATE/SINGLECOLORMODE_REMESH.
-    if self.elementSource == "WORLDCOVER":
-        self.elementMode = "PAINT"
-
-
 def get_effective_footprint_size(tp3d):
     """The actual outer footprint size (mm) of the generated model. A Solid
     Plate or Shell is larger than objSize (same growth create_generic_plate
@@ -1414,7 +1404,6 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
             ),
         ],
         default="OSM",
-        update=element_source_update,
     )  # type: ignore
 
     col_wArea: FloatProperty(

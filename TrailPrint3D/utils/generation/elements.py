@@ -66,6 +66,31 @@ def _merge_outcomes(outcomes):
     return "empty"
 
 
+def _landcover_polygons(gen: GenerationContext, tp3d) -> dict:
+    """ESA WorldCover land cover as {kind: polygon} for this map/tile, in the
+    absolute coordinates coloring_main() builds in, clipped to the map shape.
+    Empty if no land-cover image was loaded this run."""
+    from shapely.affinity import translate as _shp_translate
+
+    from ..satellite import landcover_polygons
+
+    outline = None
+    if gen.runtime.mapOutline is not None and gen.runtime.mapObject is not None:
+        outline = _shp_translate(
+            gen.runtime.mapOutline,
+            xoff=gen.runtime.mapObject.location.x,
+            yoff=gen.runtime.mapObject.location.y,
+        )
+    return landcover_polygons(
+        gen.runtime.tbMinLat,
+        gen.runtime.tbMaxLat,
+        gen.runtime.tbMinLon,
+        gen.runtime.tbMaxLon,
+        tp3d,
+        outline=outline,
+    )
+
+
 def _set_chip(ov, key, outcome):
     if outcome == "empty":
         ov.set_fetch_empty(key)
@@ -343,6 +368,17 @@ def _rg_build_terrain_elements(
     _priority = _terrain_priority_order()
     COLORING_ELEMENTS.sort(key=lambda row: -_priority.index(row[0]))
 
+    # ESA WorldCover in the extruder modes: its land cover is vectorized into
+    # one polygon per kind and built by the same coloring_main() steps as OSM
+    # (Paint mode paints the terrain straight from the image instead, in
+    # terrain_gen._rg_create_satellite_plane).
+    _landcover_polys = (
+        _landcover_polygons(gen, tp3d)
+        if gen.settings.elementSource == "WORLDCOVER"
+        and gen.settings.elementMode != "PAINT"
+        else {}
+    )
+
     # Count total active elements (coloring + optional ocean/buildings/roads) for progress spread
     _ELEM_PHASE_START = phase_start
     _ELEM_PHASE_END = phase_end
@@ -373,7 +409,7 @@ def _rg_build_terrain_elements(
             else []
         )
         if gen.settings.elementSource == "OSM"
-        else []
+        else list(_landcover_polys)
     )
     obj: bpy.types.Mesh = cast(bpy.types.Mesh, gen.runtime.mapObject)
     scaleHor = gen.runtime.sScaleHor
@@ -519,6 +555,8 @@ def _rg_build_terrain_elements(
     _too_big_chips: set = set()
 
     def _report(key, outcome):
+        if gen.settings.elementSource != "OSM":
+            return  # WorldCover has one "landcover" chip, set by its fetch
         if key in _extras.EXTRA_KEYS:
             _chip_outcomes.setdefault(_chip_key(key), []).append(outcome)
         else:
@@ -526,17 +564,26 @@ def _rg_build_terrain_elements(
 
     for key, flag_attr, max_size, phase, msg in COLORING_ELEMENTS:
         terrain[key] = None
-        if gen.settings.elementSource != "OSM":
+        _from_landcover = key in _landcover_polys
+        if gen.settings.elementSource != "OSM" and not _from_landcover:
             continue
-        if flag_attr(tp3d) if callable(flag_attr) else getattr(tp3d, flag_attr) == 1:
-            if map_km <= max_size:
-                _advance_elem_progress(phase, msg)
+        if _from_landcover or (
+            flag_attr(tp3d) if callable(flag_attr) else getattr(tp3d, flag_attr) == 1
+        ):
+            if _from_landcover or map_km <= max_size:
+                _advance_elem_progress(
+                    phase, f"{phase}: building from land cover…" if _from_landcover else msg
+                )
                 _cutter_out = {} if gen.settings.elementMode == "SEPARATE" else None
                 _result = coloring_main(
                     gen,
                     key.upper(),
                     prefetched_tiles=_all_prefetched.get(key.upper(), {}),
                     cutter_out=_cutter_out,
+                    prebuilt_geom=_landcover_polys.get(key),
+                    min_area=(
+                        float(tp3d.el_wcMinFeatureArea) if _from_landcover else None
+                    ),
                 )
                 if key == "water":
                     _water_result = _result

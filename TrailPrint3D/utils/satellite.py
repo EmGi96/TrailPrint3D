@@ -967,6 +967,217 @@ def _denoise_landcover_image(image, corners):
     image.update()
 
 
+# WorldCover class value -> the OSM coloring kind (the lowercase keys of
+# elements.py's COLORING_ELEMENTS) whose polygon pipeline it feeds when
+# land cover is vectorized instead of painted. Mirrors _LANDCOVER_MATERIAL_MAP
+# except Bare/sparse vegetation and Moss/lichen: their MOUNTAIN material has
+# no OSM element, so they ride along as scree.
+_LANDCOVER_KIND_MAP = {
+    10: "forest",
+    20: "greenspace",
+    30: "greenspace",
+    40: "farmland",
+    50: "city",
+    60: "scree",
+    70: "glacier",
+    80: "water",
+    90: "water",
+    95: "forest",
+    100: "scree",
+}
+
+
+def landcover_class_grid():
+    """Classify the loaded LANDCOVER_IMAGE_NAME image (already stitched and
+    despeckled by create_satellite_plane()) into an (h, w) int32 grid of
+    WorldCover class ids, row 0 = southern edge. None if not loaded."""
+    import bpy  # type: ignore
+
+    image = bpy.data.images.get(LANDCOVER_IMAGE_NAME)
+    if image is None:
+        return None
+    w, h = image.size
+    buf = np.empty(w * h * 4, dtype=np.float32)
+    image.pixels.foreach_get(buf)
+    return _classify_pixels_to_ids(buf.reshape(h, w, 4)[..., :3] * 255.0)
+
+
+def _class_boundary_segments(class_grid):
+    """Every pixel edge where the class changes, plus the image border, as an
+    (n, 2, 2) array of segments in pixel-corner coordinates (x = column,
+    y = row). Collinear edges are merged into one segment, but only through
+    grid corners where nothing else meets -- every junction stays a segment
+    endpoint, so the result is already noded for polygonize()."""
+    h, w = class_grid.shape
+    # vert[r, j]: edge on line x=j spanning rows r..r+1 (j=0/w = border).
+    vert = np.ones((h, w + 1), dtype=bool)
+    vert[:, 1:-1] = class_grid[:, 1:] != class_grid[:, :-1]
+    # horiz[r, c]: edge on line y=r spanning columns c..c+1 (r=0/h = border).
+    horiz = np.ones((h + 1, w), dtype=bool)
+    horiz[1:-1, :] = class_grid[1:, :] != class_grid[:-1, :]
+
+    # Edges incident to each grid corner (y, x).
+    up = np.zeros((h + 1, w + 1), dtype=bool)
+    down = np.zeros_like(up)
+    left = np.zeros_like(up)
+    right = np.zeros_like(up)
+    up[:-1, :] = vert
+    down[1:, :] = vert
+    right[:, :-1] = horiz
+    left[:, 1:] = horiz
+    pass_v = up & down & ~left & ~right
+    pass_h = left & right & ~up & ~down
+
+    # A run starts at an edge whose lower/left corner isn't a pass-through and
+    # ends at one whose upper/right corner isn't. nonzero() on the transposed
+    # vertical mask walks column by column, so starts and ends pair up in order.
+    vs_j, vs_r = np.nonzero((vert & ~pass_v[:-1, :]).T)
+    ve_j, ve_r = np.nonzero((vert & ~pass_v[1:, :]).T)
+    hs_r, hs_c = np.nonzero(horiz & ~pass_h[:, :-1])
+    he_r, he_c = np.nonzero(horiz & ~pass_h[:, 1:])
+
+    v_segs = np.stack(
+        [np.stack([vs_j, vs_r], axis=1), np.stack([ve_j, ve_r + 1], axis=1)], axis=1
+    )
+    h_segs = np.stack(
+        [np.stack([hs_c, hs_r], axis=1), np.stack([he_c + 1, he_r], axis=1)], axis=1
+    )
+    return np.concatenate([v_segs, h_segs]).astype(np.float64)
+
+
+def vectorize_landcover(
+    class_grid, min_lat, max_lat, min_lon, max_lon, simplify_px=1.0, timings=None
+):
+    """Turn a WorldCover class grid into one Shapely geometry per coloring
+    kind (_LANDCOVER_KIND_MAP), in the same absolute
+    convert_to_blender_coordinates() space coloring_main() builds its OSM
+    polygons in.
+
+    Pure numpy + Shapely (Blender ships no raster library): the class-change
+    pixel edges are polygonized into a planar partition, so neighbouring kinds
+    share their borders exactly -- no gaps, no overlaps. coverage_simplify()
+    then removes the pixel staircase while keeping those shared borders
+    shared, and each kind's faces are merged with coverage_union_all().
+
+    class_grid : (h, w) int class ids, row 0 = min_lat; -1 = unclassified
+                 (left out of every kind).
+    simplify_px : coverage-simplify tolerance in pixels; <= 0 keeps the raw
+                  pixel outlines.
+    timings : optional dict, filled with per-step seconds.
+    Returns {kind: Polygon | MultiPolygon}; kinds with no pixels are omitted.
+    """
+    import shapely  # type: ignore
+
+    from .geo import convert_to_blender_coordinates_batch
+    from .geometry2d import validate
+
+    if timings is None:
+        timings = {}
+    h, w = class_grid.shape
+    if h == 0 or w == 0:
+        return {}
+
+    t = time.time()
+    segs = _class_boundary_segments(class_grid)
+    timings["segments"] = time.time() - t
+
+    t = time.time()
+    faces = shapely.get_parts(shapely.polygonize(shapely.linestrings(segs)))
+    timings["polygonize"] = time.time() - t
+
+    t = time.time()
+    probe = shapely.get_coordinates(shapely.point_on_surface(faces))
+    cols = np.clip(probe[:, 0].astype(np.int64), 0, w - 1)
+    rows = np.clip(probe[:, 1].astype(np.int64), 0, h - 1)
+    face_class = class_grid[rows, cols]
+    timings["classify"] = time.time() - t
+
+    t = time.time()
+    if simplify_px > 0:
+        faces = shapely.coverage_simplify(faces, simplify_px, simplify_boundary=False)
+    timings["simplify"] = time.time() - t
+
+    lat_span = max_lat - min_lat
+    lon_span = max_lon - min_lon
+
+    def _pixel_to_blender(xy):
+        lons = min_lon + xy[:, 0] / w * lon_span
+        lats = min_lat + xy[:, 1] / h * lat_span
+        out = convert_to_blender_coordinates_batch(
+            zip(lats.tolist(), lons.tolist(), [0.0] * len(lats), [0] * len(lats))
+        )
+        return np.array([(x, y) for x, y, _ in out], dtype=np.float64)
+
+    t = time.time()
+    result = {}
+    kinds = sorted(set(_LANDCOVER_KIND_MAP.values()))
+    for kind in kinds:
+        ids = [c for c, k in _LANDCOVER_KIND_MAP.items() if k == kind]
+        mask = np.isin(face_class, ids) & ~shapely.is_empty(faces)
+        if not mask.any():
+            continue
+        # Same-class pixels touching only at a corner make the union's ring
+        # touch itself there, which GEOS rejects as invalid -- repair it.
+        merged = validate(shapely.coverage_union_all(faces[mask]))
+        if merged is None or merged.is_empty:
+            continue
+        result[kind] = shapely.transform(merged, _pixel_to_blender)
+    timings["union_transform"] = time.time() - t
+    timings["faces"] = int(len(faces))
+    timings["segment_count"] = int(len(segs))
+    return result
+
+
+# Coloring kind (_LANDCOVER_KIND_MAP) -> the col_lc*Active toggle that turns it
+# on; scree is the sidebar's "Mountain" row (see _LANDCOVER_KIND_MAP).
+_LANDCOVER_KIND_TOGGLE = {
+    "forest": "col_lcForestActive",
+    "greenspace": "col_lcGreenspaceActive",
+    "farmland": "col_lcFarmlandActive",
+    "city": "col_lcCityActive",
+    "scree": "col_lcMountainActive",
+    "glacier": "col_lcGlacierActive",
+    "water": "col_lcWaterActive",
+}
+
+# Narrowest land-cover piece (map units, ~mm) kept in the extruder modes.
+# Narrower necks and slivers are cut off by a morphological opening, since
+# in Single Extruder Mode each one would be its own unprintable insert.
+LANDCOVER_MIN_PIECE_WIDTH = 1.0
+
+
+def landcover_polygons(min_lat, max_lat, min_lon, max_lon, tp3d, outline=None):
+    """One printable polygon per ticked land-cover kind, built from the
+    loaded LANDCOVER_IMAGE_NAME image for the extruder element modes (Paint
+    mode samples the image directly instead).
+
+    outline : optional map-shape polygon in the same absolute coordinates;
+              the kinds are clipped to it *before* the opening, so pieces cut
+              thin by a non-rectangular map edge are removed too.
+    Returns {kind: Polygon | MultiPolygon}; empty if the image isn't loaded.
+    """
+    from .geometry2d import validate
+
+    grid = landcover_class_grid()
+    if grid is None:
+        return {}
+    t = time.time()
+    kinds = vectorize_landcover(grid, min_lat, max_lat, min_lon, max_lon)
+    radius = LANDCOVER_MIN_PIECE_WIDTH / 2.0
+    result = {}
+    for kind, geom in kinds.items():
+        if not getattr(tp3d, _LANDCOVER_KIND_TOGGLE[kind], False):
+            continue
+        if outline is not None:
+            geom = validate(geom.intersection(outline))
+        if radius > 0 and geom is not None and not geom.is_empty:
+            geom = validate(geom.buffer(-radius).buffer(radius))
+        if geom is not None and not geom.is_empty:
+            result[kind] = geom
+    print(f"WorldCover: vectorized {sorted(result)} in {time.time() - t:.2f}s")
+    return result
+
+
 def remove_stale_satellite_debug():
     """Tear down leftover WorldCover reference planes/images (and the empty
     debug collection) from an earlier WorldCover run, so an OSM generation
