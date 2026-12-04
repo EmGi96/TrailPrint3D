@@ -52,9 +52,8 @@ var TP3D_SETTINGS_TAB = 'elements';
 // Send time regardless of anything pushed live via this modal). Having both
 // meant two controls for one setting that could silently disagree.
 //
-// Grouped and ordered to mirror panels.py's own "4. Terrain" then "3. Trail"
-// sections (in that order, since Elevation was already the modal's first
-// field before this list grew) -- same fields, same conditional visibility
+// Mirrors panels.py's own "4. Terrain" section (the "3. Trail" fields have
+// their own tab, SETTINGS_MODAL_TRAIL_FIELDS) -- same fields, same conditional visibility
 // (`showWhen`, see tp3dRefreshMapTabVisibility) as the sidebar's own
 // `if props.smoothTerrainTop` / `if props.singleColorMode` branches in
 // panels.py. Elevation Mode itself is deliberately left out -- Fixed Height
@@ -88,18 +87,22 @@ var SETTINGS_MODAL_MAP_FIELDS = [
       // puts smoothTerrainTop and smoothTerrainStrength side by side.
       companion: { key: 'smoothTerrainStrength', source: 'SETTINGS_STATE', endpoint: 'update_setting',
                    type: 'range', label: 'Smoothing strength', step: 1, min: 0, max: 10,
-                   title: 'Number of smoothing passes -- higher is smoother but less detailed' } },
-    // -- Trail (panels.py "3. Trail") --
-    { type: 'section', title: 'Trail' },
-    // Normal / Single Extruder Mode / Paint Trail -- one switch over
-    // singleColorMode and texIncludeTrail (tp3dBuildTrailAppearanceSwitch).
-    { type: 'custom', build: tp3dBuildTrailAppearanceSwitch },
-    { type: 'custom', build: tp3dBuild3mfDisabledNote },
+                   title: 'Number of smoothing passes -- higher is smoother but less detailed' } }
+];
+
+// Trail tab (panels.py "3. Trail"), built by tp3dBuildTrailTab: Trail
+// Thickness on top, the Trail Appearance switch below it, then one card
+// per mode, in the column under its own option, settings stacked.
+var SETTINGS_MODAL_TRAIL_FIELDS = [
     { key: 'pathThickness', source: 'SETTINGS_STATE', endpoint: 'update_setting',
       label: 'Trail Thickness', type: 'number', step: 0.01, min: 0.1, decimals: 2,
       title: 'Thickness of the path in mm',
       preview: 'https://trailprint3d.com/images/howto/PathThicknessGif.webp',
       previewCaption: 'Thickness of the trail in mm.' },
+    // Normal / Single Extruder Mode / Paint Trail -- one switch over
+    // singleColorMode and texIncludeTrail (tp3dBuildTrailAppearanceSwitch).
+    { type: 'custom', build: tp3dBuildTrailAppearanceSwitch },
+    { type: 'custom', build: tp3dBuild3mfDisabledNote },
     // Mirrors panels.py's trailStyle/trailHeight rows: only the Normal trail
     // has a style -- Single Extruder Mode and Paint Trail build their own.
     { type: 'subsection', title: 'Normal Trail', fields: [
@@ -1422,6 +1425,16 @@ function tp3dBuildMapTab() {
     return tp3dBuildFieldList(SETTINGS_MODAL_MAP_FIELDS);
 }
 
+// One "Trail" card on the switch's 3 columns: Trail Thickness, the full-width
+// Trail Appearance switch, then the mode cards (.trail-tab-fields in
+// picker_common.css) each in the column under its own switch option.
+function tp3dBuildTrailTab() {
+    return tp3dBuildFieldList(
+        [{ type: 'section', title: 'Trail', gridClass: 'trail-tab-fields' }]
+            .concat(SETTINGS_MODAL_TRAIL_FIELDS)
+    );
+}
+
 // ── Color styles ─────────────────────────────────────────────────────
 // The palette is picked and edited on the Post-processing page now
 // (postProcessGenerator.html's Colors row), not here. What's left is the
@@ -1803,14 +1816,14 @@ function tp3dBuildFieldList(fields) {
     var wrap = document.createElement('div');
     wrap.className = 'settings-sections';
     var grid = null;
-    function startSection(title) {
-        var section = tp3dBuildSection(title);
+    function startSection(title, gridClass) {
+        var section = tp3dBuildSection(title, gridClass);
         wrap.appendChild(section.card);
         grid = section.grid;
     }
     fields.forEach(function(field) {
         if (field.type === 'section') {
-            startSection(field.title);
+            startSection(field.title, field.gridClass);
             return;
         }
         if (!grid) startSection(null);
@@ -2725,7 +2738,8 @@ function tp3dRelocateFields(sourceId, grid) {
 
     var TABS = [
         { id: 'elements', label: 'Elements', build: tp3dBuildElementsTab },
-        { id: 'map', label: 'Map', build: tp3dBuildMapTab }
+        { id: 'map', label: 'Map', build: tp3dBuildMapTab },
+        { id: 'trail', label: 'Trail', build: tp3dBuildTrailTab }
     ];
     TABS.push({ id: 'other', label: 'Other', build: tp3dBuildOtherTab });
     TABS.push({ id: 'export', label: 'Export', build: tp3dBuildExportTab });
@@ -2817,6 +2831,9 @@ function tp3dRelocateFields(sourceId, grid) {
         if (!panels.map) return;
         tp3dClearTabPanel(panels.map);
         panels.map.appendChild(tp3dBuildMapTab());
+        // The trail settings (thickness, appearance, heights) too.
+        tp3dClearTabPanel(panels.trail);
+        panels.trail.appendChild(tp3dBuildTrailTab());
         // A history entry also restores the API and texture resolution --
         // same refresh for the Other tab.
         tp3dClearTabPanel(panels.other);

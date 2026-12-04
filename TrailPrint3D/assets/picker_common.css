@@ -459,6 +459,15 @@ body { font-family: 'Segoe UI', system-ui, sans-serif; font-size: 0.875rem; line
    control, each option its name over a short description, with its "?"
    (when it has a preview) in the top-right corner. */
 .trail-appearance-row { grid-column: 1 / -1; }
+/* Trail tab: Trail Thickness, then the switch, then each mode's card in the
+   column under its own switch option (3 columns, the switch's gap + inset),
+   its settings stacked. The cards sit side by side as equals, so none of
+   them is a field sharing its row with a card (undo that rule). */
+.settings-section .trail-tab-fields { grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 6px; }
+.settings-section .trail-tab-fields > :has(+ .settings-subsection) { align-self: auto; padding-bottom: 0; }
+.settings-section .trail-tab-fields > .settings-subsection { grid-column: auto; padding-bottom: 14px; }
+.settings-section .trail-tab-fields > .settings-subsection > .map-tab-fields { grid-template-columns: minmax(0, 1fr); }
+.settings-section .trail-tab-fields > .api-setup-note { grid-column: 1 / -1; }
 .trail-appearance-switch { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px; padding: 3px;
     background: var(--set-input-bg); border: 1px solid var(--set-input-border); border-radius: 8px; }
 .trail-option { position: relative; display: flex; min-width: 0; border: 1px solid transparent; border-radius: 6px; }
@@ -1185,6 +1194,8 @@ input[aria-invalid=true] { border-color: var(--danger); }
     #sidebar { width: 15rem; padding: var(--space-3); }
     .map-tab-fields, .map-tab-fields.settings-grid-2, .trail-appearance-switch { grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
     .settings-subsection { grid-column: 1 / -1; }
+    .settings-section .trail-tab-fields { grid-template-columns: minmax(0, 1fr); column-gap: var(--space-3); }
+    .settings-section .trail-tab-fields > .settings-subsection { grid-column: 1 / -1; }
     .adv-field-row { flex-wrap: wrap; }
     .element-card { flex: 1 1 7.5rem; }
     .element-card.composite { flex-basis: 14rem; }

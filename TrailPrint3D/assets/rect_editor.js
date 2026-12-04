@@ -1400,9 +1400,62 @@ function tp3dCenterShapeOnTrail() {
         east: newSouthEast.lng, west: newNorthWest.lng,
         type: coords.type || currentShape
     });
-    if (!map.getBounds().contains(rectLayer.getBounds())) {
-        map.fitBounds(rectLayer.getBounds(), { padding: [50, 50] });
+    // Focus the view on the trail, keeping the moved area in it too.
+    map.fitBounds(L.latLngBounds(trail.getSouthWest(), trail.getNorthEast()).extend(rectLayer.getBounds()),
+        { padding: [50, 50] });
+}
+
+// The view after a batch of trail files is imported: the shared bounding box
+// of every trail on the map, the new ones and any imported before.
+function tp3dFitTrailImport() {
+    map.fitBounds(gpxLayer.getBounds(), { padding: [50, 50] });
+}
+
+// A thin dark outline under every imported trail, so a light trail color
+// (the second trail's yellow) stays visible on any base layer. Kept out of
+// gpxLayer itself -- its bounds, the trail list and the history thumbnail
+// only see the trails -- in its own pane under the overlay pane (zIndex 400),
+// following gpxLayer's own add/remove (clearLayers included).
+(function tp3dInstallTrailOutline() {
+    if (typeof gpxLayer === 'undefined' || !gpxLayer || typeof map === 'undefined' || !map) return;
+    if (!map.getPane('tp3dTrailOutline')) {
+        var pane = map.createPane('tp3dTrailOutline');
+        pane.style.zIndex = 399;
+        pane.style.pointerEvents = 'none';
     }
+    var outlines = {};
+    function addOutline(layer) {
+        if (typeof layer.getLatLngs !== 'function') return;
+        var id = L.stamp(layer);
+        if (outlines[id]) return;
+        // Opaque, or the black below would show through and darken the
+        // trail's own color instead of only edging it.
+        layer.setStyle({ opacity: 1 });
+        outlines[id] = L.polyline(layer.getLatLngs(), {
+            pane: 'tp3dTrailOutline', color: '#000', opacity: 0.6,
+            weight: (layer.options.weight || 3) + 2, interactive: false
+        }).addTo(map);
+    }
+    function removeOutline(layer) {
+        var id = L.stamp(layer);
+        if (!outlines[id]) return;
+        map.removeLayer(outlines[id]);
+        delete outlines[id];
+    }
+    gpxLayer.on('layeradd', function(e) { addOutline(e.layer); });
+    gpxLayer.on('layerremove', function(e) { removeOutline(e.layer); });
+    gpxLayer.eachLayer(addOutline);
+})();
+
+// The map's trash button (#deleteBtn): besides the drawn area (each page's
+// own handler), it removes every imported trail and imported shape (GeoJSON
+// boundary, SVG shape) -- by pressing the page's own Clear buttons, shown
+// only while there's something to clear, so each import's own cleanup runs.
+function tp3dClearImports() {
+    ['clearGpx', 'clearGeojson', 'clearSvgShape'].forEach(function(id) {
+        var btn = document.getElementById(id);
+        if (btn && btn.style.display !== 'none') btn.click();
+    });
 }
 
 var tp3dTrailCenterBtn = null;
