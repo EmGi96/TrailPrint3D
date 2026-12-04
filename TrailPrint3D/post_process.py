@@ -2546,6 +2546,11 @@ class PostProcessSession:
             obj["plateMode"] = plate_mode
             obj["textLayout"] = text_layout
             obj["shapeExtrasActive"] = True
+            # A tile's plate/text joins that tile's own export group --
+            # without it every tile's plate lands in one shared "Plate"
+            # group (export_selected_to_3mf keys on MultitileIndex).
+            if "MultitileIndex" in map_obj:
+                obj["MultitileIndex"] = map_obj["MultitileIndex"]
         map_obj[BACKPLATE_PROP] = True
         # What a later Apply needs to replace it: how far everything went up,
         # and the choices, which the page's popup starts from.

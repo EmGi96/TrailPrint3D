@@ -1356,6 +1356,8 @@ def cut_into_puzzle_pieces(
     progress_end=1.0,
     rotation_deg=0.0,
     puzzle_size=None,
+    element_objs=None,
+    element_parts_out=None,
 ):
     """Cut a single finished map tile into separate jigsaw puzzle piece objects.
 
@@ -1420,6 +1422,14 @@ def cut_into_puzzle_pieces(
     computed in the unrotated grid and then rotated about the puzzle center
     -- otherwise every origin lands where it would be at rotation 0.
 
+    `element_objs` -- Multi Extruder Mode: the map's element shells (water,
+    forest, roads, buildings, ...), each its own object sitting in a recess
+    of terrain_obj. Every shell is sliced with the same (tolerance-shrunk)
+    outline as each piece, so a piece keeps its own shells, printed in place
+    with it; each slice shares its piece's origin and carries the shell's
+    metadata plus PARENT = its piece. The slices are appended to
+    `element_parts_out`; element_objs themselves are left for the caller.
+
     Returns `(piece_objs, seam_polys)` -- the list of newly created piece
     objects, and the list of each survivor's own true (pre-tolerance-shrink)
     world-space Shapely polygon in the same order, for callers that want the
@@ -1444,6 +1454,12 @@ def cut_into_puzzle_pieces(
         y_max = max(v.y for v in mc)
     z_min = min(v.z for v in mc)
     z_max = max(v.z for v in mc)
+    element_objs = list(element_objs or ())
+    # Buildings stand above the terrain: the prisms must cover them too.
+    for elem in element_objs:
+        ec = [elem.matrix_world @ Vector(c) for c in elem.bound_box]
+        z_min = min(z_min, min(v.z for v in ec))
+        z_max = max(z_max, max(v.z for v in ec))
     bottom_z = z_min - 10.0
     top_z = z_max + 10.0
 
@@ -1745,6 +1761,26 @@ def cut_into_puzzle_pieces(
             piece_obj["outline_wkt"] = _shapely_translate(
                 poly, xoff=-piece_obj.location.x, yoff=-piece_obj.location.y
             ).wkt
+
+            # Multi Extruder shells: the same outline, so each slice fills
+            # exactly this piece's part of the recess. The 3D cursor still
+            # sits on this piece's cell center (set above).
+            for elem in element_objs:
+                kind = elem.get("Object type") or "ELEMENT"
+                part = _cut_terrain_slab(
+                    elem, poly, bottom_z, top_z, f"{piece_label}_{kind}"
+                )
+                if part is None:
+                    continue
+                set_origin_to_3d_cursor(part)
+                for k, v in elem.items():
+                    part[k] = v
+                # Its piece (post_process.find_companions follows PARENT) --
+                # not PuzzleRow/PuzzleCol, which mark the pieces themselves.
+                part["PARENT"] = piece_obj
+                if element_parts_out is not None:
+                    element_parts_out.append(part)
+
             piece_objs.append(piece_obj)
             seam_polys.append(seam_poly)
 
@@ -1932,9 +1968,18 @@ def build_puzzle_holder(
     seam_depth=0.4,
     frame_terrain_obj=None,
     rotation_deg=0.0,
+    frame_element_objs=None,
+    frame_element_parts_out=None,
 ):
     """Build a rounded-rectangle tray sized to hold an already-generated
         jigsaw puzzle (cut_into_puzzle_pieces' output).
+
+        *frame_element_objs* -- with *frame_terrain_obj*, in Multi Extruder
+        Mode: the element shells sitting in that terrain's recesses. Each is
+        cut to the same annulus as the rim's terrain cap, so the rim's
+        recesses stay filled; the slices (ExportGroup 2, printed with the
+        holder) are appended to *frame_element_parts_out*. The shells
+        themselves are left for the caller.
 
         *rotation_deg* -- the puzzle's own shapeRotation (CCW, degrees). The
         footprint is measured in the puzzle's UNROTATED frame and the holder
@@ -2244,6 +2289,29 @@ def build_puzzle_holder(
             boolean_operation(holder_obj, cutter_obj, "UNION")
             bpy.data.objects.remove(cutter_obj, do_unlink=True)
             _clean_solid_mesh(holder_obj.data, dist=1e-3)
+        for elem in frame_element_objs or ():
+            ec = [elem.matrix_world @ Vector(c) for c in elem.bound_box]
+            kind = elem.get("Object type") or "ELEMENT"
+            part = _cut_terrain_slab(
+                elem,
+                annulus,
+                min(c.z for c in ec) - 10.0,
+                max(c.z for c in ec) + 10.0,
+                f"PuzzleHolder_{kind}",
+            )
+            if part is None:
+                continue
+            from .scene import set_origin_to_3d_cursor  # deferred to avoid circular import at load time
+
+            _cursor = bpy.context.scene.cursor.location.copy()
+            bpy.context.scene.cursor.location = holder_obj.location
+            set_origin_to_3d_cursor(part)
+            bpy.context.scene.cursor.location = _cursor
+            for k, v in elem.items():
+                part[k] = v
+            part["ExportGroup"] = 2  # printed with the holder
+            if frame_element_parts_out is not None:
+                frame_element_parts_out.append(part)
         if bpy.app.debug:
             frame_terrain_obj.name = f"{frame_terrain_obj.name}_DebugOriginal"
             frame_terrain_obj.pop("objType", None)

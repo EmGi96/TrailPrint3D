@@ -4257,7 +4257,7 @@ __COMMON_CSS__
                 send({ kind: 'back' }, 'Opening the generator…').then(function(result) {
                     if (result && result.next_url) {
                         setStatus('Opening the generator…');
-                        window.location.href = result.next_url;
+                        window.location.replace(result.next_url);
                         return;
                     }
                     showMessages((result && result.messages) || []);
@@ -4486,8 +4486,17 @@ __COMMON_CSS__
             setStatus('Exporting ' + label + '… (Blender is busy)');
             $('exportBtn').disabled = true;
             send({ kind: 'export', params: { format: fmt, name: name } }, 'Exporting ' + label + '…').then(function(result) {
-                showMessages((result && result.messages) || []);
+                const messages = (result && result.messages) || [];
+                showMessages(messages);
                 $('exportBtn').disabled = false;
+                // A short note that goes away by itself (picker_ui.js), so the
+                // end of the export is noticed without reading the status line.
+                // Its first line only -- the folder path follows on the next.
+                const failed = !messages.length || messages.some(function(m) { return m.level === 'ERROR'; });
+                const first = messages.length ? String(messages[0].text || '').split('\n')[0] : '';
+                if (typeof tp3dToast === 'function') {
+                    tp3dToast(failed ? '✖ ' + (first || label + ' export failed') : '✔ Export done — ' + first);
+                }
             });
         }
 

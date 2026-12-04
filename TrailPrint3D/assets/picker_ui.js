@@ -167,7 +167,16 @@ function tp3dShowGenerationProgress(progressPort, opts) {
     var note = modal.querySelector('.tp3d-gen-note');
     var closeBtn = modal.querySelector('button');
     closeBtn.style.display = 'none';
-    closeBtn.addEventListener('click', function() { window.close(); });
+    // Chromium only lets a script close a window it didn't open while that
+    // window has one history entry -- hence location.replace() for every
+    // page switch in this file. If the browser still refuses (silently),
+    // say so instead of leaving a button that does nothing.
+    closeBtn.addEventListener('click', function() {
+        window.close();
+        setTimeout(function() {
+            if (!window.closed) note.textContent = 'The browser did not allow this page to close itself — close the window directly (Alt+F4 or its × button).';
+        }, 300);
+    });
     // The card reports its height (progress_win.py tellEmbedder) -- taller
     // with a multi-tile preview -- so the frame shows all of it.
     window.addEventListener('message', function(event) {
@@ -192,7 +201,7 @@ function tp3dShowGenerationProgress(progressPort, opts) {
                 if (state.handoff) {
                     if (state.next_url) {
                         note.textContent = 'Opening Post-processing…';
-                        window.location.href = state.next_url;
+                        window.location.replace(state.next_url);
                     } else {
                         finished('Generation finished. You can close this window.');
                     }
@@ -655,7 +664,7 @@ var TP3D_GENERATOR_ICONS = (function() {
             .then(function(r) { return r.json(); })
             .then(function(reply) {
                 if (reply && reply.ok && reply.next_url) {
-                    window.location.href = reply.next_url;
+                    window.location.replace(reply.next_url);
                     return;
                 }
                 done();
@@ -875,7 +884,7 @@ var TP3D_GENERATOR_ICONS = (function() {
                     function openNow() {
                         tile.classList.add('busy');
                         libraryRequest('/library_open', m.id).then(function(reply) {
-                            if (reply && reply.ok && reply.next_url) { window.location.href = reply.next_url; return; }
+                            if (reply && reply.ok && reply.next_url) { window.location.replace(reply.next_url); return; }
                             tile.classList.remove('busy');
                             tp3dAlert((reply && reply.message) || 'Could not open that map.', 'My Maps');
                         }).catch(function() {

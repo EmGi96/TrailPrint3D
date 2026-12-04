@@ -4036,16 +4036,22 @@ def _generate_trails(
     return trails
 
 
-def hand_off_puzzle_to_post_process(context, before, back_to):
+def hand_off_puzzle_to_post_process(context, gen, back_to):
     """A puzzle generator's page stayed open on Generate: select the pieces
-    the generation just made (every puzzle piece not in *before*, the scene's
-    object names beforehand) and switch the page to Post-processing for them
-    -- Text and SVG only. With no pieces, the page just closes."""
+    the generation just made (the puzzle pieces in *gen*'s collection -- its
+    utils.generation_collection, None if it never got that far) and switch
+    the page to Post-processing for them -- Text and SVG only. With no
+    pieces, the page just closes.
+
+    Not a before/after diff of object names: the generation first clears the
+    previous one, so a regenerated puzzle's pieces get the very names of the
+    pieces they replace, and such a diff finds none."""
     from . import post_process
 
+    collection = gen.collection if gen is not None else None
     pieces = [
-        o for o in context.scene.objects
-        if o.name not in before and post_process.is_page_map(o, puzzle=True)
+        o for o in (collection.all_objects if collection is not None else ())
+        if o.name in context.scene.objects and post_process.is_page_map(o, puzzle=True)
     ]
     if pieces:
         for obj in context.selected_objects:
@@ -4116,7 +4122,7 @@ class TP3D_OT_puzzle_configurator(bpy.types.Operator):
         from .utils.osm import exclusions
 
         stay_open = False
-        before = {o.name for o in context.scene.objects}
+        gen = None
         try:
             data = json.loads(rp.read_text(encoding="utf-8"))
             stay_open = bool(data.get("stay_open"))
@@ -4134,7 +4140,8 @@ class TP3D_OT_puzzle_configurator(bpy.types.Operator):
             # Everything it makes goes into a collection of its own.
             from .props import igc_trail_generation  # deferred
 
-            with utils.generation_collection(context, "puzzle", "Jigsaw Puzzle", history_id=data.get("history_id")):
+            gen = utils.generation_collection(context, "puzzle", "Jigsaw Puzzle", history_id=data.get("history_id"))
+            with gen:
                 # IGC trails are always extruded.
                 with igc_trail_generation(data.get("gpx_paths")):
                     self._apply_puzzle_result(context, data)
@@ -4158,7 +4165,7 @@ class TP3D_OT_puzzle_configurator(bpy.types.Operator):
             mp.take_embedded_progress_port()
 
         if stay_open:
-            hand_off_puzzle_to_post_process(context, before, "puzzle_configurator")
+            hand_off_puzzle_to_post_process(context, gen, "puzzle_configurator")
         return {"FINISHED"}
 
     def _start_prefetch(self, context, request):
@@ -4246,17 +4253,18 @@ class TP3D_OT_puzzle_configurator(bpy.types.Operator):
         overlay = _progress.ProgressOverlay.get()
         start_time = time.time()
 
-        # The puzzle cutter only knows how to cut terrain_obj itself apart --
-        # elements not painted directly onto it ("Separate objects" /
-        # "Single-Color mode") are built as their own standalone objects and
-        # never get sliced along the jigsaw lines. Roads and Buildings are
-        # handled separately: cut_into_puzzle_pieces re-clips their generated
-        # geometry per piece after terrain cutting.
-        if props.elementMode != "PAINT":
+        # Paint on Map: elements are painted onto terrain_obj itself, and
+        # cut_into_puzzle_pieces re-clips Roads/Buildings per piece from their
+        # caches. Multi Extruder: every element is its own shell sitting in a
+        # recess of the terrain -- cut_into_puzzle_pieces slices each shell
+        # along the same piece outlines (element_objs below). The other modes
+        # build elements that aren't cut that way, so they fall back to Paint.
+        multi_extruder = props.elementMode == "MULTI_EXTRUDER"
+        if props.elementMode not in ("PAINT", "MULTI_EXTRUDER"):
             props.elementMode = "PAINT"
             _progress.WarningsOverlay.add_warning(
                 _rpt(
-                    "Puzzles only support the \"Paint on Map\" element mode — switched automatically."
+                    "Puzzles only support the \"Paint on Map\" and \"Multi Extruder\" element modes — switched to \"Paint on Map\"."
                 ),
                 "warn",
             )
@@ -4539,6 +4547,7 @@ class TP3D_OT_puzzle_configurator(bpy.types.Operator):
         # any shortfall the recess check would catch is just float-precision
         # noise between this step's lowest_z and createTerrainFromSelected's
         # own re-derived one, not a real need to dig into the bottom.
+        objs_before_tile = set(bpy.data.objects)
         utils.runTileGeneration(
             manage_overlay=False,
             skip_bottom_recess=True,
@@ -4546,29 +4555,46 @@ class TP3D_OT_puzzle_configurator(bpy.types.Operator):
             progress_end=0.6,
         )
 
-        # roads_obj was used as a boolean cutter during generation; delete it
-        # now — per-piece road geometry is rebuilt from the polygon cache below.
-        roads_obj = bpy.data.objects.get(f"{puzzle_name}_ROADS")
-        if roads_obj is not None:
-            bpy.data.objects.remove(roads_obj, do_unlink=True)
-        from .utils.generation import elements as _gen_utils
+        element_objs = []
+        if multi_extruder:
+            # Every element (roads and buildings included) is a finished shell
+            # sitting in its own recess of `blank` -- sliced per piece (and
+            # for the holder's terrain rim) instead of rebuilt from caches.
+            from .utils.generation.output import _ELEMENT_OBJECT_TYPES
 
-        # In CREATE_TEXTURE mode roads are already baked into the UV texture
-        # by createTerrainFromSelected above; skip the 3D per-piece rebuild.
-        # (Trail handling is separate -- see the gpx_paths block below.)
-        _texture_mode = props.elementMode == "CREATE_TEXTURE"
-        roads_data = (
-            None if _texture_mode else getattr(_gen_utils, "_puzzle_roads_data", None)
-        )
+            element_objs = [
+                o for o in bpy.data.objects
+                if o not in objs_before_tile
+                and o.type == "MESH"
+                and o.get("Object type") in _ELEMENT_OBJECT_TYPES
+                and o.name in context.scene.objects
+            ]
+            roads_data = None
+            buildings_data = None
+        else:
+            # roads_obj was used as a boolean cutter during generation; delete it
+            # now — per-piece road geometry is rebuilt from the polygon cache below.
+            roads_obj = bpy.data.objects.get(f"{puzzle_name}_ROADS")
+            if roads_obj is not None:
+                bpy.data.objects.remove(roads_obj, do_unlink=True)
+            from .utils.generation import elements as _gen_utils
 
-        # buildings_obj was only needed as an intermediate whole-map mesh;
-        # per-piece building geometry is rebuilt from the footprint cache below.
-        buildings_obj = bpy.data.objects.get(f"{puzzle_name}_BUILDINGS")
-        if buildings_obj is not None:
-            bpy.data.objects.remove(buildings_obj, do_unlink=True)
-        from .utils.osm import buildings as _bld_utils
+            # In CREATE_TEXTURE mode roads are already baked into the UV texture
+            # by createTerrainFromSelected above; skip the 3D per-piece rebuild.
+            # (Trail handling is separate -- see the gpx_paths block below.)
+            _texture_mode = props.elementMode == "CREATE_TEXTURE"
+            roads_data = (
+                None if _texture_mode else getattr(_gen_utils, "_puzzle_roads_data", None)
+            )
 
-        buildings_data = getattr(_bld_utils, "_puzzle_buildings_data", None)
+            # buildings_obj was only needed as an intermediate whole-map mesh;
+            # per-piece building geometry is rebuilt from the footprint cache below.
+            buildings_obj = bpy.data.objects.get(f"{puzzle_name}_BUILDINGS")
+            if buildings_obj is not None:
+                bpy.data.objects.remove(buildings_obj, do_unlink=True)
+            from .utils.osm import buildings as _bld_utils
+
+            buildings_data = getattr(_bld_utils, "_puzzle_buildings_data", None)
         from .utils.osm import gen as _osm_gen
 
         # Snap trails against the continuous tile before cutting — avoids raycasting misses in the inter-piece gaps.
@@ -4593,12 +4619,15 @@ class TP3D_OT_puzzle_configurator(bpy.types.Operator):
         # own terrain rim can still be cut from this SAME object/paint pass
         # below instead of a second, independently-generated tile.
         overlay.update(0.75, f"Create Puzzle Piece 0/{len(pieces)}", "")
+        element_parts = []
         piece_objs, piece_seam_polys = utils.cut_into_puzzle_pieces(
             blank,
             pieces,
             tolerance,
             roads_data=roads_data,
             buildings_data=buildings_data,
+            element_objs=element_objs,
+            element_parts_out=element_parts,
             piece_bounds=(puzzle_min_x, puzzle_max_x, puzzle_min_y, puzzle_max_y)
             if frame_terrain_requested
             else None,
@@ -4680,10 +4709,20 @@ class TP3D_OT_puzzle_configurator(bpy.types.Operator):
                     # above) isn't extended with this yet, so frame_terrain_
                     # requested is only ever actually consumed here.
                     frame_terrain_obj=blank if frame_terrain_requested else None,
+                    frame_element_objs=element_objs if frame_terrain_requested else None,
+                    frame_element_parts_out=element_parts,
                     rotation_deg=puzzle_rotation,
                 )
             if holder_obj is not None:
                 holder_obj.name = f"{puzzle_name}_Holder"
+
+        # Multi Extruder: the whole-map shells were only the source for the
+        # per-piece (and holder rim) parts cut from them above.
+        for elem in element_objs:
+            try:
+                bpy.data.objects.remove(elem, do_unlink=True)
+            except ReferenceError:
+                pass
 
         # Safety net, not the normal path -- build_puzzle_holder above
         # already consumes (removes) `blank` itself whenever frame_terrain_obj
@@ -4708,7 +4747,7 @@ class TP3D_OT_puzzle_configurator(bpy.types.Operator):
         )
         export.save_history_thumbnail(data.get("history_id"), finished_objs)
         overlay.update(0.97, "Exporting…", "")
-        export.auto_export_puzzle(finished_objs + trail_decals, puzzle_name)
+        export.auto_export_puzzle(finished_objs + element_parts + trail_decals, puzzle_name)
         # Re-zoom LAST, after the thumbnail render -- customThumbnail swaps in
         # its own temp top-down camera view for the screenshot and then tries
         # to restore the previous one, but a direct RegionView3D.view_matrix
