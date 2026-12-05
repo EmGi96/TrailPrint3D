@@ -191,6 +191,123 @@ def boolean_operation(
     return obj_a
 
 
+def grown_cutter(obj, tolerance):
+    """A new solid prism of *obj*'s footprint grown by *tolerance* mm, over
+    *obj*'s own height -- to cut a recess with a gap around *obj* (a
+    Single Extruder Mode inlay). Built around *obj*'s origin, not in world
+    coordinates: maps sit far from the world origin. None if *obj* has no
+    footprint. The caller removes it."""
+    from shapely.affinity import translate as _shp_translate
+
+    from . import geometry2d as _g2d
+
+    fp = _g2d.footprint_with_holes(obj)
+    if fp is None or fp.is_empty:
+        return None
+    fp = _g2d.validate(_g2d.union([fp.buffer(tolerance)]) or fp.buffer(tolerance))
+    if fp is None or fp.is_empty:
+        return None
+    mw = obj.matrix_world
+    origin = mw.translation.copy()
+    fp = _shp_translate(fp, xoff=-origin.x, yoff=-origin.y)
+    zs = [(mw @ v.co).z - origin.z for v in obj.data.vertices]
+    verts, faces = [], []
+    for poly in _g2d.iter_polygons(fp):
+        for part in _g2d.iter_polygons(_g2d.validate(poly, force=True)):
+            _extrude_flat_polygon(_g2d, part, min(zs), max(zs), verts, faces)
+    if not verts:
+        return None
+    mesh = bpy.data.meshes.new(f"{obj.name}_gap_cutter")
+    mesh.from_pydata(verts, [], faces)
+    mesh.update()
+    _clean_solid_mesh(mesh)
+    cutter = bpy.data.objects.new(mesh.name, mesh)
+    (obj.users_collection[0] if obj.users_collection else bpy.context.collection).objects.link(cutter)
+    cutter.location = origin
+    bpy.context.view_layer.update()
+    return cutter
+
+
+class keep_target_materials:
+    """``with keep_target_materials(target, cutter): <cut cutter from target>``
+    -- the faces the cut makes (its floor and walls) keep the material of
+    the target surface they were cut into. A boolean gives them the
+    cutter's material instead (and adds its slots to the target), so a
+    "Cut in" text came out in the text's color, or none at all.
+
+    Each face lying on the cutter's surface takes the material of the
+    nearest face the target had before the cut; slots the cut added are
+    dropped again. *cutter* must stay where it was cut until the block
+    ends."""
+
+    # mm: how close a face centre must be to the cutter's surface to count
+    # as made by the cut (target-local coordinates, near its origin).
+    _ON_CUTTER = 0.005
+
+    def __init__(self, target, cutter):
+        self.target = target
+        self.cutter = cutter
+
+    def __enter__(self):
+        from mathutils.bvhtree import BVHTree  # type: ignore
+
+        mesh = self.target.data
+        bpy.context.view_layer.update()  # current matrices for the cutter
+        self.slots = len(mesh.materials)
+        self.before = None
+        self.cutter_bvh = None
+        if not mesh.polygons or self.cutter.type != "MESH" or not self.cutter.data.polygons:
+            return self
+        self.before = BVHTree.FromPolygons(
+            [v.co.copy() for v in mesh.vertices], [tuple(p.vertices) for p in mesh.polygons]
+        )
+        self.materials = [p.material_index for p in mesh.polygons]
+        to_target = self.target.matrix_world.inverted() @ self.cutter.matrix_world
+        cutter_verts = [to_target @ v.co for v in self.cutter.data.vertices]
+        self.cutter_bvh = BVHTree.FromPolygons(cutter_verts, [tuple(p.vertices) for p in self.cutter.data.polygons])
+        pad = self._ON_CUTTER * 10
+        self.box = (
+            [min(v[i] for v in cutter_verts) - pad for i in range(3)],
+            [max(v[i] for v in cutter_verts) + pad for i in range(3)],
+        )
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        if exc_type is not None:
+            return False
+        mesh = self.target.data
+        if self.before is not None:
+            import numpy as np
+
+            count = len(mesh.polygons)
+            centers = np.empty(count * 3, dtype=np.float64)
+            mesh.polygons.foreach_get("center", centers)
+            centers = centers.reshape(-1, 3)
+            index = np.empty(count, dtype=np.int32)
+            mesh.polygons.foreach_get("material_index", index)
+            lo, hi = np.array(self.box[0]), np.array(self.box[1])
+            # Only faces near the cutter can have come from it.
+            near = np.flatnonzero(np.all((centers >= lo) & (centers <= hi), axis=1) | (index >= self.slots))
+            changed = False
+            for i in near:
+                centre = Vector(centers[i])
+                if index[i] < self.slots:
+                    hit = self.cutter_bvh.find_nearest(centre)
+                    if hit[0] is None or hit[3] > self._ON_CUTTER:
+                        continue
+                hit = self.before.find_nearest(centre)
+                if hit[2] is not None:
+                    index[i] = self.materials[hit[2]]
+                    changed = True
+            if changed:
+                mesh.polygons.foreach_set("material_index", index)
+        # Slots the cut brought along, now unused.
+        while len(mesh.materials) > self.slots:
+            mesh.materials.pop(index=len(mesh.materials) - 1)
+        mesh.update()
+        return False
+
+
 def cut_from(target, cutter):
     """Boolean DIFFERENCE of *cutter* from *target* that doesn't silently do
     nothing: MANIFOLD when both are watertight, else EXACT, and a retry with
@@ -632,8 +749,18 @@ def intersectWithTile(tile, element, extrude_amount=1.0, solver="EXACT"):
         dup.select_set(True)
         bpy.context.view_layer.objects.active = dup
 
-        # Stretch the duplicate vertically so it clips the element to the tile outline.
-        dup.scale.z = 50
+        # Stretch the duplicate vertically so it clips the element to the tile
+        # outline -- upwards from its lowest point, where the bottom-side
+        # elements this is for sit. Not about the origin: a backplate's is
+        # its top face, and its map recess there, stretched downwards, would
+        # swallow the whole bottom and clip the element away.
+        if dup.data.vertices:
+            zmin = min(v.co.z for v in dup.data.vertices)
+            dup.data.transform(
+                Matrix.Translation((0.0, 0.0, zmin))
+                @ Matrix.Diagonal((1.0, 1.0, 50.0, 1.0))
+                @ Matrix.Translation((0.0, 0.0, -zmin))
+            )
 
         # Apply the Solidify modifier (ensure we're in OBJECT mode)
         if bpy.context.mode != "OBJECT":
@@ -3349,14 +3476,18 @@ def remeshClearing(obj, voxelSize2, tolerance, map_obj=None):
 
 
 def single_color_mode_mesh_remesh(
-    original, map, tolerance=None, map_outline=None, shared_bottom_z=None
+    original, map, tolerance=None, map_outline=None, shared_bottom_z=None, min_tolerance=0.025
 ):
+    """Cut *original*'s footprint (grown by *tolerance*) out of *map* as a
+    recess the element then sits in as its own part. *min_tolerance*: the
+    smallest gap used -- 0 together with tolerance 0 gives an exact fit
+    (the Post-processing page's MEM, Multi Extruder Mode)."""
 
     # Original = Element usually
 
     if tolerance == None:
         tolerance = bpy.context.scene.tp3d.toleranceElements
-    tolerance = max(0.025, tolerance)
+    tolerance = max(min_tolerance, tolerance)
     from . import geometry2d as _g2d  # deferred to avoid circular import at load time
     from .terrain import _count_non_manifold
 
@@ -4357,8 +4488,20 @@ def projection(operation, Mapobject, obj, color=None):
 
         remove_objects(thicker)
 
+    if operation == "multiExtruder":
+        # Multi Extruder Mode: the same separate part in its recess, but an
+        # exact fit -- no tolerance gap (printed in one go with the map).
+        merge_with_map(Mapobject, obj, True)
+
+        obj.data.materials.clear()
+
+        thicker = single_color_mode_mesh_remesh(obj, Mapobject, tolerance=0.0, min_tolerance=0.0)
+
+        remove_objects(thicker)
+
     if operation == "negative":
         merge_with_map(Mapobject, obj, True, floor_below_terrain=True)
         _keep_wall_at_map_edge(obj, Mapobject)
-        boolean_operation(Mapobject, obj, "DIFFERENCE")
+        with keep_target_materials(Mapobject, obj):
+            boolean_operation(Mapobject, obj, "DIFFERENCE")
         remove_objects(obj)

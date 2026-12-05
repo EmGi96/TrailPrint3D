@@ -649,6 +649,20 @@ def build_objects(p, collection, name='MedalHolder'):
     return plate, texts
 
 
+def lay_flat_side_down(p, objs):
+    """Turn the built holder (*objs*: plate and texts, as build_objects made
+    them) over onto its flat front face, the way it sits on the print bed:
+    front face at z = 0, back pocket / magnet holes / keyholes facing up.
+    A half turn about Y, baked into the meshes, so display "up" stays +Y in
+    the top view. Raised texts then point down, under the front face."""
+    from mathutils import Matrix  # type: ignore
+
+    flip = Matrix.Translation((0.0, 0.0, p['thickness'])) @ Matrix.Rotation(math.pi, 4, 'Y')
+    for obj in objs:
+        obj.data.transform(flip)
+        obj.data.update()
+
+
 def remove_object(obj):
     mesh = obj.data
     bpy.data.objects.remove(obj, do_unlink=True)

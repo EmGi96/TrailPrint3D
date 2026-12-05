@@ -49,8 +49,12 @@ MAX_UNDO_STEPS = 5
 # Shapes dovetail_cutout knows how to cut.
 DOVETAIL_SHAPES = {"SQUARE", "HEXAGON", "OCTAGON"}
 
-# Text / SVG / heightmap operation choices (utils.projection's names).
-PROJECTION_OPERATIONS = {"paint", "singleColorMode_remesh", "negative"}
+# Text / SVG / heightmap operation choices (utils.projection's names): the
+# page's Paint, SEM (Single Extruder Mode: its own part in a recess with the
+# Elements tolerance as gap), MEM (Multi Extruder Mode: the same, an exact
+# fit) and Cut in.
+PROJECTION_OPERATIONS = {"paint", "singleColorMode_remesh", "multiExtruder", "negative"}
+SEM_OPERATION = "singleColorMode_remesh"
 
 # The Pin tool's shapes, sized in mm on the page; both stand on their
 # origin, their lowest point 1 mm in the ground.
@@ -149,6 +153,34 @@ def is_page_map(obj, puzzle=False) -> bool:
         )
     except ReferenceError:  # a removed object still held by a PointerProperty
         return False
+
+
+# The page's accessory mode: a Medal Holder or Backplate Generator plate
+# (the generator stamps this on it, with its kind as value). Like puzzle
+# mode, only Text and SVG -- the map tools need terrain to work on.
+ACCESSORY_PROP = "PostProcessAccessory"
+
+
+def is_accessory(obj) -> bool:
+    """A Medal Holder / Backplate Generator plate the page can work on."""
+    try:
+        return obj is not None and obj.type == "MESH" and bool(obj.get(ACCESSORY_PROP))
+    except ReferenceError:
+        return False
+
+
+def find_page_accessories(context) -> list:
+    """The selected Medal Holder / Backplate Generator plates (a selected
+    medal holder text counts as its plate, which shares its collection)."""
+    found = {o.name: o for o in context.selected_objects if is_accessory(o)}
+    for obj in context.selected_objects:
+        home = home_collection(obj)
+        if obj.name in found or home is None or obj.get("Object type") not in {"MEDAL_HOLDER", "TEXT"}:
+            continue
+        for other in home.all_objects:
+            if is_accessory(other):
+                found.setdefault(other.name, other)
+    return sorted(found.values(), key=lambda o: o.name)
 
 
 def _in_scene(scene, obj) -> bool:
@@ -268,12 +300,16 @@ def _centre_on(obj, boxes, margin=1.0) -> bool:
 
 def collection_targets(collection):
     """(map names, puzzle) the page works on for *collection*: its maps, or
-    else its puzzle pieces (puzzle mode)."""
+    else its puzzle pieces (puzzle mode), or else its Medal Holder /
+    Backplate plate (accessory mode, puzzle False)."""
     objects = list(collection.all_objects)
     maps = sorted(o.name for o in objects if is_page_map(o))
     if maps:
         return maps, False
-    return sorted(o.name for o in objects if is_page_map(o, puzzle=True)), True
+    pieces = sorted(o.name for o in objects if is_page_map(o, puzzle=True))
+    if pieces:
+        return pieces, True
+    return sorted(o.name for o in objects if is_accessory(o)), False
 
 
 def home_collection(obj):
@@ -1664,6 +1700,56 @@ def map_info(context, map_obj, companions, index):
     }
 
 
+def accessory_info(context, obj, index):
+    """map_info for a Medal Holder / Backplate plate (accessory mode): the
+    same keys, with every map-only tool marked as not available -- the page
+    shows only Text and SVG then anyway."""
+    minx, miny, minz, maxx, maxy, maxz = _world_bounds(obj)
+    reason = _rpt("Only Text and SVG for medal holders and backplates")
+    return {
+        "name": obj.name,
+        "index": index,
+        "shape": obj.get("Shape"),
+        "bounds": [minx, miny, minz, maxx, maxy, maxz],
+        "bottomZ": minz,
+        "originZ": obj.matrix_world.translation.z,
+        "originX": obj.matrix_world.translation.x,
+        "originY": obj.matrix_world.translation.y,
+        "base": obj.name,
+        "colorRange": None,
+        "baseColor": None,
+        "splitReasonSEM": reason,
+        "splitReasonMEM": reason,
+        "hasColors": False,
+        "textured": False,
+        "colorHeight": False,
+        "contourLines": False,
+        "mmPerMeter": None,
+        "groundMmPerMeter": None,
+        "treesReason": reason,
+        "recessReason": None,
+        "treesRecessReason": None,
+        "treesTooSmall": False,
+        "trees": False,
+        "snow": False,
+        "notes": [],
+        "magnetHoles": False,
+        "dovetail": False,
+        "dovetailReason": reason,
+        "dovetailSpots": [],
+        "bottomMark": None,
+        "backplate": False,
+        "backplateSettings": None,
+        "backplateReason": reason,
+        "textCodes": None,
+        "outlineSize": None,
+        "edgeTextSpots": [],
+        "edgeTexts": {},
+        "edgeTextReason": reason,
+        "shapeRotation": 0,
+    }
+
+
 def default_export_name(context, maps) -> str:
     """The page's File name to start with -- one name for both the export
     file and the map in "My Maps": the map's own name (its generation
@@ -1820,11 +1906,16 @@ class PostProcessSession:
     # every piece; Snow is painted too, over the pieces as one map (see
     # _snow_surface / _snow_threshold).
     PUZZLE_ACTIONS = ("text", "svg", "bottom_mark", "colors", "snow")
+    # Accessory mode (a Medal Holder / Backplate plate, see is_accessory):
+    # only these -- every other tool needs a map's terrain.
+    ACCESSORY_ACTIONS = ("text", "svg")
 
-    def __init__(self, map_names, puzzle=False):
+    def __init__(self, map_names, puzzle=False, accessory=False):
         self.map_names = list(map_names)
         # Working on puzzle pieces (see is_page_map) -- Text and SVG only.
         self.puzzle = bool(puzzle)
+        # Working on Medal Holder / Backplate plates -- Text and SVG only.
+        self.accessory = bool(accessory) and not self.puzzle
         self._undo_stack = []
         # Changed since it was last saved to "My Maps" (Save), or never saved.
         self._changed = False
@@ -1839,7 +1930,9 @@ class PostProcessSession:
         result = []
         for name in self.map_names:
             obj = context.scene.objects.get(name)
-            if obj is not None and is_page_map(obj, self.puzzle):
+            if obj is None:
+                continue
+            if is_accessory(obj) if self.accessory else is_page_map(obj, self.puzzle):
                 result.append(obj)
         return result
 
@@ -1883,6 +1976,8 @@ class PostProcessSession:
         if kind == "tutorial_sample":
             names = create_post_process_tutorial_sample(context)
             self.map_names = names
+            # The sample is a map: back to the full tool set.
+            self.puzzle = self.accessory = False
             self._undo_stack = []
             self._changed = False
             self._forget_tree_probes()
@@ -2004,7 +2099,8 @@ class PostProcessSession:
 
     def info(self, context):
         maps, companions = self.page_objects(context)
-        infos = [map_info(context, m, companions, i) for i, m in enumerate(maps)]
+        infos = [accessory_info(context, m, i) if self.accessory else map_info(context, m, companions, i)
+                 for i, m in enumerate(maps)]
         ranges = [i["colorRange"] for i in infos if i["colorRange"]]
         return {
             "maps": infos,
@@ -2012,6 +2108,7 @@ class PostProcessSession:
             "undo": [s.label for s in self._undo_stack],
             "premium": bool(temp.PREMIUMVERSION),
             "puzzle": self.puzzle,
+            "accessory": self.accessory,
             # The Save button: in My Maps / changed since.
             **dict(zip(("saved", "changed"), self.save_state(context))),
             "mapName": (self.current_collection(context).name if maps else ""),
@@ -2211,6 +2308,9 @@ class PostProcessSession:
         if self.puzzle and action not in self.PUZZLE_ACTIONS:
             return {"messages": [{"level": "ERROR", "text": _rpt(
                 "{action} isn't available for puzzles.").format(action=self._LABELS[action])}]}
+        if self.accessory and action not in self.ACCESSORY_ACTIONS:
+            return {"messages": [{"level": "ERROR", "text": _rpt(
+                "{action} isn't available for medal holders and backplates.").format(action=self._LABELS[action])}]}
         if not self.maps(context):
             return {"messages": [{"level": "ERROR", "text": _rpt("The map is no longer in the scene.")}]}
         maps, companions = self.enabled_objects(context, disabled)
@@ -2694,8 +2794,24 @@ class PostProcessSession:
         operation = params.get("operation", "paint")
         if operation not in PROJECTION_OPERATIONS or self.puzzle:
             operation = "paint"
+        # Medal holders / backplates have no paint texture (the page offers
+        # no Paint for them): cut in instead.
+        if self.accessory and operation == "paint":
+            operation = "negative"
         color = tuple(float(c) for c in params.get("color", (1.0, 1.0, 1.0)))[:3]
         return x, y, rotation, bottom, operation, color if operation == "paint" else None
+
+    @staticmethod
+    def _bottom_fit(context, operation):
+        """How an underside Text / SVG goes in (finish_*_placement's inlay /
+        tolerance): Cut in -- just the recess; SEM -- the shape as its own
+        part with the Elements tolerance as gap around it; MEM (and Paint,
+        which the page doesn't offer there) -- an exact fit."""
+        if operation == "negative":
+            return {"inlay": False, "tolerance": 0.0}
+        if operation == SEM_OPERATION:
+            return {"inlay": True, "tolerance": max(0.025, float(context.scene.tp3d.toleranceElements))}
+        return {"inlay": True, "tolerance": 0.0}
 
     def _apply_text(self, context, maps, companions, params, messages):
         from .operators import finish_text_placement
@@ -2726,7 +2842,8 @@ class PostProcessSession:
             context.scene.cursor.location = target.location.copy()
             low, high = getHighestLowest(target)
             piece.location.z = (low - 0.2) if bottom else (high + 0.2)
-            error = finish_text_placement(context, target, piece, bottom, operation, color)
+            error = finish_text_placement(context, target, piece, bottom, operation, color,
+                                          **self._bottom_fit(context, operation))
             if error:
                 raise RuntimeError(error)
         return True
@@ -2769,7 +2886,8 @@ class PostProcessSession:
                 low, top = low - 0.2, top + 0.2
             piece.location.z = low if bottom else top
             context.scene.cursor.location = target.location.copy()
-            error = finish_svg_placement(context, target, piece, bottom, operation, color)
+            error = finish_svg_placement(context, target, piece, bottom, operation, color,
+                                         **self._bottom_fit(context, operation))
             if error:
                 # Fails the action -- the scene is put back, the page shows why.
                 raise RuntimeError(error)

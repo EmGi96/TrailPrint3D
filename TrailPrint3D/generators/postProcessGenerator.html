@@ -918,7 +918,8 @@ __COMMON_CSS__
             <div class="field-row"><span>Type</span></div>
             <div class="seg pl-type">
                 <button type="button" class="element-mode-btn active" data-op="paint" title="Paints the shape onto the surface in its own color">Paint</button>
-                <button type="button" class="element-mode-btn" data-op="singleColorMode_remesh" title="Builds the shape as its own raised part (Single Extruder)">Raised part</button>
+                <button type="button" class="element-mode-btn" data-op="singleColorMode_remesh" title="Single Extruder Mode: the shape becomes its own part, sitting in a recess with a small gap around it (the Elements tolerance from the settings) -- print it separately in another color and press it in">SEM</button>
+                <button type="button" class="element-mode-btn" data-op="multiExtruder" title="Multi Extruder Mode: the shape becomes its own part, sitting in a recess that fits it exactly (no gap) -- print it together with the model on a multi-color printer">MEM</button>
                 <button type="button" class="element-mode-btn" data-op="negative" title="Cuts the shape into the surface">Cut in</button>
             </div>
             <div class="field-row pl-color-row"><label>Color</label><input type="color" class="pl-color" value="#ffffff"></div>
@@ -1768,10 +1769,13 @@ __COMMON_CSS__
                 $('targetSummary').innerHTML = 'Working on <b></b>';
                 $('targetSummary').querySelector('b').textContent = info.maps[0].name;
             } else if (off) {
-                $('targetSummary').innerHTML = 'Working on <b>' + (n - off) + ' of ' + n + (isPuzzle() ? ' puzzle pieces' : ' maps') +
-                    '</b> — click a ' + (isPuzzle() ? 'piece' : 'tile') + ' to switch it on or off';
+                const kind = isPuzzle() ? ' puzzle pieces' : isAccessory() ? ' plates' : ' maps';
+                $('targetSummary').innerHTML = 'Working on <b>' + (n - off) + ' of ' + n + kind +
+                    '</b> — click a ' + (isPuzzle() ? 'piece' : isAccessory() ? 'plate' : 'tile') + ' to switch it on or off';
             } else if (isPuzzle()) {
                 $('targetSummary').innerHTML = 'Working on <b>' + n + ' puzzle pieces</b> — click a piece to switch it off';
+            } else if (isAccessory()) {
+                $('targetSummary').innerHTML = 'Working on <b>' + n + ' plates</b> — click a plate to switch it off';
             } else {
                 $('targetSummary').innerHTML = 'Working on <b>' + n + ' maps</b> (multi-tile) — click a tile to switch it off';
             }
@@ -1782,13 +1786,18 @@ __COMMON_CSS__
         // others would break the pieces' fit or don't apply.
         // Blender's answer decides once it's there.
         function isPuzzle() { return info.maps.length ? !!info.puzzle : !!S.puzzle; }
+        // Accessory mode (the Medal Holder / Backplate Generators hand off
+        // here): Text and SVG only -- every other tool needs a map's terrain.
+        function isAccessory() { return info.maps.length ? !!info.accessory : !!S.accessory; }
         function applyPuzzleMode() {
-            const allowed = { text: true, svg: true, bottom_mark: true, palette: true, snow: true };
-            const puzzle = isPuzzle();
+            const accessory = isAccessory();
+            const allowed = accessory ? { text: true, svg: true }
+                : { text: true, svg: true, bottom_mark: true, palette: true, snow: true };
+            const restricted = accessory || isPuzzle();
             document.querySelectorAll('.tool').forEach(function(tool) {
-                tool.hidden = puzzle && !allowed[tool.dataset.tool];
+                tool.hidden = restricted && !allowed[tool.dataset.tool];
             });
-            if (puzzle && openTool && !allowed[openTool]) setOpenTool(null);
+            if (restricted && openTool && !allowed[openTool]) setOpenTool(null);
             updateBackplateTextVisibility();
             if (info.maps.length) ['tx', 'sv'].forEach(function(key) { syncPlacementControls(key, true); });
         }
@@ -2859,7 +2868,7 @@ __COMMON_CSS__
         function updateBackplateTextVisibility() {
             const card = document.querySelector('.tool[data-tool="backplate_text"]');
             if (!card) return;
-            const show = !isPuzzle() && info.maps.length > 1
+            const show = !isPuzzle() && !isAccessory() && info.maps.length > 1
                 && info.maps.some(function(m) { return !m.edgeTextReason; });
             card.hidden = !show;
             if (!show && openTool === 'backplate_text') setOpenTool(null);
@@ -3797,6 +3806,14 @@ __COMMON_CSS__
             // bottom-side shapes, always cut in) would change the pieces.
             const puzzle = key !== 'hm' && isPuzzle();
             if (puzzle) { pl.op = 'paint'; pl.bottom = false; }
+            // Medal holders and backplates have no paint texture: no Paint.
+            const noPaint = key !== 'hm' && key !== 'pn' && isAccessory();
+            if (noPaint && pl.op === 'paint') pl.op = 'negative';
+            // Underside: no Paint either -- SEM / MEM (the recess filled with
+            // the shape as its own part, with or without a gap) or Cut in.
+            const bottomTypes = key !== 'hm' && key !== 'pn' && pl.bottom;
+            if (bottomTypes && pl.op === 'paint') pl.op = 'multiExtruder';
+            if (key !== 'pn') slot.querySelector('.pl-type [data-op="paint"]').hidden = noPaint || bottomTypes;
             // The pin's side / type rows stay hidden (set up once above).
             if (key !== 'pn') {
                 slot.querySelector('.pl-side').parentElement.hidden = puzzle;
@@ -3805,8 +3822,6 @@ __COMMON_CSS__
             }
             setSeg(slot.querySelector('.pl-side'), 'side', pl.bottom ? 'bottom' : 'top');
             setSeg(slot.querySelector('.pl-type'), 'op', pl.op);
-            // Bottom-side shapes are always cut in (like the sidebar popups).
-            if (key !== 'hm' && key !== 'pn') slot.querySelector('.pl-type-wrap').hidden = pl.bottom;
             if (key === 'pn') {
                 slot.querySelector('.pl-rot-num').closest('.slider-row').hidden = pl.style !== 'flag';
                 setSeg($('pn_style'), 'style', pl.style);
@@ -3878,7 +3893,9 @@ __COMMON_CSS__
                 geometry = new THREE.ShapeGeometry(shape);
             }
             if (!geometry) { updateHint(); return; }
-            const color = key === 'hm' || pl.bottom ? 0xffd166 : pl.op === 'paint' ? pl.color : pl.op === 'negative' ? 0x2a2a2a : 0xff8a4c;
+            // Cut in: a bright cyan -- the dark grey it was vanished on the
+            // black medal holders / backplates and on dark map colors.
+            const color = key === 'hm' || pl.bottom ? 0xffd166 : pl.op === 'paint' ? pl.color : pl.op === 'negative' ? 0x38c8ff : pl.op === 'multiExtruder' ? 0xc77dff : 0xff8a4c;
             const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({
                 color: placeholder ? 0xffffff : color, side: THREE.DoubleSide, transparent: true,
                 opacity: placeholder ? 0.18 : 0.9, depthTest: false,
@@ -3889,6 +3906,13 @@ __COMMON_CSS__
                 frameLine.computeLineDistances();
                 frameLine.renderOrder = 8;
                 mesh.add(frameLine);
+            } else {
+                // A dark outline keeps the shape readable on a surface of
+                // about its own color (a white paint on a light map).
+                const outline = new THREE.LineSegments(new THREE.EdgesGeometry(geometry),
+                    new THREE.LineBasicMaterial({ color: 0x101418, transparent: true, opacity: 0.85, depthTest: false }));
+                outline.renderOrder = 8;
+                mesh.add(outline);
             }
             mesh.position.set(pl.x, pl.y, placementZ(key));
             mesh.rotation.z = THREE.MathUtils.degToRad(pl.rotation);
@@ -4717,7 +4741,7 @@ __COMMON_CSS__
                 if (!placements[k]) return;
                 const p = s.placements[k];
                 if (k !== 'hm') placements[k].bottom = !!p.bottom;
-                if (['paint', 'singleColorMode_remesh', 'negative'].indexOf(p.op) >= 0) placements[k].op = p.op;
+                if (['paint', 'singleColorMode_remesh', 'multiExtruder', 'negative'].indexOf(p.op) >= 0) placements[k].op = p.op;
                 if (typeof p.color === 'string') placements[k].color = p.color;
                 if (typeof p.rotation === 'number') placements[k].rotation = p.rotation;
                 if (k === 'pn' && (p.style === 'cone' || p.style === 'flag')) placements.pn.style = p.style;

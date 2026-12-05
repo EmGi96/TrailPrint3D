@@ -3106,6 +3106,210 @@ def test_tutorial_sample_creation():
     assert len(info["maps"]) == 1
 
 
+def _accessory(kind):
+    """A real Medal Holder / Backplate Generator result, made by the
+    operator's own _apply_result in its generation collection. Returns the
+    plate."""
+    from TrailPrint3D import operators
+    from TrailPrint3D.utils.scene import generation_collection
+
+    op_class = {
+        "medal_holder": operators.TP3D_OT_medal_holder_generator,
+        "backplate": operators.TP3D_OT_backplate_generator,
+    }[kind]
+    proxy = post_process.OperatorProxy(op_class, _edit=None)
+    bpy.context.scene.cursor.location = (0.0, 0.0, 0.0)
+    with generation_collection(bpy.context, kind, kind, clear_previous=False):
+        plate = proxy._apply_result(bpy.context, {"name": f"PP_{kind}"})
+    assert plate is not None and post_process.is_accessory(plate), kind
+    return plate
+
+
+def test_accessory_mode_text_and_svg_on_medal_holder_and_backplate():
+    """The Medal Holder / Backplate Generators hand off to the page in
+    accessory mode: the new plate is its target, with Text and SVG only --
+    every map tool is refused."""
+    for kind in ("medal_holder", "backplate"):
+        _clear_scene()
+        plate = _accessory(kind)
+        if kind == "medal_holder":
+            # It lies on its flat front face: the bottom is whole, the top
+            # has the medal pocket cut into it.
+            mw = plate.matrix_world
+            zs = [(mw @ v.co).z for v in plate.data.vertices]
+            assert abs(min(zs)) < 1e-4, min(zs)
+
+            low, high = min(zs), max(zs)
+
+            def cap_area(sign, z):
+                return sum(f.area for f in plate.data.polygons
+                           if f.normal.z * sign > 0.99 and abs((mw @ f.center).z - z) < 1e-3)
+
+            bottom, top = cap_area(-1, low), cap_area(1, high)
+            assert bottom > top + 100, (bottom, top)
+        others =[o for o in post_process.home_collection(plate).all_objects if o is not plate]
+        # Not a map, so the page never picks it up as one...
+        _select([plate])
+        assert post_process.find_page_maps(bpy.context) == []
+        # ...but the selected plate (or one of its texts) opens accessory mode.
+        assert post_process.find_page_accessories(bpy.context) == [plate]
+        if others:
+            _select([others[0]])
+            assert post_process.find_page_accessories(bpy.context) == [plate], kind
+        assert post_process.collection_targets(post_process.home_collection(plate)) == ([plate.name], False)
+        # The generator page header's Configuration / Model switch finds it.
+        assert picker_server.model_collection(f"{kind}_generator") == post_process.home_collection(plate)
+
+        session = post_process.PostProcessSession([plate.name], accessory=True)
+        info = session.info(bpy.context)
+        json.dumps(info)
+        assert info["accessory"] is True and info["puzzle"] is False
+        assert [m["name"] for m in info["maps"]] == [plate.name]
+        path = os.path.join(_TMP.name, f"pp_{kind}.glb")
+        assert session.write_glb(bpy.context, path) > 0
+
+        result = session.apply(bpy.context, "magnets", {"count": 2})
+        assert result["messages"][0]["level"] == "ERROR", _messages_text(result)
+
+        x = (plate.matrix_world.translation.x)
+        y = (plate.matrix_world.translation.y)
+        before = set(bpy.data.objects.keys())
+        materials = [m.name for m in plate.data.materials if m is not None]
+        for dx, params in (
+            # No paint texture on a plate: Paint cuts in instead.
+            (-30, {"operation": "paint", "color": [1.0, 0.0, 0.0]}),
+            (-10, {"operation": "singleColorMode_remesh"}),
+            (10, {"operation": "negative"}),
+            (30, {"bottom": True}),
+        ):
+            faces = len(plate.data.polygons)
+            result = session.apply(bpy.context, "text", {
+                "map": plate.name, "text": "HI", "size": 6, "x": x + dx, "y": y, "rotation": 0, **params,
+            })
+            assert result["messages"][0]["level"] == "INFO", (kind, params, _messages_text(result))
+            if params.get("operation") != "singleColorMode_remesh":
+                # Cut in: the recess keeps the plate's own material(s).
+                assert len(plate.data.polygons) > faces, (kind, params)
+                now = [m.name if m is not None else None for m in plate.data.materials]
+                assert now == materials or now[:len(materials)] == materials and set(now[len(materials):]) <= {None}, (kind, params, now)
+                assert all(now[p.material_index] in materials for p in plate.data.polygons), (kind, params, now)
+        result = session.apply(bpy.context, "svg", {
+            "map": plate.name, "svgPath": os.path.join(_SAMPLES, "star.svg"), "scale": 0.2,
+            "x": x, "y": y, "rotation": 0, "bottom": False, "operation": "negative",
+        })
+        assert result["messages"][0]["level"] == "INFO", (kind, _messages_text(result))
+        # Bottom side: the recess (and any inlay) goes into the underside --
+        # a backplate's origin is its top face, which mustn't matter.
+        faces = len(plate.data.polygons)
+        low = min((plate.matrix_world @ v.co).z for v in plate.data.vertices)
+        high = max((plate.matrix_world @ v.co).z for v in plate.data.vertices)
+        objects = set(bpy.context.scene.objects.keys())
+        result = session.apply(bpy.context, "svg", {
+            "map": plate.name, "svgPath": os.path.join(_SAMPLES, "star.svg"), "scale": 0.2,
+            "x": x - 20, "y": y, "rotation": 0, "bottom": True,
+        })
+        assert result["messages"][0]["level"] == "INFO", (kind, _messages_text(result))
+        assert len(plate.data.polygons) > faces, kind
+        for name in set(bpy.context.scene.objects.keys()) - objects:
+            o = bpy.context.scene.objects[name]
+            top = max((o.matrix_world @ mathutils.Vector(c)).z for c in o.bound_box)
+            assert top < (low + high) / 2, (kind, name, top, low, high)
+        for _ in range(6):
+            session.undo(bpy.context)
+        assert set(bpy.data.objects.keys()) == before, kind
+        session.dispose()
+
+
+def test_cut_in_text_keeps_the_maps_own_materials():
+    """Cut in (top and bottom): the recess's floor and walls keep the
+    material of the surface they were cut into -- not the text's, and no
+    slots of its own on the map."""
+    a = _terrain_map("TileA")
+    forest = _material("FOREST", (0.1, 0.4, 0.1))
+    a.data.materials.append(forest)
+    for poly in a.data.polygons:
+        if poly.center.x > 0:
+            poly.material_index = 1
+    _select([a])
+    session = _session([a])
+    for bottom in (False, True):
+        slots = [m.name for m in a.data.materials]
+        result = session.apply(bpy.context, "text", {
+            "map": "TileA", "text": "WWW", "size": 14, "x": 20, "y": -20, "rotation": 0,
+            "bottom": bottom, "operation": "negative",
+        })
+        assert result["messages"][0]["level"] == "INFO", _messages_text(result)
+        assert [m.name for m in a.data.materials] == slots, [m.name for m in a.data.materials]
+        # The text sits wholly on the FOREST half: so does every face cut there.
+        cut = [p for p in a.data.polygons if p.center.x > 12 and -28 < p.center.y < -12
+               and abs(p.normal.z) < 0.99]
+        assert cut, bottom
+        assert all(p.material_index == 1 for p in cut), (bottom, sorted({p.material_index for p in cut}))
+    session.dispose()
+
+
+def test_bottom_side_cut_in_or_multi_extruder_inlay():
+    """Underside text / SVG: Cut in leaves just the recess; Multi Extruder
+    Mode fills it with the shape as its own part (an inlay)."""
+    a = _terrain_map("TileA")
+    _select([a])
+    session = _session([a])
+    shapes = {
+        "text": {"text": "AB", "size": 12},
+        "svg": {"svgPath": os.path.join(_SAMPLES, "star.svg"), "scale": 0.3},
+    }
+    for i, (action, shape) in enumerate(shapes.items()):
+        for j, (operation, inlays) in enumerate((
+                ("negative", 0), ("singleColorMode_remesh", 1), ("multiExtruder", 1))):
+            objects = set(bpy.context.scene.objects.keys())
+            faces = len(a.data.polygons)
+            result = session.apply(bpy.context, action, {
+                "map": "TileA", "x": -25 + 50 * i, "y": -30 + 30 * j, "rotation": 0,
+                "bottom": True, "operation": operation, **shape,
+            })
+            assert result["messages"][0]["level"] == "INFO", (action, operation, _messages_text(result))
+            assert len(a.data.polygons) > faces, (action, operation)
+            added = set(bpy.context.scene.objects.keys()) - objects
+            assert len(added) == inlays, (action, operation, added)
+    session.dispose()
+
+
+def _volume(obj):
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    volume = abs(bm.calc_volume())
+    bm.free()
+    return volume
+
+
+def test_sem_leaves_a_tolerance_gap_mem_an_exact_fit():
+    """SEM and MEM both make the text its own part in a recess -- SEM's
+    recess is grown by the Elements tolerance (a gap to press the part
+    in), MEM's fits it exactly. On top and on the underside."""
+    bpy.context.scene.tp3d.toleranceElements = 0.3
+    for bottom in (False, True):
+        removed = {}
+        for operation in ("singleColorMode_remesh", "multiExtruder"):
+            _clear_scene()
+            a = _terrain_map("TileA")
+            _select([a])
+            session = _session([a])
+            before = _volume(a)
+            objects = set(bpy.context.scene.objects.keys())
+            result = session.apply(bpy.context, "text", {
+                "map": "TileA", "text": "MW", "size": 14, "x": 20, "y": -20, "rotation": 0,
+                "bottom": bottom, "operation": operation,
+            })
+            assert result["messages"][0]["level"] == "INFO", (bottom, operation, _messages_text(result))
+            added = set(bpy.context.scene.objects.keys()) - objects
+            assert len(added) == 1, (bottom, operation, added)  # the text as its own part
+            removed[operation] = before - _volume(a)
+            assert removed[operation] > 0.5, (bottom, operation, removed)
+            session.dispose()
+        # The gap: 0.3 mm all around the letters' outline, a few mm deep.
+        assert removed["singleColorMode_remesh"] > removed["multiExtruder"] * 1.15, (bottom, removed)
+
+
 def main():
     print(f"Post-processing tests (premium={bool(temp.PREMIUMVERSION)})")
     for name, fn in list(globals().items()):

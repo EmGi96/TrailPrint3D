@@ -2646,12 +2646,16 @@ class TP3D_OT_import_text(bpy.types.Operator):
         return {"FINISHED"}
 
 
-def finish_text_placement(context, Mapobject, obj, bottom_side=False, operation="paint", color=None):
+def finish_text_placement(context, Mapobject, obj, bottom_side=False, operation="paint", color=None,
+                          inlay=True, tolerance=0.0):
     """Turn the positioned text object *obj* into its final form on
     *Mapobject*: projected into the top surface (paint / single color /
     negative, see utils.projection) or, with *bottom_side*, sunk into the
-    map's underside. Shared by the Add Text popup and the Post-processing
-    page. Returns None on success, else a user-facing error message."""
+    map's underside -- the recess filled with the text as its own part, or
+    with *inlay* False just the recess. *tolerance* (mm): a gap around the
+    text in that recess (0: an exact fit). Shared by the Add Text popup and
+    the Post-processing page. Returns None on success, else a user-facing
+    error message."""
     # The bpy.ops calls below work on the active, selected object.
     if context.mode != "OBJECT":
         bpy.ops.object.mode_set(mode="OBJECT")
@@ -2699,11 +2703,35 @@ def finish_text_placement(context, Mapobject, obj, bottom_side=False, operation=
     obj.location.z = original_text_z - 0.01
     context.view_layer.update()
     try:
-        utils.cut_from(Mapobject, obj)
+        _cut_bottom_recess(Mapobject, obj, tolerance, utils.cut_from)
     finally:
         obj.location.z = original_text_z
         context.view_layer.update()
+    if not inlay:
+        _remove_mesh_object(obj)
     return None
+
+
+def _cut_bottom_recess(Mapobject, obj, tolerance, cut):
+    """Cut the underside recess for *obj* with *cut*(map, cutter): *obj*
+    itself (an exact fit), or with *tolerance* > 0 its footprint grown by
+    that much (utils.grown_cutter -- the gap a Single Extruder Mode inlay
+    needs). The recess keeps the map's own material, not the shape's."""
+    cutter = utils.grown_cutter(obj, tolerance) if tolerance > 0 else None
+    try:
+        with utils.keep_target_materials(Mapobject, cutter or obj):
+            cut(Mapobject, cutter or obj)
+    finally:
+        if cutter is not None:
+            _remove_mesh_object(cutter)
+
+
+def _remove_mesh_object(obj):
+    """Remove *obj* and its mesh, unless something else still uses it."""
+    data = obj.data
+    bpy.data.objects.remove(obj, do_unlink=True)
+    if isinstance(data, bpy.types.Mesh) and data.users == 0:
+        bpy.data.meshes.remove(data)
 
 
 class TP3D_OT_popup_text(bpy.types.Operator):
@@ -3002,12 +3030,16 @@ def _flatten_to_top_faces(obj):
     obj.data.update()
 
 
-def finish_svg_placement(context, Mapobject, obj, bottom_side=False, operation="paint", color=None):
+def finish_svg_placement(context, Mapobject, obj, bottom_side=False, operation="paint", color=None,
+                         inlay=True, tolerance=0.0):
     """Merge the positioned SVG mesh *obj* (utils.importSVGtoMerge) into
     *Mapobject*: projected into the top surface (see utils.projection) or,
-    with *bottom_side*, sunk into the map's underside. Shared by the Import
-    SVG popup and the Post-processing page. Returns None, or a user-facing
-    message when the bottom recess couldn't be cut."""
+    with *bottom_side*, sunk into the map's underside -- the recess filled
+    with the shape as its own part, or with *inlay* False just the recess.
+    *tolerance* (mm): a gap around the shape in that recess (0: an exact
+    fit). Shared by the Import SVG popup and the Post-processing page.
+    Returns None, or a user-facing message when the bottom recess couldn't
+    be cut."""
     if context.mode != "OBJECT":
         bpy.ops.object.mode_set(mode="OBJECT")
     bpy.ops.object.select_all(action="DESELECT")
@@ -3035,7 +3067,15 @@ def finish_svg_placement(context, Mapobject, obj, bottom_side=False, operation="
         obj.location.z = -1
         utils.projection(operation, Mapobject, obj, color)
     else:
-        obj.location.z = Mapobject.location.z
+        # The map's underside -- not its origin's height: a backplate's
+        # origin is its top face, so the recess was cut (and the SVG left)
+        # on top of it.
+        context.view_layer.update()
+        mw = Mapobject.matrix_world
+        obj.location.z = (
+            min((mw @ v.co).z for v in Mapobject.data.vertices)
+            if Mapobject.data.vertices else Mapobject.location.z
+        )
         obj.scale.z = 0.8
 
         bpy.ops.object.transform_apply(location=False, rotation=True, scale=True)
@@ -3053,13 +3093,15 @@ def finish_svg_placement(context, Mapobject, obj, bottom_side=False, operation="
 
         before = (len(Mapobject.data.vertices), len(Mapobject.data.polygons))
         context.view_layer.update()
-        utils.boolean_operation(Mapobject, obj)
+        _cut_bottom_recess(Mapobject, obj, tolerance, utils.boolean_operation)
         obj.location.z += 0.4
         obj.scale.z *= 0.5
         if (len(Mapobject.data.vertices), len(Mapobject.data.polygons)) == before:
             return _rpt(
                 "The SVG shape isn't watertight (overlapping or open paths), so no recess could be cut into the bottom."
             )
+        if not inlay:
+            _remove_mesh_object(obj)
     return None
 
 
@@ -4064,6 +4106,50 @@ def hand_off_puzzle_to_post_process(context, gen, back_to):
     )
 
 
+class accessory_progress:
+    """``with accessory_progress(stay_open, phase): build()`` -- the Medal
+    Holder / Backplate Generators' progress card. Only when their page
+    stayed open on Send (*stay_open*): it shows the card from the port its
+    /confirm got (progress.SubprocessProgress.start takes it), and later
+    turns into the Post-processing page (hand_off_accessory_to_post_process).
+    Without it, nothing is shown -- the build only takes a moment."""
+
+    def __init__(self, stay_open, phase):
+        self.progress = _progress.SubprocessProgress.get() if stay_open else None
+        self.phase = phase
+
+    def __enter__(self):
+        if self.progress is not None:
+            self.progress.start()
+            self.progress.update(0.5, self.phase)
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        if self.progress is not None:
+            self.progress.finish()
+        return False
+
+
+def hand_off_accessory_to_post_process(context, plate, back_to):
+    """The Medal Holder / Backplate Generator's page stayed open on Send:
+    switch it to Post-processing for the *plate* just made (Text and SVG
+    only), or let it close when the build failed (*plate* None)."""
+    succeeded = plate is not None
+    if succeeded:
+        try:
+            # _apply_result selected it (and its texts) -- the plate alone
+            # is the page's target; the texts come along as its parts.
+            for obj in context.selected_objects:
+                obj.select_set(False)
+            plate.select_set(True)
+            context.view_layer.objects.active = plate
+        except ReferenceError:
+            succeeded = False
+    TP3D_OT_map_generator._hand_off_to_post_process(
+        context, succeeded, back_to=back_to, accessory=True
+    )
+
+
 class TP3D_OT_puzzle_configurator(bpy.types.Operator):
     bl_idname = "tp3d.puzzle_configurator"
     bl_label = _("Jigsaw Puzzle Generator")
@@ -4890,13 +4976,16 @@ class TP3D_OT_map_generator(bpy.types.Operator):
         return {"FINISHED"}
 
     @staticmethod
-    def _hand_off_to_post_process(context, succeeded, back_to="map_generator", puzzle=False):
+    def _hand_off_to_post_process(context, succeeded, back_to="map_generator", puzzle=False,
+                                  accessory=False):
         """The page stayed open on Generate and showed the progress card:
         now switch that same window to the Post-processing page for the new
         map -- or, if there's nothing to post-process, let it close. Also
         used by the Multi Tile Generator (premium TP3D_OT_map_picker, with
-        its new tiles selected) and the puzzle generators (*puzzle*, with
-        the new pieces selected -- the page then offers Text and SVG only);
+        its new tiles selected), the puzzle generators (*puzzle*, with
+        the new pieces selected -- the page then offers Text and SVG only)
+        and the Medal Holder / Backplate Generators (*accessory*, with the
+        new plate selected -- Text and SVG only too);
         *back_to* is the generator the page's "Back to Configuration"
         reopens (one of TP3D_OT_post_process_generator's _BACK_TARGETS)."""
         from . import picker_server as mp
@@ -4905,11 +4994,12 @@ class TP3D_OT_map_generator(bpy.types.Operator):
 
         next_url = None
         # Only with a map to show -- the page would open empty otherwise.
-        # Puzzle pieces aren't maps here; invoke finds those.
-        if succeeded and (puzzle or post_process.find_page_maps(bpy.context)):
+        # Puzzle pieces and plates aren't maps here; invoke finds those.
+        if succeeded and (puzzle or accessory or post_process.find_page_maps(bpy.context)):
             try:
                 result = bpy.ops.tp3d.post_process_generator(
-                    "INVOKE_DEFAULT", reuse_window=True, back_to=back_to, puzzle=puzzle
+                    "INVOKE_DEFAULT", reuse_window=True, back_to=back_to, puzzle=puzzle,
+                    accessory=accessory,
                 )
             except RuntimeError as exc:
                 print(f"{back_to}: could not open Post-processing: {exc}")
@@ -5700,11 +5790,15 @@ class TP3D_OT_medal_holder_generator(bpy.types.Operator):
         if not (rp.exists() and rp.stat().st_size > 0):
             return {"PASS_THROUGH"}
 
+        plate = None
+        stay_open = False
         try:
             data = json.loads(rp.read_text(encoding="utf-8"))
-            # Everything it makes goes into a collection of its own.
-            with utils.generation_collection(context, "medal_holder", "Medal Holder", history_id=data.get("history_id")):
-                self._apply_result(context, data)
+            stay_open = bool(data.get("stay_open"))
+            with accessory_progress(stay_open, _rpt("Building the medal holder")):
+                # Everything it makes goes into a collection of its own.
+                with utils.generation_collection(context, "medal_holder", "Medal Holder", history_id=data.get("history_id")):
+                    plate = self._apply_result(context, data)
         except Exception:  # noqa: BLE001 - Wide exception catch for medal holder result application
             import traceback
 
@@ -5716,7 +5810,10 @@ class TP3D_OT_medal_holder_generator(bpy.types.Operator):
             except OSError:
                 pass
             self._cleanup(context)
+            mp.take_embedded_progress_port()  # never left over for a later generation
 
+        if stay_open:
+            hand_off_accessory_to_post_process(context, plate, "medal_holder_generator")
         return {"FINISHED"}
 
     def _build_preview(self, context, request):
@@ -5801,6 +5898,9 @@ class TP3D_OT_medal_holder_generator(bpy.types.Operator):
         name = str(data.get("name") or "").strip()[:60] or "MedalHolder"
         plate, texts = medal_holder.build_objects(params, context.collection, name=name)
         medal_holder.assign_scene_materials(plate, texts)
+        # Flat front face on the ground, like it's printed -- also how the
+        # Post-processing page shows it (Text and SVG then go on the back).
+        medal_holder.lay_flat_side_down(params, [plate] + [obj for _slot, obj in texts])
 
         for obj in context.selected_objects:
             obj.select_set(False)
@@ -5812,6 +5912,10 @@ class TP3D_OT_medal_holder_generator(bpy.types.Operator):
             obj["Version"] = const.ADDON_VERSION
             obj.select_set(True)
         context.view_layer.objects.active = plate
+        # What the Post-processing page works on (Text and SVG).
+        from .post_process import ACCESSORY_PROP
+
+        plate[ACCESSORY_PROP] = "medal_holder"
         # The holder is already built: a zoom that can't run (no 3D viewport
         # on screen, not in Object Mode) mustn't report as a failed generation.
         try:
@@ -5821,6 +5925,7 @@ class TP3D_OT_medal_holder_generator(bpy.types.Operator):
         self.report(
             {"INFO"}, _rpt('Created medal holder "{name}"').format(name=plate.name)
         )
+        return plate
 
     def _cleanup(self, context):
         wm = context.window_manager
@@ -5884,11 +5989,15 @@ class TP3D_OT_backplate_generator(bpy.types.Operator):
         if not (rp.exists() and rp.stat().st_size > 0):
             return {"PASS_THROUGH"}
 
+        plate = None
+        stay_open = False
         try:
             data = json.loads(rp.read_text(encoding="utf-8"))
-            # Everything it makes goes into a collection of its own.
-            with utils.generation_collection(context, "backplate", "Backplate", history_id=data.get("history_id")):
-                self._apply_result(context, data)
+            stay_open = bool(data.get("stay_open"))
+            with accessory_progress(stay_open, _rpt("Building the backplate")):
+                # Everything it makes goes into a collection of its own.
+                with utils.generation_collection(context, "backplate", "Backplate", history_id=data.get("history_id")):
+                    plate = self._apply_result(context, data)
         except Exception:  # noqa: BLE001 - Wide exception catch for backplate result application
             import traceback
 
@@ -5900,7 +6009,10 @@ class TP3D_OT_backplate_generator(bpy.types.Operator):
             except OSError:
                 pass
             self._cleanup(context)
+            mp.take_embedded_progress_port()  # never left over for a later generation
 
+        if stay_open:
+            hand_off_accessory_to_post_process(context, plate, "backplate_generator")
         return {"FINISHED"}
 
     def _build_preview(self, context, request):
@@ -6020,6 +6132,10 @@ class TP3D_OT_backplate_generator(bpy.types.Operator):
             obj["Version"] = const.ADDON_VERSION
             obj.select_set(True)
         context.view_layer.objects.active = plate
+        # What the Post-processing page works on (Text and SVG).
+        from .post_process import ACCESSORY_PROP
+
+        plate[ACCESSORY_PROP] = "backplate"
         # See TP3D_OT_medal_holder_generator._apply_result.
         try:
             utils.zoom_camera_to_objects(objs)
@@ -6028,6 +6144,7 @@ class TP3D_OT_backplate_generator(bpy.types.Operator):
         self.report(
             {"INFO"}, _rpt('Created backplate "{name}"').format(name=plate.name)
         )
+        return plate
 
     def _cleanup(self, context):
         wm = context.window_manager
@@ -6064,6 +6181,7 @@ class TP3D_OT_post_process_generator(bpy.types.Operator):
     # the premium Sliding Puzzle Generator.
     _BACK_TARGETS = (
         "map_generator", "map_picker", "puzzle_configurator", "sliding_puzzle_configurator",
+        "medal_holder_generator", "backplate_generator",
     )
 
     # Set by the map generator's hand-off: its window switches to this page
@@ -6076,6 +6194,9 @@ class TP3D_OT_post_process_generator(bpy.types.Operator):
     # Set by the puzzle generators' hand-off: works on the selected puzzle
     # pieces, with Text and SVG only (post_process.PostProcessSession.puzzle).
     puzzle: bpy.props.BoolProperty(default=False, options={"HIDDEN", "SKIP_SAVE"})  # type: ignore
+    # Set by the Medal Holder / Backplate Generators' hand-off: works on the
+    # selected plate, with Text and SVG only (post_process.is_accessory).
+    accessory: bpy.props.BoolProperty(default=False, options={"HIDDEN", "SKIP_SAVE"})  # type: ignore
 
     @classmethod
     def poll(cls, context):
@@ -6231,8 +6352,20 @@ class TP3D_OT_post_process_generator(bpy.types.Operator):
         from . import picker_server as mp
         from . import post_process
 
-        maps = post_process.find_page_maps(context, puzzle=self.puzzle)
-        if not maps and not self.puzzle:
+        if not (self.puzzle or self.accessory):
+            # Only a Medal Holder / Backplate plate selected (no map, no
+            # puzzle piece): accessory mode -- before the last generated
+            # map below would win.
+            selected = context.selected_objects
+            self.accessory = not any(
+                post_process.is_page_map(o) or post_process.is_page_map(o, puzzle=True) for o in selected
+            ) and bool(post_process.find_page_accessories(context))
+        if self.accessory:
+            self.puzzle = False
+            maps = post_process.find_page_accessories(context)
+        else:
+            maps = post_process.find_page_maps(context, puzzle=self.puzzle)
+        if not maps and not (self.puzzle or self.accessory):
             # Only puzzle pieces selected: puzzle mode (Text and SVG only).
             maps = post_process.find_page_maps(context, puzzle=True)
             self.puzzle = bool(maps)
@@ -6248,7 +6381,9 @@ class TP3D_OT_post_process_generator(bpy.types.Operator):
         if rp.exists():
             rp.unlink()
 
-        self._session = post_process.PostProcessSession([m.name for m in maps], puzzle=self.puzzle)
+        self._session = post_process.PostProcessSession(
+            [m.name for m in maps], puzzle=self.puzzle, accessory=self.accessory
+        )
         # The generator the shown map came from (also for one opened from
         # "My Maps") -- "Back to Configuration" goes there, with its settings.
         origin_op, origin_entry = self._map_origin(maps)
@@ -6260,6 +6395,8 @@ class TP3D_OT_post_process_generator(bpy.types.Operator):
         settings["backTo"] = self.back_to if self.back_to in self._BACK_TARGETS else ""
         # Puzzle mode: the page shows only its Text and SVG tools.
         settings["puzzle"] = bool(self.puzzle)
+        # Accessory mode: Text and SVG only, on a medal holder / backplate.
+        settings["accessory"] = bool(self.accessory)
         self._server = mp.start_picker(
             self._result_path,
             html_path=html_path,
