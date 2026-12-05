@@ -267,8 +267,11 @@ function tp3dMapGenerateSteps(withGpx) {
     ];
     var rest = [
         // Draw an area -- skipped when one already exists, since the steps
-        // after it adjust that area.
-        {
+        // after it adjust that area. Left out of the GPX tutorial: its
+        // prepare clears the area, so the import always auto-places one --
+        // as skipped steps they'd only make the step count drop from
+        // "1 of 5" to "2 of 3" right after the import.
+        withGpx ? null : {
             target: '#drawBtn',
             placement: 'right',
             title: 'Draw your area',
@@ -277,7 +280,7 @@ function tp3dMapGenerateSteps(withGpx) {
             waitText: 'Click the pencil',
             skipIf: tp3dHasDrawnArea
         },
-        {
+        withGpx ? null : {
             target: '#map',
             title: 'Draw your area',
             text: 'Click and drag on the map to draw your area, then let go of the mouse.<br><br>' +

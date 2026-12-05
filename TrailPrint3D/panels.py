@@ -866,10 +866,23 @@ def _draw_element_box(layout, props):
                         text=_("Road Height must be > 0 in Paint mode"),
                         icon="ERROR",
                     )
+                if (
+                    props.elementMode == "MULTI_EXTRUDER"
+                    and _any_road
+                    and props.el_sHeight == 0
+                ):
+                    row = sub.row()
+                    row.alert = True
+                    row.label(
+                        text=_("Road Height must be > 0 in Multi Extruder mode"),
+                        icon="ERROR",
+                    )
                 row = sub.row(align=True)
                 row.prop(props, "el_sMultiplier")
                 row.prop(props, "el_sHeight")
-                if props.elementMode != "PAINT":
+                # Only Single Extruder roads are cut into the map; Paint and
+                # Multi Extruder roads sit on it.
+                if props.elementMode not in ("PAINT", "MULTI_EXTRUDER"):
                     row2 = sub.row(align=True)
                     row2.prop(props, "el_sCutTolerance")
                     row2.prop(props, "el_sCutDepth")

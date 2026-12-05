@@ -54,6 +54,12 @@ ALLEY_SERVICE_TYPES: frozenset[str] = frozenset(
 )
 
 
+def roads_cut_into_map(element_mode) -> bool:
+    """Whether roads are built full depth and cut out of the map (Single
+    Extruder: a separate piece seated in a slot). Paint and Multi Extruder
+    roads sit on the terrain instead, with no cutout in the map."""
+    return element_mode not in ("PAINT", "MULTI_EXTRUDER")
+
 
 # ---------------------------------------------------------------------------
 # Config dataclass
@@ -571,6 +577,93 @@ def _build_variable_extruded_mesh(
     return all_verts, faces
 
 
+_LEVEL_TERRAIN_CACHE: dict = {}
+# level_road_tops: how fast (mm per mm) ground past one road width stops
+# counting.
+_LEVEL_FALLOFF = 1.0
+# On the roads object (create_roads): the road width level_road_tops uses.
+_LEVEL_RADIUS_PROP = "tp3d_road_level_radius"
+
+
+def road_level_radius(roads) -> float:
+    """How far level_road_tops reaches across *roads* (its road width), 0
+    when unknown."""
+    try:
+        return float(roads.get(_LEVEL_RADIUS_PROP, 0.0) or 0.0) if roads is not None else 0.0
+    except ReferenceError:
+        return 0.0
+
+
+def _road_ground(terrain_tris: list, road_polygon, known=None):
+    """The ground of the whole road: (KDTree of its points in XY, relative
+    to (ox, oy) -- maps sit hundreds of km out and the KDTree is float32 --
+    their Z, ox, oy). The terrain clipped to the road: every terrain vertex
+    inside it plus where the terrain's edges cross the road's edge. Cached
+    for the last (terrain, road): a puzzle levels every piece against it."""
+    from mathutils.kdtree import KDTree
+
+    key = (id(terrain_tris), len(terrain_tris), id(road_polygon))
+    if _LEVEL_TERRAIN_CACHE.get("key") == key:
+        return _LEVEL_TERRAIN_CACHE["ground"]
+    if known is not None:
+        verts = known  # the caller already clipped it (finalize_roads)
+    else:
+        verts, _tris = g2d.clip_triangles_to_polygon(terrain_tris, road_polygon, 0.0)
+    ground = None
+    if verts:
+        pts = np.asarray(verts, dtype=np.float64)
+        ox, oy = float(pts[0, 0]), float(pts[0, 1])
+        kd = KDTree(len(pts))
+        for i, (x, y, _z) in enumerate(pts):
+            kd.insert((x - ox, y - oy, 0.0), i)
+        kd.balance()
+        ground = (kd, pts[:, 2].copy(), ox, oy)
+    _LEVEL_TERRAIN_CACHE.clear()
+    # The key's objects are held too, so their ids can't be reused.
+    _LEVEL_TERRAIN_CACHE.update(key=key, ground=ground, refs=(terrain_tris, road_polygon))
+    return ground
+
+
+def level_road_tops(
+    top_verts: list, terrain_tris: list, height: float, radius: float, road_polygon=None,
+    whole=False,
+) -> list:
+    """A road top that's level across the road, like the extruded trail's
+    (mesh_ops.extruded_trail_strip). *top_verts* are terrain Z + *height*;
+    each is raised to the highest ground of the whole road (*road_polygon*)
+    within *radius* -- the road's width -- of it, plus *height*. A point on
+    one edge then reaches over to the other edge, so both edges of a
+    cross-section get the same top, and the road is never thinner than
+    *height*. Ground beside the road (the hillside) doesn't count. Depends
+    only on the point and the whole road, so neighbouring puzzle pieces'
+    roads meet. *whole*: *top_verts* already are the whole road
+    (finalize_roads), so its ground needn't be clipped again."""
+    if not top_verts or radius <= 0 or road_polygon is None or road_polygon.is_empty:
+        return top_verts
+    known = [(x, y, z - height) for x, y, z in top_verts] if whole else None
+    ground = _road_ground(terrain_tris, road_polygon, known)
+    if ground is None:
+        return top_verts
+    kd, zs, ox, oy = ground
+    # Ground up to one width away counts in full; past it, less by
+    # _LEVEL_FALLOFF mm per mm, gone at two widths. No hard cut-off: the top
+    # then changes smoothly from point to point (a ground point flipping in
+    # or out at exactly one width would step it -- and two puzzle pieces'
+    # seam vertices, 1 um apart, could disagree).
+    reach = 2.0 * radius
+    out = []
+    for x, y, z in top_verts:
+        best = None
+        for _co, idx, d in kd.find_range((x - ox, y - oy, 0.0), reach):
+            g = float(zs[idx]) - _LEVEL_FALLOFF * max(0.0, d - radius)
+            if best is None or g > best:
+                best = g
+        if best is not None:
+            z = max(z, best + height)
+        out.append((x, y, z))
+    return out
+
+
 # ---------------------------------------------------------------------------
 # Public entry points
 # ---------------------------------------------------------------------------
@@ -611,6 +704,7 @@ def finalize_roads(
     full_depth: bool,
     map_polygon=None,
     cut_depth: float = 0.05,
+    level_radius: float = 0.0,
 ) -> None:
     """Rebuild the road mesh's top surface from the terrain's own triangulated
     grid, clipped to the road footprint, so it shares the exact same
@@ -631,9 +725,10 @@ def finalize_roads(
     use -- see compute_full_depth_bottom_z. It's computed from the road's OWN
     footprint here (not passed in), so it always matches whatever recess the
     caller cut for it.
-    full_depth=False (PAINT): bottom cap mirrors the top, offset down by
-    2*el_sHeight, giving a thin slab that hugs the terrain surface on both
-    faces instead of reaching down to a base at all.
+    full_depth=False (PAINT, MULTI_EXTRUDER): the bottom cap is the terrain
+    surface and the top sits el_sHeight above it -- level across the road
+    when *level_radius* (the road's width, road_level_radius) is given, see
+    level_road_tops.
     """
     _t0 = 0
     _t1 = 0
@@ -671,6 +766,11 @@ def finalize_roads(
     else:
         # top = terrain_z + el_sHeight; bottom = terrain_z (slab sits on surface, not inside it)
         bottom_zs = [z - el_sHeight for _x, _y, z in top_verts]
+        # Level across the road (level_road_tops); the bottom stays on
+        # the terrain.
+        top_verts = level_road_tops(
+            top_verts, terrain_tris, el_sHeight, level_radius, road_polygon, whole=True
+        )
 
     if dbg:
         _t1 = time.time()
@@ -744,12 +844,18 @@ def roads_geometry_for_polygon(
     road_polygon,
     terrain_tris: list,
     el_sHeight: float,
+    level_radius: float = 0.0,
+    whole_road=None,
 ) -> tuple[list | None, list | None]:
     """Return (verts, faces) for the road footprint clipped to *road_polygon*.
 
     Mirrors finalize_roads but for an arbitrary polygon (e.g. one puzzle piece).
-    Returns (None, None) if the polygon yields no geometry.
+    *whole_road*: the unclipped road footprint, so a piece's road top is
+    leveled against the whole road like its neighbour's (default
+    *road_polygon*). Returns (None, None) if the polygon yields no geometry.
     """
+    if whole_road is None:
+        whole_road = road_polygon
     road_polygon = _separate_pinched_parts(road_polygon)
     if road_polygon is None or road_polygon.is_empty:
         return None, None
@@ -759,6 +865,7 @@ def roads_geometry_for_polygon(
     if not top_verts or not top_tris:
         return None, None
     bottom_zs = [z - el_sHeight for _x, _y, z in top_verts]
+    top_verts = level_road_tops(top_verts, terrain_tris, el_sHeight, level_radius, whole_road)
     all_verts, faces = _build_variable_extruded_mesh(top_verts, top_tris, bottom_zs)
     return all_verts, faces
 
@@ -814,7 +921,7 @@ def create_roads(
     # --- Configuration ---------------------------------------------------
     try:
         if full_depth is None:
-            full_depth = gen.settings.elementMode != "PAINT"
+            full_depth = roads_cut_into_map(gen.settings.elementMode)
         config = RoadConfig.from_scene(bpy.context.scene.tp3d, full_depth=full_depth)
     except Exception as e:
         raise GenerationError(_rpt("Failed to load road configuration: {error}").format(error=e))
@@ -972,6 +1079,8 @@ def create_roads(
         f"[TP3D roads] final mesh ({len(roads.data.vertices)} verts) took "
         f"{time.time() - _t_setup:.1f}s total"
     )
+    # The road's width: how far level_road_tops reaches across it.
+    roads[_LEVEL_RADIUS_PROP] = 2.0 * half_width
     gen.runtime.roadObj = roads
     gen.runtime.roadUnion = road_union
     return roads, road_union

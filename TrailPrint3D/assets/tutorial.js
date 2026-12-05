@@ -450,6 +450,17 @@ var tp3dTutorial = (function() {
             skippedTotal++;
             if (+k < index) skippedBefore++;
         });
+        // On a plain look-don't-touch step the page can't change before Next,
+        // so the steps Next is about to skip are already known: leave them
+        // out of the total now, rather than it dropping a step later.
+        if (!isAction && !step.interactive) {
+            for (var j = index + 1; j < steps.length && !shown[j]; j++) {
+                var skipNext = false;
+                try { skipNext = !!(steps[j].skipIf && steps[j].skipIf()); } catch (e) {}
+                if (!skipNext) break;
+                skippedTotal++;
+            }
+        }
         head.appendChild(el('span', 'tp3d-tut-count',
             'Step ' + (index + 1 - skippedBefore) + ' of ' + (steps.length - skippedTotal)));
         var close = el('button', 'tp3d-modal-close-btn', '✕');

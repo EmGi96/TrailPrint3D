@@ -766,21 +766,24 @@ def _rg_build_terrain_elements(
             from ..osm.roads import (
                 _triangulated_terrain_faces,
                 compute_full_depth_bottom_z,
+                road_level_radius,
+                roads_cut_into_map,
             )
 
             _rg_recalc_normals(obj)
             _terrain_tris_cache = _triangulated_terrain_faces(obj)
-            # PAINT mode: roads is fused visually onto a single-piece terrain,
-            # never printed standalone -- a thin raised strip is fine. Every
-            # other mode (SINGLECOLORMODE*) needs roads to stand on
-            # its own as a base-to-top piece, like the coloring elements and
-            # the SCM trail groove insert, so it can be printed/assembled
-            # separately instead of being a sliver with nothing to sit on.
+            # PAINT and MULTI_EXTRUDER: roads are a thin raised strip on the
+            # terrain, printed in place with the map -- no cutout. Single
+            # Extruder modes need roads to stand on its own as a base-to-top
+            # piece, like the coloring elements and the SCM trail groove
+            # insert, so it can be printed/assembled separately instead of
+            # being a sliver with nothing to sit on.
+            _roads_full_depth = roads_cut_into_map(tp3d.elementMode)
             result = create_roads(
                 gen,
                 gen.elevation.el_sHeight,
                 gen.runtime.sScaleHor,
-                full_depth=(tp3d.elementMode != "PAINT"),
+                full_depth=_roads_full_depth,
                 terrain_tris=_terrain_tris_cache,
                 prefetched_tiles=_all_prefetched.get("STREETS"),
             )
@@ -792,9 +795,10 @@ def _rg_build_terrain_elements(
                     roads_polygon,
                     terrain["_terrain_tris_cache"],
                     gen.elevation.el_sHeight,
+                    road_level_radius(roads),
                 )
                 terrain["roads_bottom_z"] = None
-                if tp3d.elementMode != "PAINT" and roads_polygon is not None:
+                if _roads_full_depth and roads_polygon is not None:
                     terrain["roads_bottom_z"] = compute_full_depth_bottom_z(
                         terrain["_terrain_tris_cache"],
                         roads_polygon,
@@ -1419,10 +1423,8 @@ def _rg_apply_single_color_mode(
                 and not _road_poly.is_empty
                 and _roads_bz is not None
             ):
-                _buffered = (
-                    _road_poly.buffer(max(0.025, cut_tolerance), join_style="mitre")
-                    if cut_tolerance > 0
-                    else _road_poly.buffer(0.025, join_style="mitre")
+                _buffered = _road_poly.buffer(
+                    max(0.025, cut_tolerance), join_style="mitre"
                 )
                 if _buffered and not _buffered.is_empty:
                     _all_v2d, _all_tris = [], []
@@ -1530,8 +1532,10 @@ def _rg_apply_single_color_mode(
             if _ov.active:
                 _ov.update(message="Roads: adding terrain detail…")
 
+            from ..osm.roads import road_level_radius, roads_cut_into_map
+
             el_sHeight = gen.elevation.el_sHeight
-            full_depth = gen.settings.elementMode != "PAINT"
+            full_depth = roads_cut_into_map(gen.settings.elementMode)
             _roads_poly = gen.runtime.roadUnion
             terrain_tris: list = cast(list, terrain.get("_terrain_tris_cache"))
             if trail_thick_ribbons and _roads_poly is not None:
@@ -1566,6 +1570,7 @@ def _rg_apply_single_color_mode(
                 full_depth,
                 map_polygon=_map_outline_world,
                 cut_depth=gen.elevation.el_sCutDepth,
+                level_radius=road_level_radius(roads_obj),
             )
 
             # Repair non‑manifold boundary edges
@@ -1635,11 +1640,9 @@ def _rg_apply_single_color_mode(
         extruded_ribbons = []
         if gen.settings.extrudedTrail and gen.runtime.curveObjs:
             extruded_ribbons = _process_extruded_trails(gen, obj)
-            # Paint-mode roads sit on the terrain and would overlap the strip;
-            # _finalise_roads leaves these out of them. Multi Extruder roads
-            # are cut into the map first, so removing them under the trail
-            # would leave a hole -- the strip overlaps them instead.
-            if gen.settings.elementMode == "PAINT":
+            # Paint and Multi Extruder roads sit on the terrain and would
+            # overlap the strip; _finalise_roads leaves these out of them.
+            if gen.settings.elementMode in ("PAINT", "MULTI_EXTRUDER"):
                 trail_thick_ribbons.extend(extruded_ribbons)
 
         # Step 2: In PAINT mode, clip trail curves to the map shape and collect
@@ -1660,21 +1663,10 @@ def _rg_apply_single_color_mode(
         elif gen.settings.elementMode == "MULTI_EXTRUDER":
             _apply_multi_extruder_booleans(gen, obj, terrain, thickerCurves)
 
-        # Step 5: Cut roads out of terrain and elements
-        if gen.settings.elementMode in ("SINGLECOLORMODE_REMESH", "MULTI_EXTRUDER"):
+        # Step 5: Cut roads out of terrain and elements (Single Extruder
+        # only -- Multi Extruder roads sit on the map like Paint roads).
+        if gen.settings.elementMode == "SINGLECOLORMODE_REMESH":
             _cut_roads_from_terrain_and_elements(gen, obj, terrain)
-        if (
-            gen.settings.elementMode == "MULTI_EXTRUDER"
-            and gen.runtime.roadObj is not None
-        ):
-            # Roads are cut out of the map here too; their top is the
-            # terrain raised by el_sHeight (finalize_roads), so a trail added
-            # later snaps to the terrain height instead of the groove floor.
-            from ..mesh_ops import SURFACE_OFFSET_PROP
-
-            gen.runtime.roadObj[SURFACE_OFFSET_PROP] = -float(
-                gen.elevation.el_sHeight
-            )
 
         # Step 6: Subtract trail grooves from buildings
         if thickerCurves:

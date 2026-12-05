@@ -3532,6 +3532,8 @@ def _fills_map_recess(obj) -> bool:
     kind = obj.get("Object type")
     if kind == "TRAIL":
         return bool(obj.get("singleColorModeTrail")) and not obj.get("extrudedTrail")
+    if kind == "ROADS" and obj.get("elementMode") == "MULTI_EXTRUDER":
+        return False  # sits on the map, like Paint roads (roads_cut_into_map)
     if kind in _ELEMENT_KINDS or kind in EXTRA_KIND_NAMES:
         return obj.get("elementMode") in _RECESS_FILL_MODES
     return False

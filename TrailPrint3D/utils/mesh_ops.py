@@ -1707,11 +1707,11 @@ def cut_into_puzzle_pieces(
                     roads_geometry_for_polygon,  # deferred to avoid circular import
                 )
 
-                road_polygon, terrain_tris, el_sHeight = roads_data
+                road_polygon, terrain_tris, el_sHeight, level_radius = roads_data
                 clipped = road_polygon.intersection(poly)
                 if not clipped.is_empty:
                     road_verts, road_faces = roads_geometry_for_polygon(
-                        clipped, terrain_tris, el_sHeight
+                        clipped, terrain_tris, el_sHeight, level_radius, road_polygon
                     )
                     if road_verts:
                         road_mesh = bpy.data.meshes.new(f"_road_{row}_{col}")
