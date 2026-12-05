@@ -1436,9 +1436,13 @@ function tp3dCenterShapeOnTrail() {
 }
 
 // The view after a batch of trail files is imported: the shared bounding box
-// of every trail on the map, the new ones and any imported before.
+// of every trail on the map, the new ones and any imported before, extended
+// by the drawn area (auto-placed around the trail or kept from before) so
+// the whole area -- corners included -- stays in view too.
 function tp3dFitTrailImport() {
-    map.fitBounds(gpxLayer.getBounds(), { padding: [50, 50] });
+    var bounds = L.latLngBounds(gpxLayer.getBounds().getSouthWest(), gpxLayer.getBounds().getNorthEast());
+    if (coords && rectLayer) bounds.extend(rectLayer.getBounds());
+    map.fitBounds(bounds, { padding: [50, 50] });
 }
 
 // A thin dark outline under every imported trail, so a light trail color

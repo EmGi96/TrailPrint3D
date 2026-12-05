@@ -1243,6 +1243,18 @@ input[aria-invalid=true] { border-color: var(--danger); }
    with the generator's icon and name; it opens .tp3d-generator-panel, a grid
    of square tiles. Leaves the heading's top-right corner to the language
    picker (.tp3d-translate). */
+/* The switch and, right of it, the Discord invite. Full width; room is left
+   for the language picker only when the browser can translate (translate.js
+   mounts it then). */
+.tp3d-generator-row { display: flex; align-items: stretch; gap: 8px; width: 100%; }
+.tp3d-translate-host:has(> .tp3d-translate) .tp3d-generator-row { width: calc(100% - 76px); }
+.tp3d-generator-row .tp3d-generator-switch { flex: 1 1 auto; min-width: 0; width: auto; }
+.tp3d-discord-link { flex: 0 0 auto; display: flex; align-items: center; justify-content: center; width: 44px; min-height: 44px;
+    box-sizing: border-box; color: #5865F2; background-color: var(--surface-field); border: 1px solid var(--border);
+    border-radius: var(--radius-control); }
+.tp3d-discord-link svg { width: 22px; height: 22px; }
+.tp3d-discord-link:hover { border-color: #5865F2; background-color: color-mix(in srgb, #5865F2 15%, var(--surface-field)); }
+.tp3d-discord-link:focus-visible { outline: none; border-color: #5865F2; box-shadow: 0 0 0 2px rgba(255,255,255,0.08); }
 .tp3d-generator-switch { display: flex; align-items: center; gap: 10px; width: calc(100% - 56px); box-sizing: border-box;
     margin: 0; padding: 6px 34px 6px 8px; min-height: 44px; font-family: inherit; font-size: 1.0625rem; font-weight: 600;
     text-align: left; color: var(--text-primary); background-color: var(--surface-field); border: 1px solid var(--border);
