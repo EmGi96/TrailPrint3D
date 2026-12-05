@@ -1148,7 +1148,9 @@ function svgInscribedBounds(b, aspect) {
 // empties it (hidden via :empty) when there's nothing to size yet.
 // rotationDeg null = rotation doesn't apply to the current shape.
 // scaleDenominator = ground meters per printed meter (the N in 1:N).
-function tp3dSetSizeReadout(widthMm, heightMm, rotationDeg, scaleDenominator) {
+// pathScale (optional) = the sidebar's Path Scale equivalent, see
+// tp3dCenteredPathScale; shown only when > 0.
+function tp3dSetSizeReadout(widthMm, heightMm, rotationDeg, scaleDenominator, pathScale) {
     var el = document.getElementById('totalSizeInfo');
     if (!el) return;
     if (!(widthMm > 0) || !(heightMm > 0)) { el.textContent = ''; return; }
@@ -1159,6 +1161,7 @@ function tp3dSetSizeReadout(widthMm, heightMm, rotationDeg, scaleDenominator) {
         var magnitude = Math.pow(10, Math.max(0, Math.floor(Math.log10(scaleDenominator)) - 2));
         text += '\nScale: 1:' + (Math.round(scaleDenominator / magnitude) * magnitude).toLocaleString('en-US');
     }
+    if (pathScale > 0) text += '\nPath Scale: ' + pathScale.toFixed(2);
     el.textContent = text;
 }
 
@@ -1171,6 +1174,32 @@ function tp3dScaleDenominator(mmPerRadian, lat) {
     return earthRadiusM * Math.cos(lat * Math.PI / 180) * 1000 / mmPerRadian;
 }
 
+// The sidebar's Path Scale for a drawn area *frame* centered on the trail:
+// generation's calculate_scale (utils/generation/input.py,
+// _rg_calculate_horizontal_scale) prints the Mercator diagonal of the
+// trail's bounding box at objSize * pathScale, while the map's own extent
+// prints at objSize -- so pathScale = trail diagonal / area extent, both in
+// the projected (zoom-0) plane. 0 (not shown) without a trail, or when the
+// area isn't centered on the trail's bounding box (within 0.5% of its
+// extent), since a pathScale generation always centers the map on it.
+function tp3dCenteredPathScale(frame) {
+    var trail = tp3dTrailBounds();
+    if (!trail || !frame) return 0;
+    var areaNW = map.project([frame.north, frame.west], 0);
+    var areaSE = map.project([frame.south, frame.east], 0);
+    var trailNW = map.project([trail.getNorth(), trail.getWest()], 0);
+    var trailSE = map.project([trail.getSouth(), trail.getEast()], 0);
+    var extent = Math.max(Math.abs(areaSE.x - areaNW.x), Math.abs(areaSE.y - areaNW.y));
+    // diagonal=True, as generation calls it: max(width, height, diagonal)
+    // is always the bounding box's diagonal.
+    var trailExtent = Math.hypot(trailSE.x - trailNW.x, trailSE.y - trailNW.y);
+    if (!(extent > 0) || !(trailExtent > 0)) return 0;
+    var tolerance = extent * 0.005;
+    if (Math.abs((areaNW.x + areaSE.x) - (trailNW.x + trailSE.x)) / 2 > tolerance) return 0;
+    if (Math.abs((areaNW.y + areaSE.y) - (trailNW.y + trailSE.y)) / 2 > tolerance) return 0;
+    return trailExtent / extent;
+}
+
 // Printed footprint of the single-tile map pages (map_generator.html,
 // premium/map_generator_pe.html), mirroring the backend's map picker
 // (operators.py): sScaleHor = objSize / max(width, height) of the sent
@@ -1180,7 +1209,7 @@ function tp3dScaleDenominator(mmPerRadian, lat) {
 // over a drawn area there, and is sized from its combined bbox.
 function tp3dUpdateMapSizeReadout() {
     var objSize = parseFloat(document.getElementById('objSizeInput').value) || 0;
-    var frame = null, points = null, rotation = null;
+    var frame = null, points = null, rotation = null, pathScale = 0;
     var geojsonBounds = geojsonLayer.getBounds();
     if (geojsonPaths.length && geojsonBounds.isValid()) {
         frame = { north: geojsonBounds.getNorth(), south: geojsonBounds.getSouth(),
@@ -1188,6 +1217,7 @@ function tp3dUpdateMapSizeReadout() {
         points = [[frame.north, frame.west], [frame.south, frame.east]];
     } else if (coords && (currentShape !== 'svg' || svgShapePath)) {
         frame = effectiveBounds(coords);
+        pathScale = tp3dCenteredPathScale(frame);
         rotation = tp3dCanRotateShape() ? TP3D_SHAPE_ROTATION_DEG : null;
         points = currentShape === 'svg'
             ? tp3dProjectedShapePoints(svgInscribedBounds(frame, svgAspect), 'rectangle', rotation || 0)
@@ -1207,7 +1237,7 @@ function tp3dUpdateMapSizeReadout() {
     // Zoom 0 spans the full 2*PI radians of longitude across 256 px.
     var centerLat = tp3dProjectedBoundsCenter(frame, 0).lat;
     tp3dSetSizeReadout((maxX - minX) * scale, (maxY - minY) * scale, rotation,
-        tp3dScaleDenominator(scale * 256 / (2 * Math.PI), centerLat));
+        tp3dScaleDenominator(scale * 256 / (2 * Math.PI), centerLat), pathScale);
 }
 
 // Printed footprint of the puzzle pages (puzzleGenerator.html,
