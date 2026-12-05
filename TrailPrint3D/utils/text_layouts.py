@@ -664,7 +664,11 @@ def apply_outer_edge_layout(
 
     for name, obj in text_objs.items():
         text_objs[name] = convert_text_to_mesh_obj(obj)
-        transform_MapObject(text_objs[name], tp3d.o_centerx, tp3d.o_centery)
+        transform_MapObject(
+            text_objs[name],
+            tp3d.o_centerx + tp3d.xTerrainOffset,
+            tp3d.o_centery + tp3d.yTerrainOffset,
+        )
 
     icons = _attach_icons(text_objs, plate_obj, active)
 
@@ -896,7 +900,11 @@ def apply_curved_ring_layout(
             anchor_x,
             anchor_y,
         )
-        transform_MapObject(obj, tp3d.o_centerx, tp3d.o_centery)
+        transform_MapObject(
+            obj,
+            tp3d.o_centerx + tp3d.xTerrainOffset,
+            tp3d.o_centery + tp3d.yTerrainOffset,
+        )
 
     if inset:
         # Icons already joined into each text — pass an empty dict so

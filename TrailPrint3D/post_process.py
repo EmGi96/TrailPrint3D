@@ -1432,6 +1432,10 @@ def _map_scene_values(tp3d, map_obj, rotation):
     # {scale} reads the map's center (as _rtg_add_shape_extras sets it).
     values["o_centerx"] = map_obj.location.x
     values["o_centery"] = map_obj.location.y
+    # The map's location already carries its terrain offset; the text
+    # layouts add the scene's on top of o_centerx, so zero it here.
+    values["xTerrainOffset"] = 0.0
+    values["yTerrainOffset"] = 0.0
     values.update(_trail_stat_values(map_obj))
     saved = {k: getattr(tp3d, k) for k in values}
     try:
