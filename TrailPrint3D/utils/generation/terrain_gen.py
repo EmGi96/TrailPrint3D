@@ -476,7 +476,7 @@ def _rg_fetch_elevation(gen: GenerationContext):
         overlay.update(
             0.38 + t * (0.65 - 0.38),
             "Fetching Elevation Data",
-            "Querying elevation API…",
+            "Querying elevation source…",
             sub_percent=t,
             sub_label=elevation_sub_label("Tiles processed", segments),
         )

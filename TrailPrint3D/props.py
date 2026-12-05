@@ -740,7 +740,7 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
     # the removed Open-Elevation API — keep the others' numbers stable so saved
     # files don't shift to a different API.
     api: bpy.props.EnumProperty(
-        name=_("API"),
+        name=_("Elevation source"),
         items=[
             (
                 "MAPTERHORN",
@@ -1947,7 +1947,7 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
     show_pin: BoolProperty(name=_("Pin"), default=False)  # type: ignore
     show_special: BoolProperty(name=_("Special"), default=False)  # type: ignore
     show_postProcess: BoolProperty(name=_("Post Process"), default=False)  # type: ignore
-    show_api: BoolProperty(name=_("API"), default=False)  # type: ignore
+    show_api: BoolProperty(name=_("Elevation source"), default=False)  # type: ignore
     show_attribution: BoolProperty(name=_("Attribution"), default=False)  # type: ignore
     show_preset: BoolProperty(name=_("Preset"), default=False)  # type: ignore
 

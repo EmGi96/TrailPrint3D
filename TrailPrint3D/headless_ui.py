@@ -179,7 +179,7 @@ select option{background:#2e2e2e}
     </div>
   </div>
   <div class="field">
-    <label class="lbl">Elevation API</label>
+    <label class="lbl">Elevation source</label>
     <select id="api">
       <option value="MAPTERHORN" selected>Mapterhorn</option>
       <option value="TERRAIN-TILES">Terrain Tiles (fastest)</option>

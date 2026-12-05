@@ -4453,7 +4453,7 @@ class TP3D_OT_puzzle_configurator(bpy.types.Operator):
         blank.select_set(True)
         bpy.context.view_layer.objects.active = blank
         bpy.ops.object.transform_apply(location=False, rotation=True, scale=True)
-        overlay.update(0.06, "Fetching Elevation", "Querying elevation API…")
+        overlay.update(0.06, "Fetching Elevation", "Querying elevation source…")
 
         # This fetch (not createTerrainFromSelected's later one) is where the
         # real API querying happens -- it runs at full target resolution, not
@@ -5373,7 +5373,7 @@ class TP3D_OT_map_generator(bpy.types.Operator):
             blank.select_set(True)
             bpy.context.view_layer.objects.active = blank
             bpy.ops.object.transform_apply(location=False, rotation=True, scale=True)
-            overlay.update(0.06, "Fetching Elevation", "Querying elevation API…")
+            overlay.update(0.06, "Fetching Elevation", "Querying elevation source…")
 
             def _elev_progress(pct, segments=None):
                 t = pct / 100.0

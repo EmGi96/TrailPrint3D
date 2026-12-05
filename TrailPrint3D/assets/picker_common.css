@@ -446,7 +446,7 @@ body { font-family: 'Segoe UI', system-ui, sans-serif; font-size: 0.875rem; line
     box-shadow: inset 2px 0 rgba(190, 82, 82, 0.55);
     padding: 3px 6px;
 }
-/* Other tab's one-line-per-API overview under the Elevation API dropdown. */
+/* Other tab's elevation-source overview under the Elevation source dropdown. */
 .api-summary { grid-column: 1 / -1; margin: 0; display: grid; gap: 4px; font-size: var(--fs-small); color: var(--text-muted); }
 .api-summary > div { display: grid; grid-template-columns: 8.5rem minmax(0, 1fr); gap: 8px; padding: 3px 6px; border-radius: 4px; }
 .api-summary dt { font-weight: bold; color: var(--text-secondary); }

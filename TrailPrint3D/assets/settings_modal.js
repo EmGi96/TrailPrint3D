@@ -19,7 +19,7 @@
 //    toggle icon and threshold field(s); Water and Roads are wider
 //    composite cards with a checklist of sub-flags plus their own number
 //    fields, alongside the same quick toggle icon.
-//  - Other: the elevation API, its cache toggle and Clear Cache (panels.py's
+//  - Other: the elevation source, its cache toggle and Clear Cache (panels.py's
 //    API box), plus rarely changed settings that fit nowhere else (texture
 //    resolution).
 //
@@ -369,10 +369,10 @@ function tp3dBuildTrailAppearanceSwitch() {
 // sidebar/preferences-only; API_SETUP_NOTES points there for the key.
 var SETTINGS_MODAL_API_FIELDS = [
     { key: 'api', source: 'SETTINGS_STATE', endpoint: 'update_setting',
-      label: 'Elevation API', type: 'select',
-      title: 'Which service the terrain elevation is downloaded from',
+      label: 'Elevation source', type: 'select',
+      title: 'Which service or file the terrain elevation is downloaded from',
       previewCaption: [
-          'Elevation API',
+          'Elevation source',
           'The service the terrain heights are downloaded from — or your own DEM file.',
           'They differ in speed, detail, coverage and limits; the overview below lists them. Click a name to open its website.'
       ],

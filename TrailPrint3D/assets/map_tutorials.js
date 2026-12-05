@@ -487,6 +487,13 @@ function tp3dMapTutorialColors() {
             waitText: 'Click an element',
             skippable: true
         },
+        Object.assign(tp3dPrefetchElementStep(
+            'forest',
+            'Enable forests',
+            'Click the <b>Forest</b> chip to include forests in your colored map.',
+            'Click Forest',
+            null
+        ), { skipIf: function() { return !tp3dIsOsm(); } }),
         {
             target: function() {
                 var wrap = tp3dElementChipWrap('water');
@@ -778,18 +785,9 @@ function tp3dMapTutorialPrefetch() {
             target: '.element-source-switch-compact',
             placement: 'bottom',
             title: 'Prefetch and edit Elements',
-            text: 'Prefetching shows the map elements on the map before you generate, ' +
+            text: 'Prefetching shows the map elements or land-cover areas on the map before you generate, ' +
                   'so you can pick which ones to keep.<br><br>' +
-                  '<b>It only works with OSM selected.</b>'
-        },
-        {
-            target: '.element-source-switch-compact',
-            placement: 'bottom',
-            title: 'Select OSM',
-            text: 'Click <b>OSM</b> to switch the element source.',
-            waitFor: tp3dTutorial.waitUntil(tp3dIsOsm),
-            waitText: 'Click OSM',
-            skipIf: tp3dIsOsm
+                  'It works with both <b>OSM</b> and <b>ESA WorldCover</b> selected.'
         },
         {
             target: '#map',
@@ -797,21 +795,28 @@ function tp3dMapTutorialPrefetch() {
             text: 'We zoomed into Munich\'s old town, right next to the river Isar. ' +
                   'The orange box is the area whose elements get prefetched.',
             onEnter: function() {
-                tp3dAllElementsOff();
+                tp3dAllElementsOff(true);
                 tp3dZoomToMunich();
             }
         },
-        tp3dPrefetchElementStep('buildings', 'Turn on Buildings',
+        Object.assign(tp3dPrefetchElementStep('forest', 'Turn on Forest',
+            'Click <b>Forest</b> to switch it on. Green means on. ESA WorldCover will prefetch forest areas.',
+            'Turn on Forest'),
+            { skipIf: function() { return tp3dIsOsm(); } }),
+        Object.assign(tp3dPrefetchElementStep('buildings', 'Turn on Buildings',
             'Click <b>Buildings</b> to switch it on. Green means on.',
             'Turn on Buildings'),
-        tp3dPrefetchElementStep('water', 'Turn on Water',
+            { skipIf: function() { return !tp3dIsOsm(); } }),
+        Object.assign(tp3dPrefetchElementStep('water', 'Turn on Water',
             'Click <b>Water</b> to switch it on, then tick only <b>Ponds &amp; Lakes</b> in its list.<br><br>' +
             'It also includes wide rivers drawn as water areas, like the Isar.',
             'Water: only Ponds & Lakes', TP3D_PREFETCH_WATER),
-        tp3dPrefetchElementStep('roads', 'Turn on Roads',
+            { skipIf: function() { return !tp3dIsOsm(); } }),
+        Object.assign(tp3dPrefetchElementStep('roads', 'Turn on Roads',
             'Click <b>Roads</b> to switch it on, then tick only <b>Residential Roads</b> and ' +
             '<b>Pedestrian Streets</b> in its list.',
             'Roads: Residential + Pedestrian', TP3D_PREFETCH_ROADS),
+            { skipIf: function() { return !tp3dIsOsm(); } }),
         {
             target: '#prefetchBtn',
             placement: 'bottom',
@@ -918,7 +923,7 @@ function tp3dUseSampleDem(button) {
 }
 
 // Same reset as the other tutorials, plus: Settings popup closed, every
-// element off (OSM or ESA), Resolution 5, the Elevation API back on
+// element off (OSM or ESA), Resolution 5, the Elevation source back on
 // Mapterhorn and no DEM File selected, so the steps start from scratch.
 // The API goes through its own Settings select (same /update_setting call
 // and row visibility as a user's pick); the DEM path is cleared directly,
@@ -990,7 +995,7 @@ function tp3dMapTutorialLocalDem() {
             target: tp3dApiRow,
             placement: 'bottom',
             title: 'Select Local DEM File',
-            text: '<b>Elevation API</b> picks where the terrain heights come from. ' +
+            text: '<b>Elevation source</b> picks where the terrain heights come from. ' +
                   'Set it to <b>Local DEM File</b>.',
             onEnter: tp3dShowOtherTab,
             waitFor: tp3dTutorial.waitUntil(tp3dIsLocalDem),
@@ -1004,7 +1009,8 @@ function tp3dMapTutorialLocalDem() {
             text: 'Click <b>File…</b> to pick a GeoTIFF (.tif) file, or <b>Folder…</b> for a folder of tiles ' +
                   'covering a larger area. Only the tiles your map needs are read.<br><br>' +
                   'Supported are WGS84 lat/lon, UTM, and Swiss LV95 files.<br><br>' +
-                  'No file at hand? Try our sample between Lake Como and Lake Lugano.',
+                  'No file at hand? Try our sample between Lake Como and Lake Lugano. ' +
+                  'It has low resolution to keep the sample file size small.',
             onEnter: tp3dShowOtherTab,
             buttons: [{ label: 'Use sample GeoTIFF', onClick: tp3dUseSampleDem }],
             waitFor: tp3dTutorial.waitUntil(tp3dHasDemCoverage),
@@ -1050,7 +1056,7 @@ function tp3dMapTutorialLocalDem() {
             placement: 'right',
             title: 'Generate your map',
             text: 'Click <b>Generate</b>. The terrain now comes from your file.<br><br>' +
-                  'The setting stays on until you switch the <b>Elevation API</b> back in the settings.',
+                  'The setting stays on until you switch the <b>Elevation source</b> back in the settings.',
             waitFor: tp3dTutorial.waitForClick('#send'),
             waitText: 'Click Generate',
             skippable: true
@@ -1769,7 +1775,7 @@ var TP3D_MAP_TUTORIAL_MENU = {
                 if (m) m.classList.remove('open');
                 tp3dResetMapGenerator();
                 tp3dResetPrefetch();
-                tp3dAllElementsOff();
+                tp3dAllElementsOff(true);
             },
             steps: tp3dMapTutorialPrefetch
         },
