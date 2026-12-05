@@ -366,10 +366,21 @@ def _rg_start_satellite_prefetch(gen: GenerationContext):
         return
 
     from ...progress import ProgressOverlay
+    from ..osm import bbox_snap
     from ..satellite import get_cached_landcover_image, get_cached_photo_image
 
-    min_lat, max_lat = gen.runtime.tbMinLat, gen.runtime.tbMaxLat
-    min_lon, max_lon = gen.runtime.tbMinLon, gen.runtime.tbMaxLon
+    # The crop cache is keyed on the exact bbox (and the chunk grid derives
+    # from it), so snap to a picker-prefetched one like the Overpass cache
+    # does -- see bbox_snap. Only the fetch uses it; placement keeps the
+    # runtime bbox.
+    min_lat, min_lon, max_lat, max_lon = bbox_snap.snap(
+        (
+            gen.runtime.tbMinLat,
+            gen.runtime.tbMinLon,
+            gen.runtime.tbMaxLat,
+            gen.runtime.tbMaxLon,
+        )
+    )
     disable_cache = bool(tp3d.disableCache)
     debug = bool(bpy.app.debug)
 
@@ -407,26 +418,23 @@ def _rg_start_satellite_prefetch(gen: GenerationContext):
 
 
 def _rg_create_satellite_plane(gen: GenerationContext):
-    """Join the satellite prefetch thread and build the land-cover reference
-    plane, painting the terrain's up-facing faces from it in PAINT mode.
+    """Join the satellite prefetch thread and load the land-cover image (and
+    reference plane) that elements.py vectorizes into the WorldCover
+    elements, in every element mode.
 
     No-op if elementSource isn't WORLDCOVER, nothing was fetched (no
     WorldCover element ticked), or the fetch produced nothing.
     """
     if gen.settings.elementSource != "WORLDCOVER" or gen.fetch.satelliteThread is None:
         # Also clears a land-cover image left over from an earlier run, so
-        # texture mode's sample_landcover_classes() can't paint from it.
+        # it can't be vectorized as if it covered this map.
         from ..satellite import remove_stale_satellite_debug
 
         remove_stale_satellite_debug()
         return
 
     from ...progress import ProgressOverlay
-    from ..satellite import (
-        create_satellite_plane,
-        paint_terrain_from_landcover,
-        remove_stale_satellite_debug,
-    )
+    from ..satellite import create_satellite_plane, remove_stale_satellite_debug
 
     gen.fetch.satelliteThread.join()
     result = gen.fetch.satelliteResult or {}
@@ -453,11 +461,6 @@ def _rg_create_satellite_plane(gen: GenerationContext):
         z_height,
         debug_photo_tiled=result.get("photo"),
     )
-
-    if gen.settings.elementMode == "PAINT":
-        paint_terrain_from_landcover(
-            gen.runtime.mapObject, min_lat, max_lat, min_lon, max_lon
-        )
 
 
 def _rg_fetch_elevation(gen: GenerationContext):

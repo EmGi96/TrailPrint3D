@@ -22,7 +22,7 @@ const assets = {
     PREFETCH_JS: 'prefetch_layer.js', SHAPE_EXTRAS_JS: 'shape_extras.js',
     TUTORIAL_JS: 'tutorial.js', MAP_TUTORIALS_JS: 'map_tutorials.js',
     EXPORT_FOLDER_JS: 'export_folder.js', MULTITILE_TUTORIALS_JS: 'multitile_tutorials.js',
-    THREEMF_PROMO_JS: 'threemf_promo.js'
+    THREEMF_PROMO_JS: 'threemf_promo.js', TRANSLATE_JS: 'translate.js'
 };
 const elementStates = Object.fromEntries([
     'water', 'forest', 'roads', 'city', 'greenspace', 'farmland',
@@ -38,7 +38,8 @@ function renderPage(index, port) {
         ELEMENT_STATES_JS: 'var ELEMENT_STATES = ' + JSON.stringify(elementStates) + ';',
         ELEMENT_SOURCE_JS: 'var ELEMENT_SOURCE = "OSM";',
         SETTINGS_STATE_JS: 'var SETTINGS_STATE = ' + JSON.stringify(settingsState) + ';',
-        ADVANCED_SETTINGS_STATE_JS: 'var ADVANCED_SETTINGS_STATE = ' + JSON.stringify(advancedSettings) + ';'
+        ADVANCED_SETTINGS_STATE_JS: 'var ADVANCED_SETTINGS_STATE = ' + JSON.stringify(advancedSettings) + ';',
+        COLOR_STYLES_JS: 'var TP3D_COLOR_STYLES = ' + JSON.stringify({builtIn: [], user: [], currentStyle: '', currentColors: {}, isModified: false}) + ';'
     };
     for (const [token, file] of Object.entries(assets)) {
         tokens[token] = fs.readFileSync(path.join(addon, 'assets', file), 'utf8');

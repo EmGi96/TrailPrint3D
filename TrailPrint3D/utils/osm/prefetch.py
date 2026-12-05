@@ -9,6 +9,10 @@ Split in two halves so the picker's HTTP server thread never touches bpy:
   the same _fetch_all_kinds_parallel the generator itself uses, then turns
   them into lightweight, clickable features for the 2D map. The elevation
   tiles download alongside on their own thread (plan_elevation_prefetch).
+
+With ESA WorldCover as the element source, the same two halves fetch the
+land-cover crops instead (plan_landcover_prefetch / landcover_features) and
+show each land-cover area as one clickable feature.
 """
 
 import math
@@ -24,6 +28,9 @@ from . import extras as _extras
 # they just can't be individually toggled.
 MAX_FEATURES = 25000
 MAX_RING_POINTS = 400
+# A land-cover area is one connected region of a kind, so a single ring can
+# wind across the whole map -- it gets a bigger budget than an OSM way.
+MAX_LANDCOVER_RING_POINTS = 2000
 
 _LINE_KINDS = frozenset({"STREETS", "COASTLINE"})
 
@@ -89,8 +96,10 @@ def plan_prefetch(tp3d, payload):
     from .fetch_utils import OsmFetchSettings
     from .roads import TIER_TAGS
 
+    if tp3d.elementSource == "WORLDCOVER":
+        return plan_landcover_prefetch(tp3d, payload)
     if tp3d.elementSource != "OSM":
-        return {"error": "Prefetch is only available for the OSM element source."}
+        return {"error": "Prefetch is not available for this element source."}
     bounds = payload.get("bounds")
     if not bounds:
         return {"error": "Draw an area first."}
@@ -168,6 +177,78 @@ def plan_prefetch(tp3d, payload):
         "skipped": skipped,
         "bbox": [min_lat, min_lon, max_lat, max_lon],
         "tiles": len(tile_tasks),
+    }
+
+
+def _mercator_size_km(min_lat, min_lon, max_lat, max_lon):
+    """(width, height) of a bbox in the unscaled Mercator km the generator's
+    convert_to_blender_coordinates works in before scaleHor."""
+
+    def y(lat):
+        return const.R * math.log(math.tan(math.pi / 4 + math.radians(lat) / 2))
+
+    return const.R * math.radians(max_lon - min_lon), y(max_lat) - y(min_lat)
+
+
+def plan_landcover_prefetch(tp3d, payload):
+    """MAIN THREAD ONLY. plan_prefetch() for the ESA WorldCover element
+    source: the box(es) whose land-cover crops a generation will fetch -- one
+    per separately built tile ("elevationBoxes", multi-tile), else the drawn
+    area -- plus what the preview needs to despeckle like the generation."""
+    from ..satellite import active_landcover_kinds
+    from ..ui_state import any_landcover_active
+
+    bounds = payload.get("bounds")
+    if not bounds:
+        return {"error": "Draw an area first."}
+    if not any_landcover_active(tp3d):
+        return {"error": "No elements are enabled.", "skipped": {}}
+
+    shape = payload.get("type") or "rectangle"
+    try:
+        obj_size = float(payload["objSize"])
+    except (KeyError, TypeError, ValueError):
+        obj_size = float(tp3d.objSize)
+
+    boxes = []
+    for box in payload.get("elevationBoxes") or [bounds]:
+        min_lat, min_lon, max_lat, max_lon = tile_bbox(box, shape, tp3d.shapeRotation)
+        if max_lat <= min_lat or max_lon <= min_lon:
+            continue
+        # Map units the despeckle threshold is in: the tile's long side is
+        # objSize mm -- the same fit calculate_scale makes for an area map.
+        drawn_w, drawn_h = _mercator_size_km(
+            box["south"], box["west"], box["north"], box["east"]
+        )
+        scale = obj_size / max(drawn_w, drawn_h, 1e-9)
+        tile_w, tile_h = _mercator_size_km(min_lat, min_lon, max_lat, max_lon)
+        boxes.append(
+            {
+                "bbox": (min_lat, min_lon, max_lat, max_lon),
+                "map_units": (tile_w * scale, tile_h * scale),
+            }
+        )
+    if not boxes:
+        return {"error": "The drawn area is empty."}
+
+    # See bbox_snap: the land-cover crop cache is keyed on the exact bbox too.
+    bbox_snap.register([b["bbox"] for b in boxes])
+
+    return {
+        "landcover": {
+            "boxes": boxes,
+            "kinds": active_landcover_kinds(tp3d),
+            "min_feature_area": float(tp3d.el_wcMinFeatureArea),
+            "disable_cache": bool(tp3d.disableCache),
+        },
+        "skipped": {},
+        "bbox": [
+            min(b["bbox"][0] for b in boxes),
+            min(b["bbox"][1] for b in boxes),
+            max(b["bbox"][2] for b in boxes),
+            max(b["bbox"][3] for b in boxes),
+        ],
+        "tiles": len(boxes),
     }
 
 
@@ -264,25 +345,38 @@ def run_prefetch(plan, job):
         elevation_thread = (
             _start_elevation_thread(elevation, elevation_progress) if elevation else None
         )
-        # Semaphore(1): one live Overpass request at a time, like the generator.
-        fetched = _fetch_all_kinds_parallel(
-            plan["kind_tasks"], threading.Semaphore(1), settings=plan["settings"],
-            progress_callback=report,
-        )
-        # A kind with no tiles at all is one whose Overpass request failed
-        # (a successful but empty answer still stores {"elements": []}).
-        failed = [kind for kind, tiles in fetched.items() if not tiles]
-        if failed and len(failed) == len(fetched):
-            while elevation_thread and elevation_thread.is_alive():
-                elevation_thread.join(0.25)
-            job.update(
-                status="error",
-                message="Overpass API is busy or unreachable — no elements could be "
-                        "fetched. Try again in a minute.",
+        if "landcover" in plan:
+            features, truncated = landcover_features(plan["landcover"], report)
+            failed = []
+            if features is None:
+                while elevation_thread and elevation_thread.is_alive():
+                    elevation_thread.join(0.25)
+                job.update(
+                    status="error",
+                    message="ESA WorldCover is unreachable or has no data for this "
+                            "area — no land cover could be fetched.",
+                )
+                return
+        else:
+            # Semaphore(1): one live Overpass request at a time, like the generator.
+            fetched = _fetch_all_kinds_parallel(
+                plan["kind_tasks"], threading.Semaphore(1), settings=plan["settings"],
+                progress_callback=report,
             )
-            return
-        job.update(message="Building preview…")
-        features, truncated = features_from_tiles(fetched, progress_callback=report)
+            # A kind with no tiles at all is one whose Overpass request failed
+            # (a successful but empty answer still stores {"elements": []}).
+            failed = [kind for kind, tiles in fetched.items() if not tiles]
+            if failed and len(failed) == len(fetched):
+                while elevation_thread and elevation_thread.is_alive():
+                    elevation_thread.join(0.25)
+                job.update(
+                    status="error",
+                    message="Overpass API is busy or unreachable — no elements could be "
+                            "fetched. Try again in a minute.",
+                )
+                return
+            job.update(message="Building preview…")
+            features, truncated = features_from_tiles(fetched, progress_callback=report)
         while elevation_thread and elevation_thread.is_alive():
             job.update(
                 message=f"Fetching elevation {elevation_progress[0]}/{len(elevation['tiles'])}…"
@@ -308,6 +402,73 @@ def run_prefetch(plan, job):
 
         traceback.print_exc()
         job.update(status="error", message=f"Prefetch failed: {exc}")
+
+
+def landcover_features(lc_plan, progress_callback):
+    """Fetch (through the satellite crop cache) and vectorize the ESA
+    WorldCover land cover of every box of a plan_landcover_prefetch plan.
+
+    Returns (features, truncated) in features_from_tiles()' format -- each
+    feature one land-cover area, its id a satellite.landcover_area_id() --
+    or (None, False) if no box could be fetched at all.
+    """
+    from ..satellite import (
+        get_cached_landcover_image,
+        landcover_preview_areas,
+        min_feature_area_to_px,
+        stitch_landcover_pixels,
+    )
+
+    boxes = lc_plan["boxes"]
+    features = {}
+    truncated = False
+    fetched_any = False
+    for index, box in enumerate(boxes):
+        label = f" {index + 1}/{len(boxes)}" if len(boxes) > 1 else ""
+        min_lat, min_lon, max_lat, max_lon = box["bbox"]
+
+        def report(frac, label=label):
+            progress_callback(f"Fetching land cover{label}… {round(frac * 100)}%")
+
+        report(0.0)
+        tiled = get_cached_landcover_image(
+            min_lat, max_lat, min_lon, max_lon,
+            disable_cache=lc_plan["disable_cache"],
+            progress_cb=report,
+        )
+        progress_callback(f"Building preview{label}…")
+        pixels = stitch_landcover_pixels(tiled)
+        if pixels is None:
+            continue
+        fetched_any = True
+        img_h, img_w = pixels.shape[:2]
+        min_area_px = min_feature_area_to_px(
+            lc_plan["min_feature_area"], *box["map_units"], img_w, img_h
+        )
+        areas = landcover_preview_areas(
+            pixels, min_lat, max_lat, min_lon, max_lon, lc_plan["kinds"], min_area_px
+        )
+        tolerance = max(max_lat - min_lat, max_lon - min_lon) / 4000.0
+        for area_id, kind, polygon in areas:
+            feature = features.get(area_id)
+            if feature is None:
+                if len(features) >= MAX_FEATURES:
+                    truncated = True
+                    continue
+                feature = features[area_id] = {
+                    "id": area_id, "kind": kind.upper(), "line": False,
+                    "name": "", "sub": "", "rings": [],
+                }
+            for ring in [polygon.exterior, *polygon.interiors]:
+                cleaned = _clean_ring(
+                    [(lat, lon) for lon, lat in ring.coords], tolerance, True,
+                    max_points=MAX_LANDCOVER_RING_POINTS,
+                )
+                if cleaned:
+                    feature["rings"].append(cleaned)
+    if not fetched_any:
+        return None, False
+    return [f for f in features.values() if f["rings"]], truncated
 
 
 def _simplify(points, tolerance):
@@ -340,8 +501,13 @@ def _simplify(points, tolerance):
     return [p for p, k in zip(points, keep) if k]
 
 
-def _clean_ring(coords, tolerance, closed):
-    """(lat, lon, ele) triples -> simplified [[lat, lon], ...] at ~1 m precision."""
+def _clean_ring(coords, tolerance, closed, max_points=MAX_RING_POINTS):
+    """(lat, lon, ele) triples -> simplified [[lat, lon], ...] at ~1 m precision.
+
+    A ring still over *max_points* after the simplify is simplified again
+    with a doubled tolerance until it fits -- never thinned by taking every
+    n-th point, which drops corners and makes the ring cut across them.
+    """
     pts = []
     for lat, lon, *_ in coords:
         p = [round(lat, 5), round(lon, 5)]
@@ -351,9 +517,9 @@ def _clean_ring(coords, tolerance, closed):
         pts.pop()
     if len(pts) > 8:
         pts = _simplify(pts, tolerance)
-    if len(pts) > MAX_RING_POINTS:  # last resort for pathological rings
-        step = math.ceil(len(pts) / MAX_RING_POINTS)
-        pts = pts[::step]
+    while len(pts) > max_points:
+        tolerance *= 2
+        pts = _simplify(pts, tolerance)
     return pts if len(pts) >= (3 if closed else 2) else None
 
 

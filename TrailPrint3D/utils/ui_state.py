@@ -84,9 +84,9 @@ def build_fetch_items(map_km=None):
         map_km = round(tp3d.get("sMapInKm", 0), 1)
     items = [{"key": "elevation", "icon": "E", "label": "Elevation"}]
     if tp3d.elementSource == "WORLDCOVER":
-        # WorldCover paints every category off one combined image fetch (see
-        # terrain_gen.py's fetch_landcover_thread/paint_terrain_from_landcover)
-        # and generation.py's element phase skips all of the OSM defs below
+        # WorldCover builds every category off one combined image fetch (see
+        # terrain_gen.py's _rg_start_satellite_prefetch / satellite.py's
+        # landcover_polygons) and the element phase skips all of the OSM defs below
         # entirely when elementSource == "WORLDCOVER" -- so none of them are
         # ever actually fetched here either, regardless of leftover OSM flags.
         if any_landcover_active(tp3d):

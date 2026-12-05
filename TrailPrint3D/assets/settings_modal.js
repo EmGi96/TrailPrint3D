@@ -2165,8 +2165,8 @@ function tp3dBuildElementModeSwitch() {
 // exact value. Min is 0.05 because anything lower rounds down to 0 rounds,
 // i.e. silently off. OFF writes exactly 0; turning it back ON restores the
 // last strength used this session (TP3D_OSM_SMOOTHING_ON the first time).
-// Shown for both sources: ESA WorldCover's extruder-mode polygons go
-// through the same smoothing (it has no effect on WorldCover Paint mode).
+// Shown for both sources: ESA WorldCover's land cover is vectorized into
+// polygons that go through the same smoothing, in every element mode.
 var TP3D_OSM_SMOOTHING_ON = 0.5;
 var TP3D_OSM_SMOOTHING_MIN = 0.05;
 function tp3dBuildOsmSmoothingToggle() {

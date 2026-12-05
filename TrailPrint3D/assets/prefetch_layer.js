@@ -104,18 +104,21 @@ map.getContainer().appendChild(prefetchTip);
     document.getElementById('elementStatus').appendChild(bar);
 })();
 
-// Prefetch only understands OSM data: grey the button out under ESA WorldCover.
+// Under ESA WorldCover the prefetch shows land-cover areas instead of OSM
+// elements: each area's id is "lc/<kind>/<lat>,<lon>" (a point inside it, see
+// satellite.landcover_area_id) and is excluded the same way.
 // Called from tp3dRenderElementStatus, i.e. on load and after every source switch.
 var PREFETCH_BTN_TITLE = document.getElementById('prefetchBtn').title;   // (assigned here, so only valid after the bar exists)
+var PREFETCH_BTN_TITLE_WC = 'Fetch and cache the ESA WorldCover land cover for the drawn area, then show its areas on the map. Click an area to leave it out.';
 function prefetchSyncSource() {
     var btn = document.getElementById('prefetchBtn');
     if (!btn) return;   // hoisted: element_status.js can call this before the bar is built
     var wc = typeof tp3dIsWorldCover === 'function' && tp3dIsWorldCover();
-    btn.disabled = wc;
-    btn.classList.toggle('source-disabled', wc);
-    btn.title = wc ? 'Prefetch only works with OpenStreetMap selected as the element source.' : PREFETCH_BTN_TITLE;
+    btn.title = wc ? PREFETCH_BTN_TITLE_WC : PREFETCH_BTN_TITLE;
 }
 prefetchSyncSource();
+
+function prefetchIsLandcoverId(id) { return String(id).indexOf('lc/') === 0; }
 
 function tp3dPrefetchExcludedIds() {
     return Object.keys(prefetchExcluded);
@@ -407,9 +410,10 @@ function prefetchEscape(text) {
 function prefetchShowTip(feat) {
     var st = PREFETCH_KIND_STYLE[feat.kind] || { label: feat.kind };
     var off = !!prefetchExcluded[feat.id];
+    var source = prefetchIsLandcoverId(feat.id) ? 'ESA WorldCover area' : feat.id;
     prefetchTip.innerHTML = st.label + (feat.name ? ': ' + prefetchEscape(feat.name) : '')
         + (off ? ' (disabled)' : '')
-        + '<br><small>' + feat.id + ' — click to ' + (off ? 'enable' : 'disable')
+        + '<br><small>' + source + ' — click to ' + (off ? 'enable' : 'disable')
         + (feat.links ? ', Alt+click to ' + (off ? 'enable' : 'disable') + ' the connected road' : '') + '</small>';
     prefetchTip.style.display = 'block';
 }
@@ -463,7 +467,7 @@ function drawPrefetchResult(result) {
 
 function setPrefetchBusy(busy, label) {
     var btn = document.getElementById('prefetchBtn');
-    btn.disabled = busy || btn.classList.contains('source-disabled');
+    btn.disabled = busy;
     btn.textContent = label || 'Prefetch Elements';
     if (busy) {
         var spinner = document.createElement('span');
@@ -476,6 +480,7 @@ function pollPrefetch(startedAt) {
     fetch('http://127.0.0.1:' + PORT + '/prefetch_status', { cache: 'no-store' })
         .then(function(r) { return r.json(); })
         .then(function(job) {
+            if (!prefetchWanted) return;   // cleared while this request was in flight
             if (job.status === 'done') {
                 setPrefetchBusy(false);
                 drawPrefetchResult(job.result || {});
@@ -509,6 +514,8 @@ function startPrefetch() {
     prefetchWanted = true;
     prefetchLonShift = -pb.shift;
     setPrefetchBusy(true, 'Fetching…');
+    // Object size: the land-cover preview despeckles in map mm, like the generator.
+    var objSizeInput = document.getElementById('objSizeInput');
     fetch('http://127.0.0.1:' + PORT + '/prefetch', {
         method: 'POST',
         mode: 'cors',
@@ -517,10 +524,11 @@ function startPrefetch() {
             bounds: pb.bounds,
             type: pb.type,
             elevationBoxes: pb.elevationBoxes,
-            resolution: parseInt(document.getElementById('resolutionSlider').value, 10)
+            resolution: parseInt(document.getElementById('resolutionSlider').value, 10),
+            objSize: objSizeInput ? parseFloat(objSizeInput.value) || null : null
         })
     })
-    .then(function() { pollPrefetch(Date.now()); })
+    .then(function() { if (prefetchWanted) pollPrefetch(Date.now()); })
     .catch(function() {
         setPrefetchBusy(false);
         document.getElementById('status').textContent = 'Could not connect to Blender.';
@@ -549,12 +557,20 @@ document.getElementById('prefetchBtn').addEventListener('click', function() {
     }
     startPrefetch();
 });
-document.getElementById('clearPrefetch').addEventListener('click', function() {
-    prefetchExcluded = {};   // an explicit Clear also forgets what was disabled
+// The prefetch's Clear button, and the map's Delete button (rect_editor.js's
+// tp3dClearImports): remove the prefetched elements, forget which were
+// disabled, and drop a prefetch still running -- its result would otherwise
+// draw elements for an area that's gone.
+function tp3dClearPrefetch() {
+    prefetchExcluded = {};
     prefetchWanted = false;
+    clearTimeout(prefetchPollTimer);
+    prefetchPollTimer = null;
+    setPrefetchBusy(false);
     clearPrefetch();
     prefetchPersist();
-});
+}
+document.getElementById('clearPrefetch').addEventListener('click', tp3dClearPrefetch);
 
 // ---- Shift/Alt+drag region toggle ---------------------------------------------
 // Hold Shift OR Alt and drag a box over the map to toggle every currently

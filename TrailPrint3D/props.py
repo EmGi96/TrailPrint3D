@@ -1539,9 +1539,8 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
     # ESA WorldCover per-category color toggles -- unlike col_fActive/col_wBodiesActive/
     # etc. above (which gate whether OSM fetches a category's polygons at all, and are
     # only consulted when elementSource == "OSM"), these gate whether an already-
-    # classified WorldCover category keeps its real color or falls back to the base
-    # color (see satellite.py's landcover_effective_material(), used by both
-    # paint_terrain_from_landcover() and texture.py's setup_paint_texture()). Water/
+    # classified WorldCover category is built as an element or left as base terrain
+    # (see satellite.py's landcover_polygons(), what every element mode builds from). Water/
     # Forest/Mountain default on (the categories that read clearly against the base
     # terrain color); City/Greenspace/Farmland/Glacier default off since WorldCover's
     # own classification is coarse enough there to look noisy/inaccurate out of the box.

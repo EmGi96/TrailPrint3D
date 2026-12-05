@@ -141,5 +141,19 @@ async function tp3dRunBrowserChecks() {
             key(document.querySelector('#historyPanel'), 'Escape');
         }
     }
+    var deleteBtn = document.querySelector('#deleteBtn');
+    if (deleteBtn && typeof drawPrefetchResult === 'function') {
+        drawPrefetchResult({
+            features: [{ id: 'way/1', kind: 'FOREST', line: false, name: '', sub: '',
+                         rings: [[[46.0, 8.0], [46.0, 8.01], [46.01, 8.01]]] }],
+            counts: { FOREST: 1 }
+        });
+        prefetchToggle('way/1');
+        check('Prefetch fixture is drawn and disabled', Object.keys(prefetchFeatures).length === 1 && prefetchExcluded['way/1']);
+        deleteBtn.click();
+        check('Delete removes prefetched elements', Object.keys(prefetchFeatures).length === 0 && prefetchLayer.getLayers().length === 0);
+        check('Delete forgets disabled elements', tp3dPrefetchExcludedIds().length === 0);
+        check('Delete hides the prefetch legend', document.querySelector('#prefetchInfo').style.display === 'none');
+    }
     return results;
 }

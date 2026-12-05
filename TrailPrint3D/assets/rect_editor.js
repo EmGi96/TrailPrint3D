@@ -1450,12 +1450,14 @@ function tp3dFitTrailImport() {
 // The map's trash button (#deleteBtn): besides the drawn area (each page's
 // own handler), it removes every imported trail and imported shape (GeoJSON
 // boundary, SVG shape) -- by pressing the page's own Clear buttons, shown
-// only while there's something to clear, so each import's own cleanup runs.
+// only while there's something to clear, so each import's own cleanup runs --
+// and the prefetched elements (prefetch_layer.js).
 function tp3dClearImports() {
     ['clearGpx', 'clearGeojson', 'clearSvgShape'].forEach(function(id) {
         var btn = document.getElementById(id);
         if (btn && btn.style.display !== 'none') btn.click();
     });
+    if (typeof tp3dClearPrefetch === 'function') tp3dClearPrefetch();
 }
 
 var tp3dTrailCenterBtn = null;

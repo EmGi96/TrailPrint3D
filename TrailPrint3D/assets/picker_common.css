@@ -825,7 +825,6 @@ button.element-chip:active { background: rgba(255,255,255,0.16); }
     color: var(--text-secondary); font-size: 13px; font-family: inherit; cursor: pointer; white-space: nowrap; }
 .prefetch-bar-btn:hover:not(:disabled) { background: rgba(255,255,255,0.08); border-color: var(--accent); color: var(--text-primary); }
 .prefetch-bar-btn:disabled { opacity: 0.5; cursor: progress; }
-.prefetch-bar-btn.source-disabled:disabled { opacity: 0.35; cursor: not-allowed; }
 /* Fixed hover info for prefetched elements: bottom centre of the map. */
 #prefetchTip { display: none; position: absolute; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 1000;
     max-width: 70%; padding: 6px 12px; background: rgba(32,32,32,0.92); border: 1px solid var(--border); border-radius: 4px;

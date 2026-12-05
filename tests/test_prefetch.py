@@ -614,6 +614,263 @@ def test_tile_decode_and_sampling_match_the_pixels():
         assert value == elevation.terrarium_pixel_to_elevation(r, g, b)
 
 
+# ---------------------------------------------------------------------------
+# ESA WorldCover land-cover prefetch
+# ---------------------------------------------------------------------------
+
+_LC_BBOX = (46.0, 46.06, 8.0, 8.08)  # min_lat, max_lat, min_lon, max_lon
+
+
+def _lc_class_grid():
+    """60 x 80 synthetic WorldCover grid, row 0 = south: farmland with two
+    separate forests, a greenspace area made of grassland + shrubland, and a
+    one-pixel city speck."""
+    import numpy as np
+
+    grid = np.full((60, 80), 40, dtype=np.int32)
+    grid[10:26, 10:31] = 10           # forest A
+    grid[35:51, 40:71] = 10           # forest B
+    grid[5:20, 50:60] = 30            # grassland ...
+    grid[5:20, 60:66] = 20            # ... + shrubland = one greenspace area
+    grid[45, 5] = 50                  # city speck
+    return grid
+
+
+def _lc_pixels(class_grid):
+    import numpy as np
+
+    from TrailPrint3D.utils import satellite
+
+    pixels = np.zeros(class_grid.shape + (4,), dtype=np.float32)
+    for class_id, rgba in satellite._LANDCOVER_PALETTE.items():
+        pixels[class_grid == class_id] = np.array(rgba, dtype=np.float32) / 255.0
+    return pixels
+
+
+def _write_png(path, pixels):
+    """Save bottom-up float RGBA pixels as an 8-bit PNG through Blender."""
+    h, w = pixels.shape[:2]
+    image = bpy.data.images.new("lc_test", w, h, alpha=True)
+    image.pixels.foreach_set(pixels.ravel())
+    image.filepath_raw = path
+    image.file_format = "PNG"
+    image.save()
+    bpy.data.images.remove(image)
+
+
+def test_png_decoder_matches_blender():
+    import tempfile
+
+    import numpy as np
+
+    from TrailPrint3D.utils import satellite
+
+    rng = np.random.default_rng(7)
+    blocky = _lc_pixels(_lc_class_grid())
+    noisy = np.ones((37, 53, 4), dtype=np.float32)
+    noisy[..., :3] = rng.integers(0, 256, (37, 53, 3)) / 255.0
+    with tempfile.TemporaryDirectory() as folder:
+        for name, pixels in (("blocky", blocky), ("noisy", noisy)):
+            path = os.path.join(folder, name + ".png")
+            _write_png(path, pixels)
+            decoded = satellite._decode_png_rgba(path)
+            expected = np.round(pixels[::-1] * 255).astype(np.uint8)
+            assert decoded is not None and decoded.shape == expected.shape, name
+            assert np.array_equal(decoded, expected), name
+        bad = os.path.join(folder, "bad.png")
+        with open(bad, "wb") as file:
+            file.write(b"not a png")
+        assert satellite._decode_png_rgba(bad) is None
+
+
+def test_landcover_ids_round_trip_to_their_area():
+    import numpy as np
+
+    from TrailPrint3D.utils import satellite
+
+    grid = _lc_class_grid()
+    labels, comp_kind, anchors = satellite.landcover_area_anchors(grid)
+    min_lat, max_lat, min_lon, max_lon = _LC_BBOX
+    h, w = grid.shape
+    for label in range(len(comp_kind)):
+        row, col = anchors[label]
+        assert labels[row, col] == label  # anchor lies in its own area
+        kind = satellite._LANDCOVER_KINDS[comp_kind[label]]
+        lat = min_lat + (row + 0.5) / h * (max_lat - min_lat)
+        lon = min_lon + (col + 0.5) / w * (max_lon - min_lon)
+        area_id = satellite.landcover_area_id(kind, [(lat, lon)])
+        parsed = satellite.parse_landcover_ids([area_id, "way/1", "lc/bogus/1,2"])
+        mask = satellite.landcover_exclusion_mask(grid, *_LC_BBOX, parsed)
+        assert np.array_equal(mask, labels == label), area_id
+
+    # Grassland + shrubland are one greenspace area.
+    greenspace = satellite._LANDCOVER_KINDS.index("greenspace")
+    assert list(comp_kind).count(greenspace) == 1
+    # An anchor that lands on another kind removes nothing.
+    lat = min_lat + 15.5 / h * (max_lat - min_lat)   # inside forest A
+    lon = min_lon + 20.5 / w * (max_lon - min_lon)
+    assert satellite.landcover_exclusion_mask(grid, *_LC_BBOX, [("farmland", lat, lon)]) is None
+
+
+def test_landcover_preview_areas_match_the_generator_mask():
+    import numpy as np
+
+    from TrailPrint3D.utils import satellite
+
+    grid = _lc_class_grid()
+    pixels = _lc_pixels(grid)
+    kinds = {"forest", "greenspace", "farmland", "city"}
+    areas = satellite.landcover_preview_areas(pixels, *_LC_BBOX, kinds, min_feature_area_px=4)
+    by_kind = {}
+    for area_id, kind, polygon in areas:
+        by_kind.setdefault(kind, []).append(area_id)
+        assert polygon.is_valid and polygon.area > 0
+    assert len(by_kind["forest"]) == 2
+    assert len(by_kind["greenspace"]) == 1
+    assert "city" not in by_kind  # the speck was despeckled away
+    assert len({a[0] for a in areas}) == len(areas)
+
+    # Each preview id masks exactly the pixels of the area it was drawn from.
+    denoised = satellite._denoise_landcover_classes(grid, 4)
+    labels, _kinds, _anchors = satellite.landcover_area_anchors(denoised)
+    forest_a = labels[15, 20]
+    for area_id in by_kind["forest"]:
+        mask = satellite.landcover_exclusion_mask(
+            denoised, *_LC_BBOX, satellite.parse_landcover_ids([area_id])
+        )
+        assert mask is not None
+        label = labels[mask][0]
+        assert np.array_equal(mask, labels == label)
+    ids_a = [
+        i for i in by_kind["forest"]
+        if satellite.landcover_exclusion_mask(
+            denoised, *_LC_BBOX, satellite.parse_landcover_ids([i])
+        )[15, 20]
+    ]
+    assert len(ids_a) == 1 and labels[15, 20] == forest_a
+
+    # Unticked kinds are left out of the preview.
+    only_forest = satellite.landcover_preview_areas(pixels, *_LC_BBOX, {"forest"}, 4)
+    assert {a[1] for a in only_forest} == {"forest"}
+
+
+def _lc_tiled(path, grid):
+    from TrailPrint3D.utils import satellite
+
+    h, w = grid.shape
+    return satellite.TiledCrop(
+        tiles=[{"row": 0, "col": 0, "path": path, "width": w, "height": h, "x0": 0, "y0": 0}],
+        n_rows=1, n_cols=1, total_width=w, total_height=h,
+    )
+
+
+def test_landcover_prefetch_then_generation_excludes_the_clicked_area():
+    """Prefetch plan -> preview features from a cached crop -> one forest
+    switched off -> the generator's loaded image drops exactly that forest."""
+    import tempfile
+    from unittest.mock import patch
+
+    import numpy as np
+
+    from TrailPrint3D.utils import satellite
+
+    tp3d = bpy.context.scene.tp3d
+    toggles = list(satellite._LANDCOVER_KIND_TOGGLE.values())
+    saved = {a: getattr(tp3d, a) for a in ["elementSource", "el_wcMinFeatureArea", *toggles]}
+    grid = _lc_class_grid()
+    min_lat, max_lat, min_lon, max_lon = _LC_BBOX
+    try:
+        tp3d.elementSource = "WORLDCOVER"
+        for attr in toggles:
+            setattr(tp3d, attr, attr == "col_lcForestActive")
+        tp3d.el_wcMinFeatureArea = 0.0
+        payload = {
+            "bounds": {"south": min_lat, "north": max_lat, "west": min_lon, "east": max_lon},
+            "type": "rectangle", "objSize": 100,
+        }
+        plan = prefetch.plan_prefetch(tp3d, payload)
+        assert "landcover" in plan, plan
+        assert "forest" in plan["landcover"]["kinds"]
+        assert "farmland" not in plan["landcover"]["kinds"]
+        box = plan["landcover"]["boxes"][0]["bbox"]
+        # The generator's jittered bbox snaps onto the prefetched one.
+        assert bbox_snap.snap(tuple(v + 3e-6 for v in box)) == box
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "crop.png")
+            _write_png(path, _lc_pixels(grid))
+            tiled = _lc_tiled(path, grid)
+            with patch.object(satellite, "get_cached_landcover_image", return_value=tiled):
+                features, truncated = prefetch.landcover_features(plan["landcover"], lambda m: None)
+            assert not truncated
+            assert {f["kind"] for f in features} == {"FOREST"}
+            assert len(features) == 2
+            for feature in features:
+                assert feature["id"].startswith("lc/forest/") and not feature["line"]
+                assert all(len(ring) >= 3 for ring in feature["rings"])
+
+            # The feature over forest A (rows 10-25, cols 10-30).
+            def covers_a(feature):
+                lats = [p[0] for p in feature["rings"][0]]
+                return min(lats) < min_lat + 20 / 60 * (max_lat - min_lat)
+
+            clicked = next(f["id"] for f in features if covers_a(f))
+            exclusions.set_excluded([clicked, "way/1"])
+            try:
+                satellite.create_satellite_plane(tiled, *_LC_BBOX, z_height=1.0)
+            finally:
+                exclusions.clear_excluded()
+            loaded = satellite.landcover_class_grid()
+            assert loaded is not None
+            assert (loaded[10:26, 10:31] == -1).all()        # forest A left out
+            assert (loaded[35:51, 40:71] == 10).all()        # forest B kept
+            assert (loaded[0:5, :] == 40).all()              # farmland kept
+    finally:
+        for attr, value in saved.items():
+            setattr(tp3d, attr, value)
+        satellite.remove_stale_satellite_debug()
+
+
+def test_clean_ring_cap_keeps_corners():
+    """A ring over the point budget is simplified harder, not thinned to every
+    n-th point -- that dropped the map-corner vertices of big land-cover
+    areas and made them cut diagonally across the corner."""
+    import math
+
+    # A square whose sides are a fine zig-zag: thousands of points no plain
+    # simplify removes at the given tolerance.
+    ring = []
+    for (a, b), (c, d) in (
+        ((0, 0), (0, 1)), ((0, 1), (1, 1)), ((1, 1), (1, 0)), ((1, 0), (0, 0)),
+    ):
+        for i in range(1500):
+            t = i / 1500
+            wiggle = 0.002 * (i % 2)
+            ring.append((a + (c - a) * t + wiggle, b + (d - b) * t + wiggle))
+    cleaned = prefetch._clean_ring(ring, 1e-5, True, max_points=400)
+    assert cleaned is not None and len(cleaned) <= 400
+    for corner in ((0, 0), (0, 1), (1, 1), (1, 0)):
+        assert any(math.dist(p, corner) < 0.003 for p in cleaned), corner
+
+
+def test_run_prefetch_landcover_failure_reports_error():
+    from unittest.mock import patch
+
+    class Job(dict):
+        def update(self, **fields):
+            dict.update(self, fields)
+
+    plan = {
+        "landcover": {"boxes": [{"bbox": (46.0, 8.0, 46.1, 8.1), "map_units": (100, 100)}],
+                      "kinds": {"forest"}, "min_feature_area": 0.0, "disable_cache": False},
+        "skipped": {}, "bbox": [46.0, 8.0, 46.1, 8.1], "elevation": None,
+    }
+    job = Job()
+    with patch("TrailPrint3D.utils.satellite.get_cached_landcover_image", return_value=None):
+        prefetch.run_prefetch(plan, job)
+    assert job["status"] == "error" and "WorldCover" in job["message"], job
+
+
 if __name__ == "__main__":
     print("\n=== test_prefetch ===\n")
     _run("filter: no exclusions returns input", test_filter_no_exclusions_returns_same_object)
@@ -652,5 +909,12 @@ if __name__ == "__main__":
     _run("elevation: gives up after 3 failures", test_elevation_prefetch_gives_up_after_three_failures_in_a_row)
     _run("elevation: done only after elevation", test_run_prefetch_reports_done_only_after_elevation)
     _run("elevation: numpy decode + sampling match pixels", test_tile_decode_and_sampling_match_the_pixels)
+
+    _run("landcover: numpy PNG decoder == Blender's", test_png_decoder_matches_blender)
+    _run("landcover: area ids round-trip to their area", test_landcover_ids_round_trip_to_their_area)
+    _run("landcover: preview areas match generator mask", test_landcover_preview_areas_match_the_generator_mask)
+    _run("landcover: prefetch -> generation drops clicked area", test_landcover_prefetch_then_generation_excludes_the_clicked_area)
+    _run("landcover: fetch failure reports error", test_run_prefetch_landcover_failure_reports_error)
+    _run("preview: ring cap keeps corners", test_clean_ring_cap_keeps_corners)
 
     _assert_all_passed()

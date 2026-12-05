@@ -6,6 +6,10 @@ The picker page lists every prefetched feature by its OSM key ("way/123",
 from every fetched tile by filter_excluded() -- right where the tile data
 enters the pipeline, so coloring_main/create_buildings/create_roads never see
 them. The on-disk Overpass cache itself is never modified.
+
+ESA WorldCover areas ride along in the same set as "lc/<kind>/<lat>,<lon>"
+ids; satellite._apply_landcover_exclusions() resolves those, filter_excluded()
+never matches them.
 """
 
 _excluded: frozenset = frozenset()

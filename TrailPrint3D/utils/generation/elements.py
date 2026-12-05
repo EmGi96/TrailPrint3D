@@ -69,10 +69,13 @@ def _merge_outcomes(outcomes):
 def _landcover_polygons(gen: GenerationContext, tp3d) -> dict:
     """ESA WorldCover land cover as {kind: polygon} for this map/tile, in the
     absolute coordinates coloring_main() builds in, clipped to the map shape.
-    Empty if no land-cover image was loaded this run."""
+    Empty if no land-cover image was loaded this run.
+
+    Paint mode keeps pieces of any width: the minimum-width cut only exists
+    because each piece is a separate printed insert in the extruder modes."""
     from shapely.affinity import translate as _shp_translate
 
-    from ..satellite import landcover_polygons
+    from ..satellite import LANDCOVER_MIN_PIECE_WIDTH, landcover_polygons
 
     outline = None
     if gen.runtime.mapOutline is not None and gen.runtime.mapObject is not None:
@@ -88,6 +91,9 @@ def _landcover_polygons(gen: GenerationContext, tp3d) -> dict:
         gen.runtime.tbMaxLon,
         tp3d,
         outline=outline,
+        min_piece_width=(
+            0.0 if gen.settings.elementMode == "PAINT" else LANDCOVER_MIN_PIECE_WIDTH
+        ),
     )
 
 
@@ -371,14 +377,12 @@ def _rg_build_terrain_elements(
     _priority = _terrain_priority_order()
     COLORING_ELEMENTS.sort(key=lambda row: -_priority.index(row[0]))
 
-    # ESA WorldCover in the extruder modes: its land cover is vectorized into
-    # one polygon per kind and built by the same coloring_main() steps as OSM
-    # (Paint mode paints the terrain straight from the image instead, in
-    # terrain_gen._rg_create_satellite_plane).
+    # ESA WorldCover: its land cover is vectorized into one polygon per kind
+    # and built by the same coloring_main() steps as OSM in every element
+    # mode -- smoothing, area filter, Paint/texture/extruder output alike.
     _landcover_polys = (
         _landcover_polygons(gen, tp3d)
         if gen.settings.elementSource == "WORLDCOVER"
-        and gen.settings.elementMode != "PAINT"
         else {}
     )
 

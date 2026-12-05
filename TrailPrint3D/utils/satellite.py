@@ -35,7 +35,6 @@ from typing import NamedTuple
 
 import numpy as np  # type: ignore
 import requests
-from mathutils import Vector  # type: ignore
 
 from .. import constants as const
 from .geo import convert_to_blender_coordinates
@@ -110,64 +109,10 @@ _FALLBACK_RGBA = tuple(c / 255.0 for c in _LANDCOVER_PALETTE[80])
 LANDCOVER_IMAGE_NAME = "TP3D_LandCover"
 PHOTO_IMAGE_NAME = "TP3D_Satellite_Photo"
 
-# WorldCover class value -> the addon's own existing semantic material name
-# (utils/primitives.py:setupColors()). Reused deliberately rather than
-# inventing new materials: these are the same materials PAINT mode's
-# OSM-element coloring already assigns (color_map_faces_by_terrain(), in
-# terrain.py) and the ones the export/slicer pipeline maps to filament
-# colors -- unlike the reference plane's own palette above, paint_terrain_
-# from_landcover() colors real, exported/printed terrain faces.
-_LANDCOVER_MATERIAL_MAP = {
-    10: "FOREST",  # Tree cover
-    20: "GREENSPACE",  # Shrubland
-    30: "GREENSPACE",  # Grassland
-    40: "FARMLAND",  # Cropland
-    50: "CITY",  # Built-up
-    60: "MOUNTAIN",  # Bare/sparse vegetation
-    70: "GLACIER",  # Snow and ice
-    80: "WATER",  # Permanent water bodies
-    90: "WATER",  # Herbaceous wetland
-    95: "FOREST",  # Mangroves
-    100: "MOUNTAIN",  # Moss and lichen
-}
-# Max per-pixel RGB distance (0-255 scale) to accept a sample as a real
-# palette match -- beyond this it's treated as unclassifiable (e.g. a
-# no-data fallback-gray patch) and the face is left with whatever material
-# it already had.
+# Max per-pixel RGB distance (0-255 scale) to accept a pixel as a real
+# palette match -- beyond this it's treated as unclassifiable (-1, e.g. a
+# switched-off area's _EXCLUDED_RGBA) and is left out of every kind.
 _LANDCOVER_MATCH_MAX_DIST = 30.0
-
-# _LANDCOVER_MATERIAL_MAP material name -> the tp3d BoolProperty (props.py)
-# that lets the user turn that category's color off -- see
-# landcover_effective_material() below.
-_LANDCOVER_TOGGLE_PROP = {
-    "FOREST": "col_lcForestActive",
-    "GREENSPACE": "col_lcGreenspaceActive",
-    "FARMLAND": "col_lcFarmlandActive",
-    "CITY": "col_lcCityActive",
-    "MOUNTAIN": "col_lcMountainActive",
-    "GLACIER": "col_lcGlacierActive",
-    "WATER": "col_lcWaterActive",
-}
-
-
-def landcover_effective_material(class_id, tp3d):
-    """Resolve a WorldCover class id to the material that should actually be
-    used to color it, honoring the per-category col_lc*Active toggles.
-
-    Returns "BASE" when the owning category has been switched off (falls
-    back to plain terrain color rather than vanishing or erroring), the
-    mapped material name when it's on, or None if class_id isn't a known
-    WorldCover class. Classification itself (which class_id a pixel/face
-    matches) is unaffected by these toggles -- only which color the match
-    resolves to.
-    """
-    mat_name = _LANDCOVER_MATERIAL_MAP.get(class_id)
-    if mat_name is None:
-        return None
-    toggle_prop = _LANDCOVER_TOGGLE_PROP.get(mat_name)
-    if toggle_prop is not None and not getattr(tp3d, toggle_prop, True):
-        return "BASE"
-    return mat_name
 
 
 class TiledCrop(NamedTuple):
@@ -615,6 +560,126 @@ def get_cached_photo_image(
     )
 
 
+def _decode_png_rgba(path):
+    """Decode an 8-bit, non-interlaced RGB/RGBA PNG (what the Data API
+    serves) into an (h, w, 4) uint8 array, row 0 = top -- without bpy, so a
+    worker thread can read the cached crops (the picker's prefetch preview).
+    None for any other PNG flavour, or an unreadable file.
+
+    Pure numpy: PNG's per-row filters make each byte depend on its left,
+    upper and upper-left neighbours, so the image is unfiltered one
+    anti-diagonal at a time (every pixel on it only needs earlier diagonals)
+    -- h + w vectorized steps instead of a Python loop over every byte.
+    """
+    import struct
+    import zlib
+
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+    except OSError:
+        return None
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        return None
+    pos, idat, header = 8, [], None
+    while pos + 8 <= len(data):
+        (length,) = struct.unpack(">I", data[pos : pos + 4])
+        chunk_type = data[pos + 4 : pos + 8]
+        body = data[pos + 8 : pos + 8 + length]
+        pos += 12 + length
+        if chunk_type == b"IHDR":
+            header = struct.unpack(">IIBBBBB", body)
+        elif chunk_type == b"IDAT":
+            idat.append(body)
+        elif chunk_type == b"IEND":
+            break
+    if header is None:
+        return None
+    w, h, depth, color_type, _compression, _filter, interlace = header
+    channels = {6: 4, 2: 3}.get(color_type)
+    if depth != 8 or interlace or channels is None or not w or not h:
+        return None
+    try:
+        raw = np.frombuffer(zlib.decompress(b"".join(idat)), dtype=np.uint8)
+        raw = raw[: h * (w * channels + 1)].reshape(h, w * channels + 1)
+    except (zlib.error, ValueError):
+        return None
+
+    filter_type = raw[:, 0].astype(np.int32)
+    filtered = raw[:, 1:].reshape(h, w, channels).astype(np.int32)
+    # One zero row above and one zero column left of the image: the "byte
+    # outside the image" every filter reads as 0.
+    out = np.zeros((h + 1, w + 1, channels), dtype=np.int32)
+    for step in range(h + w - 1):
+        rows = np.arange(max(0, step - w + 1), min(h - 1, step) + 1)
+        cols = step - rows
+        left = out[rows + 1, cols]
+        up = out[rows, cols + 1]
+        up_left = out[rows, cols]
+        kind = filter_type[rows][:, None]
+        p = left + up - up_left
+        pa, pb, pc = np.abs(p - left), np.abs(p - up), np.abs(p - up_left)
+        paeth = np.where((pa <= pb) & (pa <= pc), left, np.where(pb <= pc, up, up_left))
+        prediction = np.select(
+            [kind == 1, kind == 2, kind == 3, kind == 4],
+            [left, up, (left + up) >> 1, paeth],
+            0,
+        )
+        out[rows + 1, cols + 1] = (filtered[rows, cols] + prediction) & 255
+    image = out[1:, 1:].astype(np.uint8)
+    if channels == 3:
+        image = np.concatenate([image, np.full((h, w, 1), 255, np.uint8)], axis=2)
+    return image
+
+
+def _stitch_canvas(tiled, read_chunk):
+    """Composite a TiledCrop's chunks into one (total_height, total_width, 4)
+    float32 RGBA canvas, row 0 = southern edge (Blender's image row order).
+
+    read_chunk(path) -> (h, w, 4) float32 0-1 chunk pixels in that same row
+    order, or None if unreadable. Shared by _load_stitched_image() (bpy
+    loader) and stitch_landcover_pixels() (worker-thread PNG decoder) so
+    both give the generator and the prefetch preview the same pixels.
+    """
+    canvas = np.empty((tiled.total_height, tiled.total_width, 4), dtype=np.float32)
+    canvas[..., :] = _FALLBACK_RGBA
+
+    for t in tiled.tiles:
+        if not t["path"]:
+            continue
+        chunk_pixels = read_chunk(t["path"])
+        if chunk_pixels is None:
+            continue
+        ch, cw = chunk_pixels.shape[:2]
+
+        y0 = t["y0"]
+        x0 = t["x0"]
+        h = min(ch, t["height"], tiled.total_height - y0)
+        w = min(cw, t["width"], tiled.total_width - x0)
+        if h > 0 and w > 0:
+            chunk_slice = chunk_pixels[:h, :w, :]
+            valid = chunk_slice[..., 3] > 0.5
+            canvas_slice = canvas[y0 : y0 + h, x0 : x0 + w, :]
+            canvas_slice[valid] = chunk_slice[valid]
+    return canvas
+
+
+def stitch_landcover_pixels(tiled):
+    """The stitched (h, w, 4) float32 canvas _load_stitched_image() would
+    load for this TiledCrop, built without bpy -- safe on a worker thread.
+    None if no chunk could be read."""
+    if tiled is None or not any(t["path"] for t in tiled.tiles):
+        return None
+
+    def read_chunk(path):
+        image = _decode_png_rgba(path)
+        if image is None:
+            return None
+        return image[::-1].astype(np.float32) / 255.0
+
+    return _stitch_canvas(tiled, read_chunk)
+
+
 def _load_stitched_image(name, tiled):
     """Load a (possibly multi-chunk) TiledCrop into a single named Blender image.
 
@@ -635,28 +700,15 @@ def _load_stitched_image(name, tiled):
     if not any(t["path"] for t in tiled.tiles):
         return None
 
-    canvas = np.empty((tiled.total_height, tiled.total_width, 4), dtype=np.float32)
-    canvas[..., :] = _FALLBACK_RGBA
-
-    for t in tiled.tiles:
-        if not t["path"]:
-            continue
-        chunk_img = bpy.data.images.load(t["path"])
+    def read_chunk(path):
+        chunk_img = bpy.data.images.load(path)
         cw, ch = chunk_img.size
         buf = np.empty(cw * ch * 4, dtype=np.float32)
         chunk_img.pixels.foreach_get(buf)
-        chunk_pixels = buf.reshape(ch, cw, 4)
         bpy.data.images.remove(chunk_img)
+        return buf.reshape(ch, cw, 4)
 
-        y0 = t["y0"]
-        x0 = t["x0"]
-        h = min(ch, t["height"], tiled.total_height - y0)
-        w = min(cw, t["width"], tiled.total_width - x0)
-        if h > 0 and w > 0:
-            chunk_slice = chunk_pixels[:h, :w, :]
-            valid = chunk_slice[..., 3] > 0.5
-            canvas_slice = canvas[y0 : y0 + h, x0 : x0 + w, :]
-            canvas_slice[valid] = chunk_slice[valid]
+    canvas = _stitch_canvas(tiled, read_chunk)
 
     img = bpy.data.images.new(name, tiled.total_width, tiled.total_height, alpha=True)
     img.pixels.foreach_set(canvas.reshape(-1))
@@ -736,10 +788,8 @@ def _classify_pixels_to_ids(rgb_uint8):
     ids, -1 where the pixel is farther than _LANDCOVER_MATCH_MAX_DIST from
     every palette entry (shouldn't normally happen since the Data API
     colorizes server-side to these exact colors, but PNG compression/resize
-    can shift a pixel slightly). Shared by the denoise pass below and could
-    replace the per-consumer distance loops in sample_landcover_classes() /
-    paint_terrain_from_landcover() in the future -- not touched here to keep
-    this change scoped to the denoise feature.
+    can shift a pixel slightly). Shared by the denoise pass, the exclusions
+    and the vectorizer.
     """
     class_ids = list(_LANDCOVER_PALETTE.keys())
     palette_rgb = np.array(
@@ -922,6 +972,18 @@ def _render_classes_to_rgba(class_grid, original_pixels):
     return out
 
 
+def min_feature_area_to_px(min_feature_units2, local_width, local_height, img_w, img_h):
+    """el_wcMinFeatureArea (map units²) as a pixel-area despeckle threshold
+    for an img_w x img_h image covering local_width x local_height map
+    units. 0 (= no despeckle) for a degenerate size."""
+    if min_feature_units2 <= 0 or local_width <= 0 or local_height <= 0:
+        return 0.0
+    if img_w <= 0 or img_h <= 0:
+        return 0.0
+    px_per_unit = 0.5 * (img_w / local_width + img_h / local_height)
+    return min_feature_units2 * (px_per_unit**2)
+
+
 def _denoise_landcover_image(image, corners):
     """In-place despeckle of a loaded LANDCOVER_IMAGE_NAME image using
     el_wcMinFeatureArea (map units²) converted to a pixel-area threshold
@@ -929,10 +991,9 @@ def _denoise_landcover_image(image, corners):
     is cleared regardless of how many raster pixels the fetch happened to
     return.
 
-    Runs once here (right after the image is loaded/stitched, before either
-    paint_terrain_from_landcover() or sample_landcover_classes() samples it)
-    so PAINT mode and texture mode both see the same cleaned-up
-    classification instead of each re-deriving it differently.
+    Runs once here, right after the image is loaded/stitched and before
+    landcover_polygons() vectorizes it, so every element mode builds from
+    the same cleaned-up classification.
 
     corners : the same convert_to_blender_coordinates() dict create_satellite_plane()
               already built, reused here rather than recomputed.
@@ -947,11 +1008,11 @@ def _denoise_landcover_image(image, corners):
     local_width = corners["se"][0] - corners["sw"][0]
     local_height = corners["ne"][1] - corners["se"][1]
     img_w, img_h = image.size
-    if local_width <= 0 or local_height <= 0 or img_w <= 0 or img_h <= 0:
+    min_feature_area_px = min_feature_area_to_px(
+        min_feature_units2, local_width, local_height, img_w, img_h
+    )
+    if min_feature_area_px <= 0:
         return
-
-    px_per_unit = 0.5 * (img_w / local_width + img_h / local_height)
-    min_feature_area_px = min_feature_units2 * (px_per_unit**2)
 
     buf = np.empty(img_w * img_h * 4, dtype=np.float32)
     image.pixels.foreach_get(buf)
@@ -968,10 +1029,9 @@ def _denoise_landcover_image(image, corners):
 
 
 # WorldCover class value -> the OSM coloring kind (the lowercase keys of
-# elements.py's COLORING_ELEMENTS) whose polygon pipeline it feeds when
-# land cover is vectorized instead of painted. Mirrors _LANDCOVER_MATERIAL_MAP
-# except Bare/sparse vegetation and Moss/lichen: their MOUNTAIN material has
-# no OSM element, so they ride along as scree.
+# elements.py's COLORING_ELEMENTS) whose polygon pipeline it feeds. Bare/
+# sparse vegetation and Moss/lichen ride along as scree, which is built with
+# the MOUNTAIN material (terrain.KIND_MATERIAL_OVERRIDE).
 _LANDCOVER_KIND_MAP = {
     10: "forest",
     20: "greenspace",
@@ -985,6 +1045,149 @@ _LANDCOVER_KIND_MAP = {
     95: "forest",
     100: "scree",
 }
+_LANDCOVER_KINDS = sorted(set(_LANDCOVER_KIND_MAP.values()))
+
+# Excluded land-cover areas (switched off in the picker's prefetch preview)
+# are recolored to this in the loaded LANDCOVER_IMAGE_NAME image. It is far
+# from every _LANDCOVER_PALETTE entry, so every consumer of the image (Paint
+# mode, texture mode, the extruder modes' vectorizer) reads those pixels as
+# unclassified (-1) and leaves them plain terrain -- one recolor covers all.
+_EXCLUDED_RGBA = (1.0, 0.0, 1.0, 1.0)
+
+# Prefix of a land-cover area's prefetch id: "lc/<kind>/<lat>,<lon>[+...]".
+# There is no stable source id to use (unlike OSM's way/123), so an area is
+# named by a point inside it -- see landcover_area_anchors(). Resolving an id
+# back to an area is a lookup of that point in the generation's own image,
+# not an index into the preview's list, so it survives the preview and the
+# generation vectorizing slightly different grids (float32 bbox jitter, a
+# changed despeckle threshold, a multi-tile split).
+LANDCOVER_ID_PREFIX = "lc/"
+
+
+def _kind_grid(class_grid):
+    """class ids -> indexes into _LANDCOVER_KINDS (-1 = unclassified). Two
+    classes of one kind (Shrubland/Grassland -> greenspace) form one area,
+    the same unit vectorize_landcover() merges them into."""
+    lut = np.full(int(max(_LANDCOVER_KIND_MAP)) + 1, -1, dtype=np.int32)
+    for class_id, kind in _LANDCOVER_KIND_MAP.items():
+        lut[class_id] = _LANDCOVER_KINDS.index(kind)
+    valid = (class_grid >= 0) & (class_grid < lut.size)
+    return np.where(valid, lut[np.clip(class_grid, 0, lut.size - 1)], -1).astype(
+        np.int32
+    )
+
+
+def landcover_area_anchors(class_grid):
+    """Split a class grid into land-cover areas (4-connected pixels of one
+    kind) and pick an anchor pixel inside each: the middle of its longest
+    horizontal run, so it sits well inside the area rather than on an edge.
+
+    Returns (labels, comp_kind, anchors): labels (h, w) area index per pixel
+    (-1 = unclassified), comp_kind (n,) the _LANDCOVER_KINDS index of each
+    area, anchors (n, 2) its anchor's (row, col).
+    """
+    kind_grid = _kind_grid(class_grid)
+    labels, comp_kind, _area = _label_components(kind_grid)
+    n = len(comp_kind)
+    anchors = np.zeros((n, 2), dtype=np.int64)
+    if n == 0:
+        return labels, comp_kind, anchors
+    h, w = labels.shape
+    run_start = np.ones((h, w), dtype=bool)
+    run_start[:, 1:] = labels[:, 1:] != labels[:, :-1]
+    rows, cols = np.nonzero(run_start)
+    flat = rows * w + cols
+    # A row always starts a new run, so the next run's start (or the end of
+    # the image) is where this run ends.
+    run_len = np.append(flat[1:], h * w) - flat
+    run_label = labels[rows, cols]
+    keep = run_label >= 0
+    rows, cols, run_len, run_label = rows[keep], cols[keep], run_len[keep], run_label[keep]
+    order = np.lexsort((-run_len, run_label))
+    _, first = np.unique(run_label[order], return_index=True)
+    best = order[first]
+    anchors[run_label[best], 0] = rows[best]
+    anchors[run_label[best], 1] = cols[best] + run_len[best] // 2
+    return labels, comp_kind, anchors
+
+
+def landcover_area_id(kind, points):
+    """The prefetch id of a land-cover area of *kind* anchored at *points*
+    ([(lat, lon), ...] -- one area of the preview can hold several)."""
+    return LANDCOVER_ID_PREFIX + kind + "/" + "+".join(
+        f"{lat:.6f},{lon:.6f}" for lat, lon in points
+    )
+
+
+def parse_landcover_ids(keys):
+    """[(kind, lat, lon), ...] for every land-cover id among *keys*
+    (anything else -- OSM keys, malformed ids -- is skipped)."""
+    anchors = []
+    for key in keys:
+        if not isinstance(key, str) or not key.startswith(LANDCOVER_ID_PREFIX):
+            continue
+        kind, _, points = key[len(LANDCOVER_ID_PREFIX) :].partition("/")
+        if kind not in _LANDCOVER_KINDS:
+            continue
+        for point in points.split("+"):
+            try:
+                lat, lon = (float(v) for v in point.split(","))
+            except ValueError:
+                continue
+            anchors.append((kind, lat, lon))
+    return anchors
+
+
+def landcover_exclusion_mask(class_grid, min_lat, max_lat, min_lon, max_lon, anchors):
+    """(h, w) bool mask of every land-cover area holding one of *anchors*
+    ([(kind, lat, lon), ...], see parse_landcover_ids) -- the whole
+    4-connected area the anchor's pixel belongs to, and only if that pixel
+    still has the anchor's kind: an anchor whose area was despeckled into a
+    neighbour, or that lands elsewhere, removes nothing rather than the
+    wrong area. None if nothing matched."""
+    h, w = class_grid.shape
+    lat_span, lon_span = max_lat - min_lat, max_lon - min_lon
+    if not anchors or h == 0 or w == 0 or lat_span <= 0 or lon_span <= 0:
+        return None
+    labels, comp_kind, _anchors = landcover_area_anchors(class_grid)
+    hit = set()
+    for kind, lat, lon in anchors:
+        row = int(math.floor((lat - min_lat) / lat_span * h))
+        col = int(math.floor((lon - min_lon) / lon_span * w))
+        if not (0 <= row < h and 0 <= col < w):
+            continue
+        label = labels[row, col]
+        if label >= 0 and _LANDCOVER_KINDS[comp_kind[label]] == kind:
+            hit.add(int(label))
+    if not hit:
+        return None
+    return np.isin(labels, list(hit))
+
+
+def _apply_landcover_exclusions(image, min_lat, max_lat, min_lon, max_lon):
+    """Recolor the land-cover areas switched off in the picker's prefetch
+    preview (utils/osm/exclusions.py, "lc/..." ids) to _EXCLUDED_RGBA in the
+    loaded image, after the despeckle -- the same order the preview builds
+    its areas in. Main thread (bpy image access)."""
+    from .osm.exclusions import get_excluded
+
+    anchors = parse_landcover_ids(get_excluded())
+    if not anchors:
+        return
+    img_w, img_h = image.size
+    buf = np.empty(img_w * img_h * 4, dtype=np.float32)
+    image.pixels.foreach_get(buf)
+    pixels = buf.reshape(img_h, img_w, 4)
+    class_grid = _classify_pixels_to_ids(pixels[..., :3] * 255.0)
+    mask = landcover_exclusion_mask(
+        class_grid, min_lat, max_lat, min_lon, max_lon, anchors
+    )
+    if mask is None:
+        return
+    pixels[mask] = _EXCLUDED_RGBA
+    image.pixels.foreach_set(pixels.reshape(-1))
+    image.update()
+    print(f"WorldCover: left out {int(mask.sum())} px of switched-off land cover")
 
 
 def landcover_class_grid():
@@ -1046,7 +1249,14 @@ def _class_boundary_segments(class_grid):
 
 
 def vectorize_landcover(
-    class_grid, min_lat, max_lat, min_lon, max_lon, simplify_px=1.0, timings=None
+    class_grid,
+    min_lat,
+    max_lat,
+    min_lon,
+    max_lon,
+    simplify_px=1.0,
+    timings=None,
+    geographic=False,
 ):
     """Turn a WorldCover class grid into one Shapely geometry per coloring
     kind (_LANDCOVER_KIND_MAP), in the same absolute
@@ -1064,6 +1274,8 @@ def vectorize_landcover(
     simplify_px : coverage-simplify tolerance in pixels; <= 0 keeps the raw
                   pixel outlines.
     timings : optional dict, filled with per-step seconds.
+    geographic : output (lon, lat) degrees instead of Blender coordinates --
+                 no bpy needed (the picker's prefetch preview).
     Returns {kind: Polygon | MultiPolygon}; kinds with no pixels are omitted.
     """
     import shapely  # type: ignore
@@ -1103,6 +1315,8 @@ def vectorize_landcover(
     def _pixel_to_blender(xy):
         lons = min_lon + xy[:, 0] / w * lon_span
         lats = min_lat + xy[:, 1] / h * lat_span
+        if geographic:
+            return np.stack([lons, lats], axis=1)
         out = convert_to_blender_coordinates_batch(
             zip(lats.tolist(), lons.tolist(), [0.0] * len(lats), [0] * len(lats))
         )
@@ -1140,20 +1354,35 @@ _LANDCOVER_KIND_TOGGLE = {
     "water": "col_lcWaterActive",
 }
 
+def active_landcover_kinds(tp3d):
+    """The coloring kinds whose col_lc*Active toggle is on."""
+    return {kind for kind, attr in _LANDCOVER_KIND_TOGGLE.items() if getattr(tp3d, attr, False)}
+
+
 # Narrowest land-cover piece (map units, ~mm) kept in the extruder modes.
 # Narrower necks and slivers are cut off by a morphological opening, since
 # in Single Extruder Mode each one would be its own unprintable insert.
 LANDCOVER_MIN_PIECE_WIDTH = 1.0
 
 
-def landcover_polygons(min_lat, max_lat, min_lon, max_lon, tp3d, outline=None):
-    """One printable polygon per ticked land-cover kind, built from the
-    loaded LANDCOVER_IMAGE_NAME image for the extruder element modes (Paint
-    mode samples the image directly instead).
+def landcover_polygons(
+    min_lat,
+    max_lat,
+    min_lon,
+    max_lon,
+    tp3d,
+    outline=None,
+    min_piece_width=LANDCOVER_MIN_PIECE_WIDTH,
+):
+    """One polygon per ticked land-cover kind, built from the loaded
+    LANDCOVER_IMAGE_NAME image -- what every element mode builds its
+    WorldCover elements from (coloring_main's prebuilt_geom).
 
     outline : optional map-shape polygon in the same absolute coordinates;
               the kinds are clipped to it *before* the opening, so pieces cut
               thin by a non-rectangular map edge are removed too.
+    min_piece_width : narrower necks and slivers (map units) are cut off by
+                      a morphological opening; 0 keeps everything (Paint).
     Returns {kind: Polygon | MultiPolygon}; empty if the image isn't loaded.
     """
     from .geometry2d import validate
@@ -1163,7 +1392,7 @@ def landcover_polygons(min_lat, max_lat, min_lon, max_lon, tp3d, outline=None):
         return {}
     t = time.time()
     kinds = vectorize_landcover(grid, min_lat, max_lat, min_lon, max_lon)
-    radius = LANDCOVER_MIN_PIECE_WIDTH / 2.0
+    radius = min_piece_width / 2.0
     result = {}
     for kind, geom in kinds.items():
         if not getattr(tp3d, _LANDCOVER_KIND_TOGGLE[kind], False):
@@ -1176,6 +1405,75 @@ def landcover_polygons(min_lat, max_lat, min_lon, max_lon, tp3d, outline=None):
             result[kind] = geom
     print(f"WorldCover: vectorized {sorted(result)} in {time.time() - t:.2f}s")
     return result
+
+
+def landcover_preview_areas(
+    pixels, min_lat, max_lat, min_lon, max_lon, kinds, min_feature_area_px
+):
+    """The land-cover areas of a stitch_landcover_pixels() canvas for the
+    picker's prefetch preview, built like a generation builds them
+    (classify, despeckle, vectorize) but without bpy -- worker-thread safe.
+
+    kinds : the coloring kinds to keep (the ticked ones).
+    Returns [(area_id, kind, Polygon in (lon, lat)), ...], largest first.
+    area_id is landcover_area_id() of the anchor(s) of the areas the polygon
+    covers -- normally one; corner-touching areas can come out of the
+    vectorizer as one polygon, which then carries both anchors.
+    """
+    import shapely  # type: ignore
+
+    class_grid = _classify_pixels_to_ids(pixels[..., :3] * 255.0)
+    class_grid = _denoise_landcover_classes(class_grid, min_feature_area_px)
+    h, w = class_grid.shape
+    lat_span, lon_span = max_lat - min_lat, max_lon - min_lon
+    if h == 0 or w == 0 or lat_span <= 0 or lon_span <= 0:
+        return []
+    labels, comp_kind, anchors = landcover_area_anchors(class_grid)
+    anchor_lat = min_lat + (anchors[:, 0] + 0.5) / h * lat_span
+    anchor_lon = min_lon + (anchors[:, 1] + 0.5) / w * lon_span
+
+    def label_at(point):
+        col = int((point.x - min_lon) / lon_span * w)
+        row = int((point.y - min_lat) / lat_span * h)
+        if 0 <= row < h and 0 <= col < w:
+            return int(labels[row, col])
+        return -1
+
+    areas = []
+    geoms = vectorize_landcover(
+        class_grid, min_lat, max_lat, min_lon, max_lon, geographic=True
+    )
+    for kind, geom in geoms.items():
+        if kind not in kinds:
+            continue
+        kind_index = _LANDCOVER_KINDS.index(kind)
+        parts = shapely.get_parts(geom)
+        parts = parts[shapely.get_type_id(parts) == 3]  # Polygons only
+        if not len(parts):
+            continue
+        own = np.nonzero(comp_kind == kind_index)[0]
+        points = shapely.points(anchor_lon[own], anchor_lat[own])
+        point_idx, part_idx = shapely.STRtree(parts).query(
+            points, predicate="intersects"
+        )
+        per_part = {}
+        for p, q in zip(point_idx.tolist(), part_idx.tolist()):
+            per_part.setdefault(q, []).append(int(own[p]))
+        for q, part in enumerate(parts):
+            labels_in = per_part.get(q)
+            if not labels_in:
+                # Anchor nudged out by the simplify -- fall back to the area
+                # under a point inside the polygon.
+                label = label_at(shapely.point_on_surface(part))
+                if label < 0 or comp_kind[label] != kind_index:
+                    continue
+                labels_in = [label]
+            area_id = landcover_area_id(
+                kind, [(anchor_lat[i], anchor_lon[i]) for i in sorted(set(labels_in))]
+            )
+            areas.append((area_id, kind, part))
+    areas.sort(key=lambda a: -a[2].area)
+    return areas
 
 
 def remove_stale_satellite_debug():
@@ -1221,9 +1519,9 @@ def create_satellite_plane(
     checked against the source imagery.
 
     Outside debug mode, the plane itself is torn back down before returning
-    -- it exists only to be sampled by paint_terrain_from_landcover() (which
-    reads the LANDCOVER_IMAGE_NAME image datablock directly, independent of
-    this object) and isn't meant to linger in the final scene.
+    -- the elements are built from the LANDCOVER_IMAGE_NAME image datablock
+    (landcover_polygons()), independent of this object, and it isn't meant
+    to linger in the final scene.
     """
     import bpy  # type: ignore
 
@@ -1241,6 +1539,7 @@ def create_satellite_plane(
         return None
 
     _denoise_landcover_image(landcover_image, corners)
+    _apply_landcover_exclusions(landcover_image, min_lat, max_lat, min_lon, max_lon)
 
     obj = _build_reference_plane(
         SATELLITE_PLANE_NAME,
@@ -1282,198 +1581,3 @@ def create_satellite_plane(
 
     return obj
 
-
-def _landcover_image_and_world_bbox(min_lat, max_lat, min_lon, max_lon):
-    """Return (pixels, x0, y0, span_x, span_y) for the loaded
-    LANDCOVER_IMAGE_NAME image and its world-space footprint over bbox, or
-    None if the image hasn't been loaded yet or the bbox is degenerate.
-
-    pixels is the raw (height, width, 4) float32 RGBA array; (x0, y0) is the
-    image's world-space SW corner and (span_x, span_y) its world-space size,
-    both already including xTerrainOffset/yTerrainOffset -- so `(world_x -
-    x0) / span_x` / `(world_y - y0) / span_y` maps any world XY to normalized
-    image UV. Shared by paint_terrain_from_landcover() (per-face material
-    assignment, non-texture PAINT) and sample_landcover_classes() (per-pixel
-    classification, texture-mode PAINT) so both line up against the exact
-    same reference plane instead of two independently-maintained bbox calcs.
-    """
-    import bpy  # type: ignore
-
-    image = bpy.data.images.get(LANDCOVER_IMAGE_NAME)
-    if image is None:
-        return None
-
-    width, height = image.size
-    buf = np.empty(width * height * 4, dtype=np.float32)
-    image.pixels.foreach_get(buf)
-    pixels = buf.reshape(height, width, 4)
-
-    tp3d = bpy.context.scene.tp3d
-    offset_x = tp3d.get("xTerrainOffset", 0.0)
-    offset_y = tp3d.get("yTerrainOffset", 0.0)
-    sw = convert_to_blender_coordinates(min_lat, min_lon, 0, 0)
-    ne = convert_to_blender_coordinates(max_lat, max_lon, 0, 0)
-    x0, y0 = sw[0] + offset_x, sw[1] + offset_y
-    span_x = (ne[0] + offset_x) - x0
-    span_y = (ne[1] + offset_y) - y0
-    if span_x <= 0 or span_y <= 0:
-        return None
-
-    return pixels, x0, y0, span_x, span_y
-
-
-def sample_landcover_classes(
-    resolution,
-    cursor_x,
-    cursor_y,
-    min_x,
-    min_y,
-    width,
-    height,
-    min_lat,
-    max_lat,
-    min_lon,
-    max_lon,
-):
-    """Classify every pixel of a resolution x resolution paint-texture grid
-    against the land-cover reference image, for texture-mode PAINT.
-
-    texture.py's setup_paint_texture() bakes a flat 2D image rather than
-    assigning per-face materials, so paint_terrain_from_landcover()'s
-    bmesh-face approach doesn't apply -- this does the same bbox mapping and
-    nearest-_LANDCOVER_PALETTE-entry matching, vectorized over the whole
-    pixel grid at once. Uses the same local-space -> pixel convention as
-    texture.py's own OSM-polygon rasterizer (row 0 = min_y, increasing with
-    world Y) so the two layers line up pixel-for-pixel.
-
-    Returns an (resolution, resolution) int32 array of WorldCover class
-    values, with -1 marking pixels with no confident classification (off the
-    image, no-data, or too far from any palette entry) -- or None if
-    LANDCOVER_IMAGE_NAME hasn't been loaded (create_satellite_plane() wasn't
-    run this session) or the requested bbox is degenerate.
-    """
-    bbox = _landcover_image_and_world_bbox(min_lat, max_lat, min_lon, max_lon)
-    if bbox is None:
-        return None
-    pixels, x0, y0, span_x, span_y = bbox
-    img_h, img_w = pixels.shape[:2]
-
-    cols = np.arange(resolution, dtype=np.float64)
-    rows = np.arange(resolution, dtype=np.float64)
-    world_x = cursor_x + min_x + (cols + 0.5) / resolution * width
-    world_y = cursor_y + min_y + (rows + 0.5) / resolution * height
-    u = (world_x - x0) / span_x
-    v = (world_y - y0) / span_y
-
-    u_valid = (u >= 0.0) & (u <= 1.0)
-    v_valid = (v >= 0.0) & (v <= 1.0)
-    valid = v_valid[:, None] & u_valid[None, :]
-
-    col_idx = np.clip((u * img_w).astype(np.int32), 0, img_w - 1)
-    row_idx = np.clip((v * img_h).astype(np.int32), 0, img_h - 1)
-    col_grid = np.broadcast_to(col_idx[None, :], (resolution, resolution))
-    row_grid = np.broadcast_to(row_idx[:, None], (resolution, resolution))
-
-    sample_rgba = pixels[row_grid, col_grid]
-    valid = valid & (sample_rgba[..., 3] >= 0.5)
-    sample_rgb = sample_rgba[..., :3] * 255.0
-
-    best_dist = np.full((resolution, resolution), np.inf, dtype=np.float32)
-    best_class = np.full((resolution, resolution), -1, dtype=np.int32)
-    for class_id, rgba in _LANDCOVER_PALETTE.items():
-        diff = sample_rgb - np.array(rgba[:3], dtype=np.float32)
-        dist = np.sqrt((diff * diff).sum(axis=-1))
-        better = dist < best_dist
-        best_dist = np.where(better, dist, best_dist)
-        best_class = np.where(better, class_id, best_class)
-
-    valid = valid & (best_dist <= _LANDCOVER_MATCH_MAX_DIST)
-    best_class[~valid] = -1
-    return best_class
-
-
-def paint_terrain_from_landcover(
-    map_obj, min_lat, max_lat, min_lon, max_lon, up_threshold=0.05
-):
-    """Color map_obj's up-facing terrain faces by sampling the land-cover
-    reference image, for PAINT elementMode.
-
-    Same face-selection approach as terrain.py's color_map_faces_by_terrain()
-    (world-space face-center test against an up-facing normal threshold),
-    but instead of a Shapely contains-test against an OSM element's
-    footprint, each face's world XY is mapped into the land-cover plane's
-    own bbox to sample that pixel directly -- no separate polygon geometry
-    needed since the image itself already is the classification.
-
-    Faces are assigned one of the addon's existing semantic materials via
-    _LANDCOVER_MATERIAL_MAP (reusing whatever color_map_faces_by_terrain
-    would have used for the same category, and what the export pipeline
-    maps to filament colors) rather than a new material. A face whose
-    sampled pixel doesn't clearly match a known category (no-data gray, or
-    off the edge of the image) is left with whatever material it already had.
-
-    Main-thread only. Must run after create_satellite_plane() has loaded
-    LANDCOVER_IMAGE_NAME (i.e. after a successful call in this same run).
-    """
-    import bmesh  # type: ignore
-    import bpy  # type: ignore
-
-    if map_obj is None or map_obj.type != "MESH":
-        return
-    bbox = _landcover_image_and_world_bbox(min_lat, max_lat, min_lon, max_lon)
-    if bbox is None:
-        return
-    pixels, x0, y0, span_x, span_y = bbox
-    height, width = pixels.shape[:2]
-
-    class_ids = list(_LANDCOVER_PALETTE.keys())
-    palette_rgb = np.array(
-        [_LANDCOVER_PALETTE[c][:3] for c in class_ids], dtype=np.float32
-    )
-
-    tp3d = bpy.context.scene.tp3d
-    mat_index_by_class = {}
-    map_mesh = map_obj.data
-    for class_id in _LANDCOVER_MATERIAL_MAP:
-        mat_name = landcover_effective_material(class_id, tp3d)
-        mat = bpy.data.materials.get(mat_name) if mat_name else None
-        if mat is None:
-            continue
-        if mat.name not in [m.name for m in map_mesh.materials if m is not None]:
-            map_mesh.materials.append(mat)
-        mat_index_by_class[class_id] = map_mesh.materials.find(mat.name)
-
-    bm = bmesh.new()
-    bm.from_mesh(map_mesh)
-    bm.faces.ensure_lookup_table()
-    mw = map_obj.matrix_world
-
-    up = Vector((0, 0, 1))
-    painted = 0
-    for f in bm.faces:
-        if f.normal.normalized().dot(up) <= up_threshold:
-            continue
-        center = mw @ f.calc_center_median()
-        u = (center.x - x0) / span_x
-        v = (center.y - y0) / span_y
-        if not (0.0 <= u <= 1.0 and 0.0 <= v <= 1.0):
-            continue
-        col = min(width - 1, int(u * width))
-        row = min(height - 1, int(v * height))
-        r, g, b, a = pixels[row, col]
-        if a < 0.5:
-            continue
-        sample = np.array([r, g, b], dtype=np.float32) * 255.0
-        dists = np.linalg.norm(palette_rgb - sample, axis=1)
-        best = int(np.argmin(dists))
-        if dists[best] > _LANDCOVER_MATCH_MAX_DIST:
-            continue
-        mat_index = mat_index_by_class.get(class_ids[best])
-        if mat_index is None:
-            continue
-        f.material_index = mat_index
-        painted += 1
-
-    bm.to_mesh(map_mesh)
-    bm.free()
-    print(f"Painted {painted} terrain faces from land-cover image")
