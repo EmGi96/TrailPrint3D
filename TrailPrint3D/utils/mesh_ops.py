@@ -1005,6 +1005,42 @@ def _clean_solid_mesh(mesh, dist=1e-6):
     mesh.update()
 
 
+def _unfold_shared_edge_runs(mesh):
+    """Remove every vertex only two edges meet at, joining those edges.
+
+    A boolean cut can leave a sliver where two faces (say the terrain top
+    and a piece's side wall) share two edges in a row around such a vertex.
+    Blender calls every edge manifold, but triangulating them gives both
+    faces the same sliver triangle, so the exported mesh (STL / 3MF are
+    triangles) has an edge used four times -- the slicer's "non-manifold,
+    1 open edge". Joining the two edges into one leaves the faces sharing a
+    single edge. Returns how many vertices were removed."""
+    bm = bmesh.new()
+    bm.from_mesh(mesh)
+    removed = 0
+    for _pass in range(8):
+        folded = [
+            v for v in bm.verts
+            if len(v.link_edges) == 2
+            and len(v.link_faces) == 2
+            and all(len(f.verts) > 3 for f in v.link_faces)
+        ]
+        if not folded:
+            break
+        for v in folded:
+            if not v.is_valid or len(v.link_edges) != 2:
+                continue
+            if not all(len(f.verts) > 3 for f in v.link_faces):
+                continue
+            bmesh.utils.vert_collapse_edge(v, v.link_edges[0])
+            removed += 1
+    if removed:
+        bm.to_mesh(mesh)
+        mesh.update()
+    bm.free()
+    return removed
+
+
 def _extrude_flat_polygon(g2d_mod, polygon, bottom_z, top_z, verts, faces):
     """Append a flat-bottomed, flat-topped solid prism for one Shapely polygon.
 
@@ -1328,6 +1364,7 @@ def _cut_terrain_slab(terrain_obj, poly, bottom_z, top_z, name, matrix_world=Non
     if len(obj.data.vertices) == 0:
         bpy.data.objects.remove(obj, do_unlink=True)
         return None
+    _unfold_shared_edge_runs(obj.data)
     return obj
 
 
@@ -1723,6 +1760,8 @@ def cut_into_puzzle_pieces(
             # re-check per island now that every shell this piece will ever
             # have is actually present.
             _ensure_outward_normals_per_island(piece_obj)
+            # Last: the slicer sees triangles (see _unfold_shared_edge_runs).
+            _unfold_shared_edge_runs(piece_obj.data)
             _piece_t_normals2 = time.time()
 
             # TEMP DIAGNOSTIC: per-piece breakdown to find where the ~4s/piece
