@@ -474,7 +474,7 @@ def _rtg_process_tile(
     overlay.update(
         base_pct + step * 0.00,
         "Fetching Elevation",
-        f"{tile_label} — querying elevation API…",
+        f"{tile_label} — querying elevation source…",
     )
     if not elev_prefetched:
         overlay.set_fetch_progress("elevation", 0.0)

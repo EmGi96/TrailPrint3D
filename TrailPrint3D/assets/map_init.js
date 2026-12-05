@@ -184,7 +184,7 @@ function tp3dShowDemCoverage(coverage, focus) {
 }
 
 // DEM_BOUNDS is only what was selected when the page was served. The path can
-// change later from the Settings popup or Blender's sidebar, and the elevation API
+// change later from the Settings popup or Blender's sidebar, and the elevation source
 // too, so this keeps watching the cheap /dem_path_status and only fetches the
 // (possibly large) /dem_coverage when something actually changed.
 function tp3dCheckDemCoverage() {

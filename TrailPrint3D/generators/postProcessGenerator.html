@@ -422,7 +422,8 @@ __COMMON_CSS__
 <body>
     <a class="skip-link" href="#viewportColumn">Skip to workspace</a>
     <div id="sidebar" role="complementary" aria-label="Post-processing tools">
-        <div class="sidebar-heading"><a class="brand-link" href="https://trailprint3d.com" target="_blank" rel="noopener" title="Open trailprint3d.com">TrailPrint3D</a><br>
+        <div class="sidebar-heading"><a class="brand-link" href="https://trailprint3d.com" target="_blank" rel="noopener" title="Open trailprint3d.com">TrailPrint3D</a>
+            <button type="button" id="tutorialBtn" class="tutorial-btn map-tutorial-btn" title="Interactive step-by-step tutorials">Tutorials</button><br>
             <span class="sidebar-subtitle">Post-processing</span></div>
 
         <div id="targetSummary" class="target-summary">Loading the map…</div>
@@ -4704,7 +4705,14 @@ __COMMON_CSS__
                 if (placements.sv.path) requestShape('sv');
                 if (S.premium) requestShape('hm');
             });
+
+        window.tp3dPostProcessTutorialPrepare = function() {
+            if (typeof send !== 'function') return Promise.resolve({});
+            return send({ kind: 'tutorial_sample' }, 'Preparing the sample map…');
+        };
     </script>
+    <script>__TUTORIAL_JS__</script>
+    <script>__POST_PROCESS_TUTORIALS_JS__</script>
     <script>__EXPORT_FOLDER_JS__</script>
     <script>__TRANSLATE_JS__</script>
 </body>

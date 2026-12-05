@@ -1708,6 +1708,108 @@ def is_multicolor(objects) -> bool:
 # ── Session ──────────────────────────────────────────────────────────────
 
 
+def create_post_process_tutorial_sample(context):
+    """Replace any previous demo with one real, post-processable mountain map."""
+    import bmesh
+
+    old = [obj for obj in list(context.scene.objects)
+           if obj.get("TP3DTutorialSample")]
+    for obj in old:
+        bpy.data.objects.remove(obj, do_unlink=True)
+    old_collections = [col for col in list(bpy.data.collections)
+                       if col.name.startswith("TP3D Tutorial")]
+    for col in old_collections:
+        for obj in list(col.objects):
+            bpy.data.objects.remove(obj, do_unlink=True)
+        bpy.data.collections.remove(col)
+
+    col = bpy.data.collections.new("TP3D Tutorial - Mountain")
+    context.scene.collection.children.link(col)
+
+    def make_material(name, rgb):
+        mat = bpy.data.materials.get(name) if bpy.data.materials else None
+        mat = mat or bpy.data.materials.new(name)
+        mat.use_nodes = True
+        bsdf = next((node for node in mat.node_tree.nodes if node.type == "BSDF_PRINCIPLED"), None)
+        if bsdf is not None:
+            bsdf.inputs["Base Color"].default_value = (*rgb, 1.0)
+        return mat
+
+    base = make_material("BASE", (0.42, 0.48, 0.30))
+    forest = make_material("FOREST", (0.10, 0.38, 0.16))
+    water = make_material("WATER", (0.12, 0.44, 0.76))
+
+    half = 40.0
+    bm = bmesh.new()
+    bmesh.ops.create_grid(bm, x_segments=20, y_segments=20, size=half)
+    for vert in bm.verts:
+        r2 = (vert.co.x ** 2 + vert.co.y ** 2) / (half * 0.72) ** 2
+        vert.co.z = 3.0 + 11.0 * math.exp(-r2)
+    extruded = bmesh.ops.extrude_face_region(bm, geom=list(bm.faces))
+    new_verts = [item for item in extruded["geom"] if isinstance(item, bmesh.types.BMVert)]
+    for vert in new_verts:
+        vert.co.z = 0.0
+    bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
+    mesh = bpy.data.meshes.new("Tutorial Mountain")
+    bm.to_mesh(mesh)
+    bm.free()
+    mesh.materials.append(base)
+    mesh.materials.append(forest)
+
+    map_obj = bpy.data.objects.new("Tutorial - Mountain", mesh)
+    col.objects.link(map_obj)
+    map_obj.location = (0.0, 0.0, 0.0)
+    map_obj["Object type"] = "MAP"
+    map_obj["objType"] = "MAP"
+    map_obj["Shape"] = "SQUARE"
+    map_obj["shapeRotation"] = 0
+    map_obj["objSize"] = 80.0
+    map_obj["minThickness"] = 3.0
+    map_obj["elementMode"] = "PAINT"
+    map_obj["Horizontal Scale"] = 1000000.0
+    map_obj["latitude"] = 47.0
+    map_obj["TP3DTutorialSample"] = True
+
+    for polygon in mesh.polygons:
+        if polygon.normal.z > 0.5:
+            cx = sum(mesh.vertices[index].co.x for index in polygon.vertices) / len(polygon.vertices)
+            cy = sum(mesh.vertices[index].co.y for index in polygon.vertices) / len(polygon.vertices)
+            polygon.material_index = 1 if (cx < -8.0 and cy < 8.0) else 0
+
+    # A real forest companion gives Trees a target instead of an empty demo.
+    bpy.ops.mesh.primitive_cube_add(size=1.0, location=(-18.0, -10.0, 6.0))
+    forest_obj = bpy.context.object
+    forest_obj.name = "Tutorial Forest"
+    forest_obj.scale = (14.0, 10.0, 0.8)
+    forest_obj["Object type"] = "FOREST"
+    forest_obj["TP3DTutorialSample"] = True
+    forest_obj.data.materials.append(forest)
+    for existing_col in list(forest_obj.users_collection):
+        for obj in list(existing_col.objects):
+            if obj is forest_obj:
+                existing_col.objects.unlink(forest_obj)
+    col.objects.link(forest_obj)
+
+    bpy.ops.mesh.primitive_cube_add(size=1.0, location=(20.0, 18.0, 3.0))
+    water_obj = bpy.context.object
+    water_obj.name = "Tutorial Lake"
+    water_obj.scale = (10.0, 6.0, 0.5)
+    water_obj["Object type"] = "WATER"
+    water_obj["TP3DTutorialSample"] = True
+    water_obj.data.materials.append(water)
+    for existing_col in list(water_obj.users_collection):
+        existing_col.objects.unlink(water_obj)
+    col.objects.link(water_obj)
+
+    context.scene.tp3d.currentMap = map_obj
+    for obj in list(context.selected_objects):
+        obj.select_set(False)
+    map_obj.select_set(True)
+    context.view_layer.objects.active = map_obj
+    context.view_layer.update()
+    return [map_obj.name]
+
+
 class PostProcessSession:
     """One open Post-processing page: the maps it works on, its undo stack
     and the requests it gets from the page."""
@@ -1777,6 +1879,14 @@ class PostProcessSession:
         if kind == "refresh":
             # New page info, same 3D model (e.g. its My Maps entry was deleted).
             return {"refresh_info": True}
+        if kind == "tutorial_sample":
+            names = create_post_process_tutorial_sample(context)
+            self.map_names = names
+            self._undo_stack = []
+            self._changed = False
+            self._forget_tree_probes()
+            self._snow_surfaces = {}
+            return {"rebuild": True, "tutorial_sample": True}
         if kind == "undo":
             return self.undo(context)
         if kind == "preview":

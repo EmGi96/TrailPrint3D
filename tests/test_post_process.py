@@ -3072,6 +3072,24 @@ def test_generation_notes_from_popup_elements_and_settings():
     assert entry["notes"] == post_process.generation_notes(map_obj)
 
 
+def test_tutorial_sample_creation():
+    """The tutorial's sample request creates a real post-processable map."""
+    names = post_process.create_post_process_tutorial_sample(bpy.context)
+    assert len(names) == 1
+    map_obj = bpy.context.scene.objects.get(names[0])
+    assert map_obj is not None
+    assert map_obj.get("Object type") == "MAP"
+    assert map_obj.get("TP3DTutorialSample") is True
+    assert any(o.get("Object type") == "FOREST" and o.get("TP3DTutorialSample")
+               for o in bpy.context.scene.objects)
+    assert any(o.get("Object type") == "WATER" and o.get("TP3DTutorialSample")
+               for o in bpy.context.scene.objects)
+
+    session = post_process.PostProcessSession(names)
+    info = session.info(bpy.context)
+    assert len(info["maps"]) == 1
+
+
 def main():
     print(f"Post-processing tests (premium={bool(temp.PREMIUMVERSION)})")
     for name, fn in list(globals().items()):

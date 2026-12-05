@@ -834,11 +834,20 @@ function tp3dTutorialMenu(opts) {
             if (tut.id) itemsById[tut.id] = item;
             item.addEventListener('click', function() {
                 close();
+                var preparation = Promise.resolve();
                 if (typeof tut.prepare === 'function') {
-                    try { tut.prepare(); } catch (e) { console.error('[TP3D tutorial] prepare failed:', e); }
+                    try {
+                        preparation = Promise.resolve(tut.prepare());
+                    } catch (e) {
+                        console.error('[TP3D tutorial] prepare failed:', e);
+                    }
                 }
-                tp3dTutorial.start(tut.steps(), {
-                    onComplete: tut.id ? function() { markComplete(tut.id); } : null
+                preparation.catch(function(e) {
+                    console.error('[TP3D tutorial] prepare failed:', e);
+                }).then(function() {
+                    tp3dTutorial.start(tut.steps(), {
+                        onComplete: tut.id ? function() { markComplete(tut.id); } : null
+                    });
                 });
             });
         }
