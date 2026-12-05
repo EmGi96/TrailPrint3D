@@ -4255,34 +4255,16 @@ class TP3D_OT_puzzle_configurator(bpy.types.Operator):
 
         # Paint on Map: elements are painted onto terrain_obj itself, and
         # cut_into_puzzle_pieces re-clips Roads/Buildings per piece from their
-        # caches. Multi Extruder: every element is its own shell sitting in a
-        # recess of the terrain -- cut_into_puzzle_pieces slices each shell
-        # along the same piece outlines (element_objs below). The other modes
-        # build elements that aren't cut that way, so they fall back to Paint.
-        multi_extruder = props.elementMode == "MULTI_EXTRUDER"
-        if props.elementMode not in ("PAINT", "MULTI_EXTRUDER"):
-            props.elementMode = "PAINT"
-            _progress.WarningsOverlay.add_warning(
-                _rpt(
-                    "Puzzles only support the \"Paint on Map\" and \"Multi Extruder\" element modes — switched to \"Paint on Map\"."
-                ),
-                "warn",
-            )
-        if props.singleColorMode:
-            # Single-Color Mode builds each trail decal as its own standalone
-            # object (single_color_mode_curve) rather than merging it into the
-            # piece mesh -- on top of every other Single-Color-only element
-            # being unsupported here (see above), it also has its own origin
-            # handling tied to the regular per-tile flow (createTerrainFromSelected),
-            # not the puzzle's per-piece cut. Force it off so trails go through
-            # the regular merge_with_map path puzzles are actually built for.
-            props.singleColorMode = False
-            _progress.WarningsOverlay.add_warning(
-                _rpt(
-                    "Single Extruder Mode isn't supported in puzzles — disabled automatically."
-                ),
-                "warn",
-            )
+        # caches. Single / Multi Extruder: every element is its own object
+        # sitting in a recess of the terrain -- cut_into_puzzle_pieces slices
+        # each one along the same piece outlines (element_objs below).
+        # Single Extruder trail (or elements): the trail is built with the
+        # blank, through the same pipeline as a regular map, and its strips
+        # are sliced per piece like the element objects.
+        from .props import single_extruder_active  # deferred
+
+        single_extruder = single_extruder_active(props)
+        slice_elements = single_extruder or props.elementMode == "MULTI_EXTRUDER"
 
         bbox = data.get("bbox")
         scale_bbox = data.get("scale_bbox") or bbox
@@ -4538,6 +4520,18 @@ class TP3D_OT_puzzle_configurator(bpy.types.Operator):
             f"Preview elevation — z {lowest_z:.1f}-{highest_z:.1f}"
         )
 
+        # Single Extruder: build the trails BEFORE the blank, same as the map
+        # generator, so runTileGeneration picks them up (_rtg_handle_trail):
+        # the groove is cut into the terrain before the element recesses,
+        # and the trail is cut out of the elements, roads and buildings.
+        # Snapped onto the terrain inside runTileGeneration (snap_trails),
+        # since the blank is still flat here.
+        early_trails = []
+        if gpx_paths and single_extruder:
+            early_trails = _generate_trails(
+                context, gpx_paths, overlay, 0.22, 0.23, raycast=False
+            )
+
         bpy.ops.object.select_all(action="DESELECT")
         blank.select_set(True)
         bpy.context.view_layer.objects.active = blank
@@ -4548,25 +4542,34 @@ class TP3D_OT_puzzle_configurator(bpy.types.Operator):
         # noise between this step's lowest_z and createTerrainFromSelected's
         # own re-derived one, not a real need to dig into the bottom.
         objs_before_tile = set(bpy.data.objects)
-        utils.runTileGeneration(
-            manage_overlay=False,
-            skip_bottom_recess=True,
-            progress_start=0.23,
-            progress_end=0.6,
-        )
+        try:
+            utils.runTileGeneration(
+                manage_overlay=False,
+                skip_bottom_recess=True,
+                progress_start=0.23,
+                progress_end=0.6,
+                snap_trails=bool(early_trails),
+            )
+        finally:
+            # runTileGeneration worked on its own copies of these.
+            if early_trails and not bpy.app.debug:
+                utils.remove_objects(early_trails)
 
         element_objs = []
-        if multi_extruder:
-            # Every element (roads and buildings included) is a finished shell
-            # sitting in its own recess of `blank` -- sliced per piece (and
-            # for the holder's terrain rim) instead of rebuilt from caches.
+        if slice_elements:
+            # Every element (roads and buildings included) and Single
+            # Extruder trail strip is a finished object sitting in its own
+            # recess of `blank` -- sliced per piece (and for the holder's
+            # terrain rim) instead of rebuilt from caches. The roads cache
+            # also predates the trail being cut out of the roads.
             from .utils.generation.output import _ELEMENT_OBJECT_TYPES
 
+            slice_types = _ELEMENT_OBJECT_TYPES | ({"TRAIL"} if early_trails else set())
             element_objs = [
                 o for o in bpy.data.objects
                 if o not in objs_before_tile
                 and o.type == "MESH"
-                and o.get("Object type") in _ELEMENT_OBJECT_TYPES
+                and o.get("Object type") in slice_types
                 and o.name in context.scene.objects
             ]
             roads_data = None
@@ -4607,7 +4610,7 @@ class TP3D_OT_puzzle_configurator(bpy.types.Operator):
         # below simply no-ops. With tex_include_trail off, curveObjs come back
         # as normal and fall through to that same merge loop like PAINT mode.
         trails = []
-        if gpx_paths:
+        if gpx_paths and not early_trails:
             overlay.update(0.6, "Generating trails…", f"{len(gpx_paths)} trail(s)…")
             trails = _generate_trails(context, gpx_paths, overlay, 0.6, 0.75)
 
@@ -4716,8 +4719,8 @@ class TP3D_OT_puzzle_configurator(bpy.types.Operator):
             if holder_obj is not None:
                 holder_obj.name = f"{puzzle_name}_Holder"
 
-        # Multi Extruder: the whole-map shells were only the source for the
-        # per-piece (and holder rim) parts cut from them above.
+        # Single / Multi Extruder: the whole-map objects were only the source
+        # for the per-piece (and holder rim) parts cut from them above.
         for elem in element_objs:
             try:
                 bpy.data.objects.remove(elem, do_unlink=True)

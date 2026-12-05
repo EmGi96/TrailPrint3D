@@ -1517,8 +1517,6 @@ def generation_notes(map_obj):
     elements_on = bool(recorded.get("elementsOn", True))
     if not elements_on:
         add("info", _rpt("Map elements were turned off"))
-    elif get("elementSource") == "WORLDCOVER":
-        add("info", _rpt("Elements came from WorldCover satellite land cover, not OpenStreetMap"))
     mode = get("elementMode")
     if elements_on and mode == "SINGLECOLORMODE_REMESH":
         add("info", _rpt("Elements were built in Single Extruder Mode (separate pieces)"))
