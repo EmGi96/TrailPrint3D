@@ -965,7 +965,7 @@ function tp3dDrawBackplateSide(v) {
     var t = solid || shell ? Math.max(0.1, num('plateThickness', 5)) : 0;
     var d = solid ? Math.min(Math.max(0, num('plateInsertValue', 0)), t) : 0;
     var tol = num('singleColorModeTolerance', 0.2);
-    var minT = Math.max(0.5, num('minThickness', 2));
+    var minT = Math.max(0.5, num('minThickness', 4));
     var mapBottom = solid ? t - d : t;
     var mapH = minT + 4;  // sketch only -- the terrain decides
     // Shell walls rise with the map's edge; drawn up to its lowest height.

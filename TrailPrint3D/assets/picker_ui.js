@@ -726,6 +726,72 @@ var TP3D_GENERATOR_ICONS = (function() {
         var d = new Date(seconds * 1000);
         return d.toLocaleDateString() + ' ' + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     }
+    // What made each saved map (library.py's "kind", the generation
+    // collection's tp3d_generation) -- its badge, label and filter chip, in
+    // the filter row's order. An older map without a kind gets none of
+    // them and is only listed under "All".
+    var LIBRARY_KINDS = [
+        { kind: 'map', label: 'Map', icon: 'map_generator', color: '#3d8fe0' },
+        { kind: 'multitile', label: 'Multi-tile Map', icon: 'map_picker', color: '#22a597' },
+        { kind: 'puzzle', label: 'Jigsaw Puzzle', icon: 'puzzle_configurator', color: '#e0912b' },
+        { kind: 'sliding_puzzle', label: 'Sliding Puzzle', icon: 'sliding_puzzle_configurator', color: '#a463d6' },
+        { kind: 'medal_holder', label: 'Medal Holder', icon: 'medal_holder_generator', color: '#d9534f' },
+        { kind: 'backplate', label: 'Backplate', icon: 'backplate_generator', color: '#7d8fa6' },
+    ];
+    function libraryKind(kind) {
+        for (var i = 0; i < LIBRARY_KINDS.length; i++) if (LIBRARY_KINDS[i].kind === kind) return LIBRARY_KINDS[i];
+        return null;
+    }
+    // Filter chips above the grid: "All" plus one per kind the library
+    // holds (with its count); hidden while there is only one kind.
+    function buildLibraryFilter(modal, maps) {
+        var grid = modal.querySelector('.tp3d-library-grid');
+        var bar = modal.querySelector('.tp3d-library-filter');
+        if (!bar) {
+            bar = document.createElement('div');
+            bar.className = 'tp3d-library-filter';
+            bar.setAttribute('role', 'group');
+            bar.setAttribute('aria-label', 'Filter My Maps by type');
+            grid.before(bar);
+        }
+        bar.innerHTML = '';
+        var counts = {};
+        maps.forEach(function(m) { counts[m.kind] = (counts[m.kind] || 0) + 1; });
+        var present = LIBRARY_KINDS.filter(function(k) { return counts[k.kind]; });
+        // A filter whose last map was deleted falls back to All.
+        if (modal.tp3dLibraryFilter && !counts[modal.tp3dLibraryFilter]) modal.tp3dLibraryFilter = '';
+        var active = modal.tp3dLibraryFilter || '';
+        bar.hidden = present.length < 2;
+        if (bar.hidden) { modal.tp3dLibraryFilter = ''; return ''; }
+        function chip(kind, label, count, color) {
+            var b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'tp3d-library-chip' + (kind === active ? ' active' : '');
+            b.setAttribute('aria-pressed', kind === active ? 'true' : 'false');
+            if (color) {
+                b.style.setProperty('--kind-color', color);
+                var dot = document.createElement('span');
+                dot.className = 'tp3d-library-chip-dot';
+                b.appendChild(dot);
+            }
+            b.appendChild(document.createTextNode(label + ' '));
+            var n = document.createElement('span');
+            n.className = 'tp3d-library-chip-count';
+            n.textContent = count;
+            b.appendChild(n);
+            b.addEventListener('click', function(e) {
+                e.stopPropagation();
+                if (kind === active) return;
+                modal.tp3dLibraryFilter = kind;
+                modal.tp3dLibraryPage = 0;
+                loadLibrary(modal);
+            });
+            bar.appendChild(b);
+        }
+        chip('', 'All', maps.length, '');
+        present.forEach(function(k) { chip(k.kind, k.label, counts[k.kind], k.color); });
+        return active;
+    }
     function libraryRequest(path, id) {
         return fetch(path, {
             method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: id })
@@ -752,16 +818,18 @@ var TP3D_GENERATOR_ICONS = (function() {
                     grid.after(pager);
                 }
                 if (pager) { pager.innerHTML = ''; pager.hidden = true; }
+                var filterKind = buildLibraryFilter(modal, maps);
                 if (!maps.length) {
                     grid.innerHTML = '<div class="tp3d-library-note">Nothing saved yet — every map you generate shows up here.</div>';
                     return;
                 }
-                var shown = maps;
+                var listed = filterKind ? maps.filter(function(m) { return m.kind === filterKind; }) : maps;
+                var shown = listed;
                 if (pageSize) {
-                    var pages = Math.ceil(maps.length / pageSize);
+                    var pages = Math.ceil(listed.length / pageSize);
                     var page = Math.min(Math.max(modal.tp3dLibraryPage || 0, 0), pages - 1);
                     modal.tp3dLibraryPage = page;
-                    shown = maps.slice(page * pageSize, (page + 1) * pageSize);
+                    shown = listed.slice(page * pageSize, (page + 1) * pageSize);
                     if (pages > 1) {
                         pager.hidden = false;
                         var pageBtn = function(label, n, title, current) {
@@ -802,6 +870,7 @@ var TP3D_GENERATOR_ICONS = (function() {
                     tile.tabIndex = 0;
                     tile.setAttribute('role', 'button');
                     tile.title = 'Open ' + m.name + ' in Post-processing';
+                    var kind = libraryKind(m.kind);
                     var pic = document.createElement('div');
                     pic.className = 'tp3d-library-pic';
                     if (m.thumb) {
@@ -811,17 +880,25 @@ var TP3D_GENERATOR_ICONS = (function() {
                         img.src = '/library_thumb?id=' + encodeURIComponent(m.id) + '&t=' + Math.round(m.modified);
                         pic.appendChild(img);
                     } else {
-                        var kindIcon = { map: 'map_generator', multitile: 'map_picker', puzzle: 'puzzle_configurator',
-                                         sliding_puzzle: 'sliding_puzzle_configurator', medal_holder: 'medal_holder_generator',
-                                         backplate: 'backplate_generator' }[m.kind];
-                        pic.innerHTML = TP3D_GENERATOR_ICONS[kindIcon] || TP3D_GENERATOR_ICONS.map_generator;
+                        pic.innerHTML = TP3D_GENERATOR_ICONS[kind ? kind.icon : 'map_generator'];
+                    }
+                    if (kind) {
+                        tile.classList.add('has-kind');
+                        tile.style.setProperty('--kind-color', kind.color);
                     }
                     var name = document.createElement('div');
                     name.className = 'tp3d-library-name';
                     name.textContent = m.name;
                     var meta = document.createElement('div');
                     meta.className = 'tp3d-library-meta';
-                    meta.textContent = formatDate(m.modified) + ' · ' + formatSize(m.size);
+                    if (kind) {
+                        var kindLabel = document.createElement('span');
+                        kindLabel.className = 'tp3d-library-kind';
+                        kindLabel.style.setProperty('--kind-color', kind.color);
+                        kindLabel.textContent = kind.label;
+                        meta.append(kindLabel);
+                    }
+                    meta.append(formatDate(m.modified) + ' · ' + formatSize(m.size));
                     var del = document.createElement('button');
                     del.type = 'button';
                     del.className = 'tp3d-library-del';

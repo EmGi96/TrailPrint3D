@@ -1288,6 +1288,21 @@ input[aria-invalid=true] { border-color: var(--danger); }
 .tp3d-library-pic { aspect-ratio: 1 / 1; display: flex; align-items: center; justify-content: center; border-radius: 5px;
     background: var(--surface-field); overflow: hidden; color: var(--text-secondary); }
 .tp3d-library-pic img { width: 100%; height: 100%; object-fit: contain; }
+/* Map type (picker_ui.js LIBRARY_KINDS): a tint of the card, a label in the
+   meta line and filter chips above the grid, all in the kind's colour. */
+.tp3d-library-tile.has-kind { background: color-mix(in srgb, var(--kind-color) 22%, var(--surface-raised));
+    border-color: color-mix(in srgb, var(--kind-color) 45%, var(--border)); }
+.tp3d-library-tile.has-kind:hover, .tp3d-library-tile.has-kind:focus-visible { border-color: var(--kind-color); }
+.tp3d-library-kind { display: block; font-weight: 600; color: color-mix(in srgb, var(--kind-color) 70%, #fff); }
+.tp3d-library-filter { display: flex; flex-wrap: wrap; gap: 6px; }
+.tp3d-library-filter[hidden] { display: none; }
+.tp3d-library-chip { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; font: inherit; font-size: 12px;
+    cursor: pointer; color: var(--text-primary); background: var(--surface-raised); border: 1px solid var(--border); border-radius: 13px;
+    --kind-color: var(--accent); }
+.tp3d-library-chip:hover { border-color: var(--kind-color); }
+.tp3d-library-chip.active { border-color: var(--kind-color); background: color-mix(in srgb, var(--kind-color) 28%, var(--surface-raised)); }
+.tp3d-library-chip-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--kind-color); }
+.tp3d-library-chip-count { color: var(--text-secondary); font-size: 11px; }
 .tp3d-library-name { font-size: 12.5px; font-weight: 600; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tp3d-library-meta { font-size: 11px; color: var(--text-secondary); }
 .tp3d-library-del { position: absolute; top: 4px; right: 4px; width: 22px; height: 22px; display: flex; align-items: center;

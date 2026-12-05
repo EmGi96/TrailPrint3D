@@ -254,18 +254,23 @@ class SnowSurface:
             score = score + p["amplitude"] * self.noise(p["scale"], p["seed"])
         return score, eligible
 
-    def cover(self, p):
-        """Boolean mask of the faces that get snow."""
+    def cover(self, p, threshold=None):
+        """Boolean mask of the faces that get snow. *threshold*: the
+        lowest score that gets snow (shared_cover_threshold), instead of
+        this map's own best Coverage %."""
         covered = np.zeros(len(self.tris), dtype=bool)
         score, eligible = self.score(p)
         if not eligible.any() or p["coverage"] <= 0:
             return covered
-        # The best-scoring faces up to Coverage % of the eligible area.
-        idx = np.nonzero(eligible)[0]
-        order = idx[np.argsort(-score[idx], kind="stable")]
-        cumulative = np.cumsum(self.areas[order])
-        wanted = cumulative[-1] * min(p["coverage"], 100.0) / 100.0
-        covered[order[:int(np.searchsorted(cumulative, wanted, side="right"))]] = True
+        if threshold is not None:
+            covered = eligible & (score >= threshold)
+        else:
+            # The best-scoring faces up to Coverage % of the eligible area.
+            idx = np.nonzero(eligible)[0]
+            order = idx[np.argsort(-score[idx], kind="stable")]
+            cumulative = np.cumsum(self.areas[order])
+            wanted = cumulative[-1] * min(p["coverage"], 100.0) / 100.0
+            covered[order[:int(np.searchsorted(cumulative, wanted, side="right"))]] = True
         if p["minPatch"] > 0:
             covered = self._clean(covered, eligible, p["minPatch"] ** 2)
         return covered
@@ -373,12 +378,36 @@ def _rasterize_triangles(tris_px, res):
     return mask
 
 
+def shared_cover_threshold(surfaces, p):
+    """The lowest score that gets snow when Coverage % is taken over all
+    *surfaces* together -- the pieces of one map (a puzzle), so the snow
+    runs on across their seams instead of each piece covering its own
+    Coverage %. Pass it to each surface's cover(). None: no surface has
+    anywhere to put snow."""
+    scores, areas = [], []
+    for surface in surfaces:
+        score, eligible = surface.score(p)
+        scores.append(score[eligible])
+        areas.append(surface.areas[eligible])
+    score = np.concatenate(scores) if scores else np.empty(0)
+    if not len(score) or p["coverage"] <= 0:
+        return None
+    area = np.concatenate(areas)
+    order = np.argsort(-score, kind="stable")
+    cumulative = np.cumsum(area[order])
+    wanted = cumulative[-1] * min(p["coverage"], 100.0) / 100.0
+    count = int(np.searchsorted(cumulative, wanted, side="right"))
+    return float(score[order[count - 1]]) if count else math.inf
+
+
 def paint_snow_into_texture(map_obj, surface, covered):
     """Paint the *covered* faces -- exactly the preview's -- white into
     *map_obj*'s MMU_Paint texture: every pixel whose centre lies on one of
     them, over the texture's top-down projection. Water, roads, buildings
     and trails stay. Returns the number of pixels painted."""
     import ast
+
+    import bpy  # type: ignore
 
     from . import texture
 
@@ -389,7 +418,19 @@ def paint_snow_into_texture(map_obj, surface, covered):
     res = image.size[0]
     if image.size[1] != res:
         return 0
-    min_x, min_y, width, height = texture._compute_local_bbox(map_obj)
+    sharers = [mesh]
+    if image.name == f"{mesh.name}_MMU_Paint":
+        min_x, min_y, width, height = texture._compute_local_bbox(map_obj)
+    else:
+        # A texture this mesh doesn't own (a puzzle piece painting on the
+        # map it was cut from): where the mesh sits on it, from its UVs --
+        # and every piece on it keeps its side-wall cells below.
+        frame = texture._uv_frame(map_obj, res)
+        if frame is None:
+            return 0
+        min_x, min_y, width, height = frame
+        sharers = list({obj.data for obj in bpy.data.objects
+                        if obj.type == "MESH" and texture.find_paint_image(obj) == image} | {mesh})
     if width <= 0 or height <= 0:
         return 0
     # Covered faces in the map's local space, then in pixel units.
@@ -414,7 +455,8 @@ def paint_snow_into_texture(map_obj, surface, covered):
     cell = texture._SIDE_CELL
     kept = {
         (rr, cc): arr[rr * cell:(rr + 1) * cell, cc * cell:(cc + 1) * cell].copy()
-        for rr, cc in texture._used_side_cells(mesh, res)
+        for sharer in sharers
+        for rr, cc in texture._used_side_cells(sharer, res)
     }
     anchor = arr[0:4, 0:4].copy()
     arr[snow] = (SNOW_SRGB[0] / 255.0, SNOW_SRGB[1] / 255.0, SNOW_SRGB[2] / 255.0, 1.0)

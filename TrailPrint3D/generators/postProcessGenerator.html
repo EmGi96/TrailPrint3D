@@ -1752,12 +1752,13 @@ __COMMON_CSS__
             }
         }
 
-        // Puzzle mode (the puzzle generators hand off here): only Text and
-        // SVG -- the other tools would break the pieces' fit or don't apply.
+        // Puzzle mode (the puzzle generators hand off here): only the
+        // painted tools (Text, SVG, Snow, colors) and Bottom Mark -- the
+        // others would break the pieces' fit or don't apply.
         // Blender's answer decides once it's there.
         function isPuzzle() { return info.maps.length ? !!info.puzzle : !!S.puzzle; }
         function applyPuzzleMode() {
-            const allowed = { text: true, svg: true, bottom_mark: true, palette: true };
+            const allowed = { text: true, svg: true, bottom_mark: true, palette: true, snow: true };
             const puzzle = isPuzzle();
             document.querySelectorAll('.tool').forEach(function(tool) {
                 tool.hidden = puzzle && !allowed[tool.dataset.tool];
@@ -2490,12 +2491,14 @@ __COMMON_CSS__
         // Their elements sit as pieces in recesses cut into the map, so
         // Contour Lines, Trees and Snow don't fit them: greyed out when every map
         // shown was generated that way (post_process.recess_elements_reason).
-        const RECESS_GATED_TOOLS = ['contour_lines', 'trees', 'snow'];
+        // Trees still go on Multi Extruder maps (treesRecessReason).
+        const RECESS_GATED_TOOLS = {contour_lines: 'recessReason', trees: 'treesRecessReason', snow: 'recessReason'};
         function updateRecessGate() {
             const maps = info.maps;
-            const blocked = maps.length > 0 && maps.every(function(m) { return m.recessReason; });
-            const reason = blocked ? maps[0].recessReason : '';
-            RECESS_GATED_TOOLS.forEach(function(name) {
+            Object.keys(RECESS_GATED_TOOLS).forEach(function(name) {
+                const key = RECESS_GATED_TOOLS[name];
+                const blocked = maps.length > 0 && maps.every(function(m) { return m[key]; });
+                const reason = blocked ? maps[0][key] : '';
                 const tool = document.querySelector('.tool[data-tool="' + name + '"]');
                 tool.classList.toggle('unavailable', blocked);
                 const head = tool.querySelector('.tool-head');

@@ -1578,6 +1578,74 @@ def test_painted_text_on_puzzle_pieces_goes_into_their_shared_texture():
     session.dispose()
 
 
+def test_snow_on_puzzle_pieces_shares_one_snowline_and_their_texture():
+    """Snow works in puzzle mode, over the pieces as one map: one height
+    range and one Coverage % for all of them -- a flat, low piece next to
+    a hill gets no snow (measured alone, its own top would be its 100 %)
+    -- and it is painted into the texture the pieces share, at each
+    piece's own spot on it."""
+    import numpy as np
+
+    res = 128
+    for stale in ("Whole_MMU_Paint",):
+        if bpy.data.images.get(stale) is not None:
+            bpy.data.images.remove(bpy.data.images[stale])
+    image = bpy.data.images.new("Whole_MMU_Paint", width=res, height=res)
+    image.pixels.foreach_set([0.1, 0.5, 0.1, 1.0] * (res * res))
+    mat = bpy.data.materials.new("Whole_MMU_Paint")
+    mat.use_nodes = True
+    mat.node_tree.nodes.new("ShaderNodeTexImage").image = image
+    # The whole puzzle spans world x -50..151, y -50..50.
+    pieces = []
+    for name, offset, col in (("SnowPieceA", 0.0, 0), ("SnowPieceB", 101.0, 1)):
+        piece = _terrain_map(name, offset=(offset, 0.0))
+        piece["PuzzleRow"] = 0
+        piece["PuzzleCol"] = col
+        mesh = piece.data
+        if col == 1:
+            # Flat and low: the hill's foot, 3 mm.
+            for v in mesh.vertices:
+                if v.co.z > 0.0:
+                    v.co.z = 3.0
+            mesh.update()
+        mesh.materials.clear()
+        mesh.materials.append(mat)
+        uv = mesh.uv_layers.new(name="UVMap")
+        for li, loop in enumerate(mesh.loops):
+            v = mesh.vertices[loop.vertex_index].co
+            uv.data[li].uv = ((v.x + offset + 50) / 201, (v.y + 50) / 100)
+        mesh["3mf_is_paint_texture"] = True
+        mesh["3mf_paint_extruder_colors"] = "{}"
+        pieces.append(piece)
+    bpy.context.view_layer.update()
+    _select(pieces)
+    before = np.array(image.pixels[:]).reshape(res, res, 4)
+    session = post_process.PostProcessSession(["SnowPieceA", "SnowPieceB"], puzzle=True)
+
+    preview = session.handle(bpy.context, {"kind": "preview", "action": "snow", "params": _SNOW_PAGE})["preview"]
+    faces = {e["map"]: e["faces"] for e in preview["snow"]}
+    assert faces["SnowPieceA"] > 0 and faces["SnowPieceB"] == 0, faces
+
+    result = session.handle(bpy.context, {"kind": "apply", "action": "snow", "params": _SNOW_PAGE})
+    assert "Snow applied" in _messages_text(result), _messages_text(result)
+    assert bpy.data.objects["SnowPieceA"].get("Snow") is True
+    assert not bpy.data.objects["SnowPieceB"].get("Snow")
+
+    after = np.array(image.pixels[:]).reshape(res, res, 4)
+    white = (np.rint(after[..., :3] * 255) == 255).all(axis=-1)
+    rows, cols = np.nonzero(white)
+    assert len(cols) > 20, len(cols)
+    # On piece A's part of the texture (u < 101/201), around its hill's
+    # top at world x 0 -> u 50/201 -- not stretched over the whole image.
+    assert cols.max() < res * 101 / 201, cols.max()
+    assert abs(cols.mean() - res * 50 / 201) < res * 0.08, cols.mean()
+    assert abs(rows.mean() - res * 0.5) < res * 0.1, rows.mean()
+
+    session.undo(bpy.context)
+    assert np.allclose(np.array(image.pixels[:]).reshape(res, res, 4), before)
+    session.dispose()
+
+
 def test_generation_goes_into_its_own_collection():
     """Everything a generator run adds to the scene lands in one new
     collection, tagged with the generator's kind; a failed run moves
@@ -2470,6 +2538,42 @@ def test_trees_on_forest_element_objects():
     zs = [(tree.matrix_world @ v.co).z for v in tree.data.vertices]
     assert min(zs) > 20.0, min(zs)  # standing on the slab, sunk into it a little
     assert slab.data.materials[0].name == "BASE"
+
+
+def test_trees_on_multi_extruder_forest_shells():
+    """Multi Extruder maps take trees (Contour Lines and Snow still don't);
+    the forest shells then print in the base color. Single Extruder: no trees."""
+    m = _terrain_map("MemTrees")
+    m["Horizontal Scale"] = 1000.0
+    m["latitude"] = 0.0
+    m["elementMode"] = "MULTI_EXTRUDER"
+    bpy.ops.mesh.primitive_cube_add(size=1, location=(-25, 0, 20))
+    shell = bpy.context.object
+    shell.scale = (50, 100, 1)
+    bpy.ops.object.transform_apply(scale=True)
+    shell.name = "MemTrees_FOREST"
+    shell["Object type"] = "FOREST"
+    shell["elementMode"] = "MULTI_EXTRUDER"
+    shell.data.materials.append(_material("FOREST", (0.05, 0.3, 0.05)))
+    bpy.context.view_layer.update()
+
+    session = _session([m])
+    entry = session.info(bpy.context)["maps"][0]
+    assert entry["recessReason"], entry  # Contour Lines / Snow stay off
+    assert entry["treesRecessReason"] is None, entry
+    assert entry["treesReason"] is None, entry["treesReason"]
+    result = session.handle(bpy.context, {"kind": "apply", "action": "trees",
+                                          "params": {"size": 8, "spacing": 12, "shape": "round"}})
+    assert "Trees applied" in _messages_text(result), _messages_text(result)
+    tree = _trees_of(m)[0]
+    assert tree.data.materials[0].name == "FOREST"
+    assert [s.material.name for s in shell.material_slots] == ["BASE"]
+
+    s = _terrain_map("SemTrees")
+    s["Horizontal Scale"] = 1000.0
+    s["latitude"] = 0.0
+    s["elementMode"] = "SINGLECOLORMODE_REMESH"
+    assert post_process.trees_ineligible_reason(s, []) == "Not for maps generated in Single Extruder Mode"
 
 
 # ── Procedural Snow ──────────────────────────────────────────────────────

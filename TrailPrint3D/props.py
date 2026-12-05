@@ -1180,7 +1180,7 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
 
     minThickness: FloatProperty(
         name=_("Extra Map Height"),
-        default=2,
+        default=4,
         min=0.5,
         max=1000,
         description=_tip("Extra height added to the map, below the terrain"),

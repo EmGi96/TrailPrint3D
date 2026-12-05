@@ -999,6 +999,10 @@ function tp3dBuildSimpleElementCard(key) {
         (SIMPLE_ELEMENT_FIELDS[key] || []).forEach(function(field) {
             card.appendChild(tp3dBuildNumberField(field, meta.label));
         });
+    } else if (key === 'water') {
+        // Flatten Water Surface / Insert work on WorldCover water too
+        // (utils/terrain.py) -- the same fields as OSM's Water card.
+        card.appendChild(tp3dBuildWaterFlattenFields());
     }
 
     tp3dRepaintElementToggle(key);

@@ -1633,6 +1633,8 @@ def map_info(context, map_obj, companions, index):
         # Elements built in Single / Multi Extruder Mode: the page greys out
         # Contour Lines, Trees and Snow (recess_elements_reason), else None.
         "recessReason": recess_elements_reason(map_obj),
+        # Trees go on Multi Extruder maps too (trees_recess_reason).
+        "treesRecessReason": trees_recess_reason(map_obj),
         # Too large a map for trees (they'd be too small to see): the page
         # says so once for the whole map instead of per tile.
         "treesTooSmall": bool(ground_mm_per_meter(map_obj) is not None
@@ -1713,8 +1715,9 @@ class PostProcessSession:
     # Puzzle mode: only these -- the rest (Color by Height, magnets,
     # dovetails...) would break the pieces' fit or doesn't apply to them.
     # Text and SVG are painted only (see _placement); Bottom Mark marks
-    # every piece.
-    PUZZLE_ACTIONS = ("text", "svg", "bottom_mark", "colors")
+    # every piece; Snow is painted too, over the pieces as one map (see
+    # _snow_surface / _snow_threshold).
+    PUZZLE_ACTIONS = ("text", "svg", "bottom_mark", "colors", "snow")
 
     def __init__(self, map_names, puzzle=False):
         self.map_names = list(map_names)
@@ -2882,14 +2885,57 @@ class PostProcessSession:
 
         surface = self._snow_surfaces.get(map_obj.name)
         if surface is None:
-            # The snow threshold uses Color by Height's 0-100 % range, in world Z.
-            height_range = operators._color_height_range(map_obj)
-            if height_range is not None:
-                offset = map_obj.matrix_world.translation.z
-                height_range = (height_range[0] + offset, height_range[1] + offset)
+            if self.puzzle:
+                # One range for every piece, so the snowline is the same
+                # height on all of them.
+                height_range = self._puzzle_height_range(context)
+            else:
+                # The snow threshold uses Color by Height's 0-100 % range, in world Z.
+                height_range = operators._color_height_range(map_obj)
+                if height_range is not None:
+                    offset = map_obj.matrix_world.translation.z
+                    height_range = (height_range[0] + offset, height_range[1] + offset)
             surface = SnowSurface(map_obj, context.evaluated_depsgraph_get(), height_range)
             self._snow_surfaces[map_obj.name] = surface
         return surface
+
+    def _puzzle_height_range(self, context):
+        """The puzzle's 0-100 % snow range in world Z over ALL its pieces
+        (Color by Height's: the underside + minThickness up to the highest
+        point) -- each piece measured alone would put the snowline at its
+        own height. Not stored on the pieces."""
+        low = high = None
+        for piece in self.maps(context):
+            count = len(piece.data.vertices)
+            if not count:
+                continue
+            co = np.empty(count * 3, dtype=np.float64)
+            piece.data.vertices.foreach_get("co", co)
+            mw = np.array(piece.matrix_world, dtype=np.float64)
+            z = co.reshape(-1, 3) @ mw[2, :3] + mw[2, 3]
+            bottom = float(z.min()) + float(piece.get("minThickness", 0.0) or 0.0)
+            top = float(z.max())
+            low = bottom if low is None else min(low, bottom)
+            high = top if high is None else max(high, top)
+        if low is None:
+            return None
+        return min(low, high), high
+
+    def _snow_threshold(self, context, p):
+        """Puzzle mode: the lowest score that gets snow, with Coverage %
+        taken over every piece together (snow.shared_cover_threshold), so
+        the snow runs on across the seams. None for maps: each covers its
+        own Coverage %."""
+        if not self.puzzle:
+            return None
+        from .utils.snow import shared_cover_threshold
+
+        surfaces = [self._snow_surface(context, piece) for piece in self.maps(context)
+                    if not recess_elements_reason(piece)]
+        if not surfaces:
+            return None
+        threshold = shared_cover_threshold(surfaces, p)
+        return math.inf if threshold is None else threshold
 
     def _apply_snow(self, context, maps, companions, params, messages):
         """Paint the snow onto each map -- exactly the faces the preview
@@ -2899,6 +2945,7 @@ class PostProcessSession:
         from .utils.snow import paint_snow_into_texture, paint_snow_onto_faces
 
         p = self._snow_params(params)
+        threshold = self._snow_threshold(context, p)
         added = 0
         for map_obj in maps:
             if map_obj.get(SNOW_PROP):
@@ -2910,12 +2957,19 @@ class PostProcessSession:
                 messages.append({"level": "WARNING", "text": f"{map_obj.name}: {recess}"})
                 continue
             state = operators._paint_texture_state(map_obj.data)
+            if state == "incomplete" and self.puzzle:
+                # A puzzle piece paints on the texture of the map it was
+                # cut from, not one named after its own mesh.
+                from .utils.texture import find_paint_image
+
+                if find_paint_image(map_obj) is not None:
+                    state = "texture"
             if state == "incomplete":
                 messages.append({"level": "ERROR", "text": _rpt(
                     "{name} has incomplete paint-texture data and cannot be processed.").format(name=map_obj.name)})
                 continue
             surface = self._snow_surface(context, map_obj)
-            covered = surface.cover(p)
+            covered = surface.cover(p, threshold)
             if state == "texture":
                 painted = paint_snow_into_texture(map_obj, surface, covered)
             else:
@@ -2936,6 +2990,7 @@ class PostProcessSession:
         in the scene changes."""
         p = self._snow_params(params)
         maps, _companions = self.enabled_objects(context, disabled)
+        threshold = self._snow_threshold(context, p)
         result = []
         for map_obj in maps:
             entry = {"map": map_obj.name, "triangles": [], "faces": 0, "percent": 0.0}
@@ -2949,7 +3004,7 @@ class PostProcessSession:
                 result.append(entry)
                 continue
             surface = self._snow_surface(context, map_obj)
-            covered = surface.cover(p)
+            covered = surface.cover(p, threshold)
             entry["faces"] = int(covered.sum())
             terrain_area = float(surface.areas[surface.terrain].sum())
             if terrain_area > 0:
@@ -3376,7 +3431,7 @@ def trees_ineligible_reason(map_obj, companions):
         ).format(scale=_scale_text(mm_per_meter), limit=_scale_text(TREE_MIN_MM_PER_M))
     if map_obj.get(TREES_PROP):
         return _rpt("Already has trees")
-    recess = recess_elements_reason(map_obj)
+    recess = trees_recess_reason(map_obj)
     if recess:
         return recess
     try:
@@ -3449,6 +3504,17 @@ def recess_elements_reason(map_obj):
     if mode == "MULTI_EXTRUDER":
         return _rpt("Not for maps generated in Multi Extruder Mode")
     return None
+
+
+def trees_recess_reason(map_obj):
+    """recess_elements_reason for Trees: Multi Extruder maps take them -- the
+    forest shells are separate objects the trees stand on, and they turn to
+    the base color once the trees are planted."""
+    if map_obj.get("elementMode") == "MULTI_EXTRUDER":
+        return None
+    return recess_elements_reason(map_obj)
+
+
 _ELEMENT_KINDS = {"CITY", "WATER", "FOREST", "GLACIER", "FARMLAND", "SCREE", "GREENSPACE", "ROADS"}
 
 

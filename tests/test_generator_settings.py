@@ -141,10 +141,11 @@ def test_switching_generators_in_one_scene_swaps_their_settings():
 
     ui_state.restore_generator_settings(tp3d, "map")
     assert abs(tp3d.scaleElevation - 3.5) < 1e-6
-    ui_state.apply_setting_update(tp3d, "minThickness", 4.0)  # saved to map, not puzzle
+    # Not the default (4), or the check below can't tell.
+    ui_state.apply_setting_update(tp3d, "minThickness", 6.0)  # saved to map, not puzzle
     ui_state.restore_generator_settings(tp3d, "puzzle")
     assert abs(tp3d.scaleElevation - 1.5) < 1e-6
-    assert tp3d.minThickness != 4.0
+    assert tp3d.minThickness != 6.0
 
 
 def test_opening_a_page_does_not_overwrite_saved_settings():
