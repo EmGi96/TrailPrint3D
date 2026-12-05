@@ -4901,9 +4901,12 @@ class TP3D_OT_map_generator(bpy.types.Operator):
         reopens (one of TP3D_OT_post_process_generator's _BACK_TARGETS)."""
         from . import picker_server as mp
 
+        from . import post_process
+
         next_url = None
-        # poll() only knows maps, not puzzle pieces -- invoke checks those.
-        if succeeded and (puzzle or bpy.ops.tp3d.post_process_generator.poll()):
+        # Only with a map to show -- the page would open empty otherwise.
+        # Puzzle pieces aren't maps here; invoke finds those.
+        if succeeded and (puzzle or post_process.find_page_maps(bpy.context)):
             try:
                 result = bpy.ops.tp3d.post_process_generator(
                     "INVOKE_DEFAULT", reuse_window=True, back_to=back_to, puzzle=puzzle
@@ -6076,17 +6079,9 @@ class TP3D_OT_post_process_generator(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        from . import post_process
-
-        # Puzzle pieces count too (puzzle mode, see invoke) -- the puzzle
-        # generators' hand-off runs through this poll as well.
-        if context.scene is None or not (
-            post_process.find_page_maps(context)
-            or post_process.find_page_maps(context, puzzle=True)
-        ):
-            cls.poll_message_set(_("Select a map or puzzle pieces, or generate a map first"))
-            return False
-        return True
+        # Opens without a map too: the page then has every tool greyed out
+        # and an empty grid, and the user loads a map from "My Maps".
+        return context.scene is not None
 
     def modal(self, context, event):
         if event.type != "TIMER":
@@ -6241,9 +6236,8 @@ class TP3D_OT_post_process_generator(bpy.types.Operator):
             # Only puzzle pieces selected: puzzle mode (Text and SVG only).
             maps = post_process.find_page_maps(context, puzzle=True)
             self.puzzle = bool(maps)
-        if not maps:
-            self.report({"ERROR"}, _rpt("Select a map, or generate one first."))
-            return {"CANCELLED"}
+        # No map: the page opens empty (tools greyed out) to load one from
+        # "My Maps" -- opening one there reopens this page on it.
         if context.mode != "OBJECT":
             bpy.ops.object.mode_set(mode="OBJECT")
 

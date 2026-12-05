@@ -416,7 +416,10 @@ __COMMON_CSS__
             box-shadow: 0 4px 12px rgba(0,0,0,0.4); }
         .help-wrap:hover .help-tip, .help-icon:focus + .help-tip { display: flex; }
         #emptyNote { position: absolute; inset: 0; display: none; align-items: center; justify-content: center;
-            color: var(--text-muted); font-size: 14px; pointer-events: none; }
+            color: var(--text-muted); font-size: 14px; pointer-events: none; text-align: center; padding: 0 20%; }
+        /* No map on the page (opened with none, or it was removed): every
+           tool is greyed out and locked (inert) until one is opened from My Maps. */
+        body.no-map #tools, body.no-map .palette-row, body.no-map #exportDock { opacity: 0.4; filter: grayscale(1); }
     </style>
 </head>
 <body>
@@ -646,7 +649,7 @@ __COMMON_CSS__
                 </button>
                 <div class="tool-body">
                     <p class="tool-intro">Cuts dovetail recesses into the bottom edges so tiles can be joined. Click the balls on the edges to choose which sides get one — <span class="hint-on">orange</span> = cut, grey = skip.</p>
-                    <label class="field-row clickable-label"><span>Same sides on every tile</span><input type="checkbox" id="dt_sync" checked></label>
+                    <label class="field-row clickable-label"><span>Same sides on every tile</span><input type="checkbox" id="dt_sync"></label>
                     <div class="btn-row">
                         <button type="button" class="small-btn" id="dt_shared" title="Only the edges where two tiles meet">Between tiles</button>
                         <button type="button" class="small-btn" id="dt_all">All sides</button>
@@ -1112,6 +1115,24 @@ __COMMON_CSS__
             shadowFloor.position.set(c.x, box.min.y - 0.1, c.z);
         }
 
+        // No map: a plain 200 mm floor grid around the origin, seen from the
+        // usual angle, so the view isn't a black void while My Maps is open.
+        function showEmptyGrid() {
+            const box = new THREE.Box3(new THREE.Vector3(-80, 0, -80), new THREE.Vector3(80, 0, 80));
+            updateGrid(box);
+            clearDimension();
+            updateDimToggle(false);
+            $('dimsLabel').textContent = '–';
+            const dist = 260;
+            camera.position.copy(VIEW_ANGLED.clone().normalize().multiplyScalar(dist));
+            camera.near = 1;
+            camera.far = dist * 30;
+            camera.updateProjectionMatrix();
+            controls.target.set(0, 0, 0);
+            controls.update();
+            framedOnce = false;   // a map loaded later is framed afresh
+        }
+
         // ── Width dimension (single map only) ─────────────────────────────
         // A technical-drawing dimension lying on the floor behind the map
         // (Blender +Y = three -Z): from the map's leftmost to its rightmost
@@ -1456,6 +1477,8 @@ __COMMON_CSS__
                         updateDimension();
                         fitSun(box);
                         if (!framedOnce) { frame(VIEW_ANGLED); framedOnce = true; }
+                    } else {
+                        showEmptyGrid();
                     }
                     // A reload while apart shows the new parts apart straight away.
                     applyExplode();
@@ -1739,7 +1762,8 @@ __COMMON_CSS__
             const n = info.maps.length;
             const off = info.maps.filter(function(m) { return !tileEnabled(m.name); }).length;
             if (!n) {
-                $('targetSummary').innerHTML = '<b>No map</b> — it was removed from the scene.';
+                $('targetSummary').innerHTML = hadMap ? '<b>No map</b> — it was removed from the scene.'
+                    : '<b>No map loaded</b> — open one from My Maps (top right).';
             } else if (n === 1) {
                 $('targetSummary').innerHTML = 'Working on <b></b>';
                 $('targetSummary').querySelector('b').textContent = info.maps[0].name;
@@ -1885,8 +1909,27 @@ __COMMON_CSS__
             setInfoOpen(infoOpen);
         }
 
+        // No map: the page opened with none (Blender had no map) or it was
+        // removed from the scene. Every tool, the palette and Export are
+        // greyed out and locked; My Maps opens so a saved map can be loaded.
+        let hadMap = false;
+        let noMapShown = false;
+        function updateNoMapState() {
+            const none = !info.maps.length;
+            if (!none) hadMap = true;
+            document.body.classList.toggle('no-map', none);
+            ['tools', 'exportDock'].forEach(function(id) { $(id).inert = none; });
+            document.querySelector('.palette-row').inert = none;
+            $('emptyNote').textContent = hadMap ? 'The map is no longer in the scene.'
+                : 'No map loaded. Open a saved map from My Maps (top right), or generate one.';
+            if (none && openTool) setOpenTool(null);
+            if (none && !noMapShown && $('mapsPanel').hidden) $('mapsToggle').click();
+            noMapShown = none;
+        }
+
         function applyInfo(next) {
             info = next;
+            updateNoMapState();
             updateSaveBtn();
             applyPuzzleMode();
             const n = info.maps.length;

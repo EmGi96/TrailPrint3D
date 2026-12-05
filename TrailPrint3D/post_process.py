@@ -1852,7 +1852,8 @@ class PostProcessSession:
 
     def page_objects(self, context):
         maps = self.maps(context)
-        return maps, find_companions(context, maps)
+        # No map (the page opened empty): nothing for parts to belong to.
+        return maps, (find_companions(context, maps) if maps else [])
 
     def enabled_objects(self, context, disabled):
         """page_objects without the tiles switched off on the page

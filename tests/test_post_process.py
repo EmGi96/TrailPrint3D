@@ -248,6 +248,22 @@ def test_info_and_glb():
     assert pos["count"] % 3 == 0 and pos["max"][2] > 14
 
 
+def test_page_opens_without_a_map():
+    # No map in the scene: the page still opens (tools greyed out, empty
+    # grid) so a map can be loaded from My Maps.
+    _select([])
+    bpy.context.scene.tp3d.currentMap = None
+    assert post_process.find_page_maps(bpy.context) == []
+    assert bpy.ops.tp3d.post_process_generator.poll()
+    session = _session([])
+    info = session.info(bpy.context)
+    assert info["maps"] == [] and info["mapName"] == "" and info["exportName"] == ""
+    json.dumps(info)
+    path = os.path.join(_TMP.name, "pp_empty.glb")
+    assert session.write_glb(bpy.context, path) == 0
+    assert os.path.getsize(path) > 0
+
+
 def test_satellite_references_are_debug_viewer_only_and_side_by_side():
     from TrailPrint3D.utils.satellite import DEBUG_RAW_PLANE_NAME, SATELLITE_PLANE_NAME
 
