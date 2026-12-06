@@ -772,7 +772,8 @@ def create_buildings(
     # ≈ 1 mm on the model), so the threshold is a direct printed-size cutoff. This
     # is inherently scale-aware: the same mm cutoff culls a larger real-world
     # building on a larger-km map, where everything prints smaller.
-    min_area = bpy.context.scene.tp3d.el_bMinPrintMM**2
+    min_side = bpy.context.scene.tp3d.el_bMinPrintMM
+    min_area = min_side**2
 
     lat_step = 2
     lon_step = 2
@@ -1040,8 +1041,12 @@ def create_buildings(
             # Validate the footprint and clip it to the map shape in 2D.
             # validate() repairs self-touching OSM outlines; the clip keeps
             # buildings from spilling past the map edge.
+            clipped_by_edge = False
             if map_fp is not None:
+                full_area = poly.area
                 poly = g2d.validate(poly.intersection(map_fp))
+                if poly is not None and not poly.is_empty:
+                    clipped_by_edge = poly.area < full_area * 0.999
             if poly is None or poly.is_empty:
                 continue
 
@@ -1056,6 +1061,7 @@ def create_buildings(
                     "roof_angle": roof_angle,
                     "roof_direction": roof_direction,
                     "building_type": tags.get("building"),
+                    "clipped_by_edge": clipped_by_edge,
                 }
             )
 
@@ -1124,6 +1130,16 @@ def create_buildings(
                 _render_frac = ((_cntr - 1) + _ri / _n_render) / _maxcntr
                 _ov.set_fetch_progress("buildings", 0.75 + 0.23 * _render_frac)
             for part in g2d.iter_polygons(entry["poly"], min_area=min_area):
+                # A building cut off by the map edge keeps only what's left
+                # on the map, often a thin pillar or sliver: drop a piece no
+                # wider than the min footprint anywhere (eroding it by half
+                # that width leaves nothing).
+                if (
+                    entry["clipped_by_edge"]
+                    and min_side > 0
+                    and part.buffer(-min_side / 2.0, join_style="mitre").is_empty
+                ):
+                    continue
                 _parts_kept += 1
                 _puzzle_footprints.append(
                     {
