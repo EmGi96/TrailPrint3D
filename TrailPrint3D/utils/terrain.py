@@ -1761,6 +1761,73 @@ def effective_water_insert(tp3d):
     return min(tp3d.col_wInsert, cap)
 
 
+def water_lowered_surface(map_obj, water_obj=None, ocean_obj=None):
+    """Multi Extruder Mode: a temporary copy of `map_obj` whose top surface
+    sits where the water/ocean pieces' tops will end up, or None if neither
+    Flatten Water Surface nor Insert moves the water.
+
+    Paint on Map recesses the map itself (cut_water_pocket) before buildings
+    and roads are draped onto it, so they follow the water down. Multi
+    Extruder only sinks the separate water pieces later, in
+    _apply_multi_extruder_booleans, so buildings and roads sampled from the
+    pristine map floated at the old water level. They sample this copy
+    instead -- water flattened to each body's median (like coloring_main
+    flattens the piece) and sunk by the Insert; ocean only sunk (it is never
+    flattened). The caller removes the copy.
+    """
+    from . import geometry2d as _g2d
+
+    tp3d = bpy.context.scene.tp3d
+    flatten = bool(tp3d.col_wFlattenTop)
+    insert = effective_water_insert(tp3d)
+    if not flatten and insert <= 0:
+        return None
+    jobs = []  # (world footprint, flatten?)
+    for obj, can_flatten in ((water_obj, flatten), (ocean_obj, False)):
+        if obj is None or getattr(obj, "type", None) != "MESH":
+            continue
+        if not can_flatten and insert <= 0:
+            continue
+        fp = _g2d.footprint_with_holes(obj, down_only=True)
+        if fp is not None and not fp.is_empty:
+            jobs.append((fp, can_flatten))
+    if not jobs:
+        return None
+
+    surface = map_obj.copy()
+    surface.data = map_obj.data.copy()
+    surface.name = map_obj.name + "_water_surface"
+    bpy.context.collection.objects.link(surface)
+
+    bm = bmesh.new()
+    bm.from_mesh(surface.data)
+    bm.normal_update()
+    # Same floor as flatten_terrain_water: two 0.2mm layers above the base.
+    floor_z = min(v.co.z for v in bm.verts) + 0.4 if bm.verts else 0.0
+    moved = False
+    for fp, do_flatten in jobs:
+        top_faces = [f for f in bm.faces if f.normal.normalized().z > 0.05]
+        if not top_faces:
+            break
+        for move, ref in _snap_shoreline_verts(top_faces, _water_geom_to_local(surface, fp)):
+            if do_flatten:
+                target = max(statistics.median(v.co.z for v in ref) - insert, floor_z)
+                for v in move:
+                    v.co.z = target
+            else:
+                for v in move:
+                    v.co.z = max(v.co.z - insert, floor_z)
+            moved = moved or bool(move)
+        bm.normal_update()
+    bm.to_mesh(surface.data)
+    surface.data.update()
+    bm.free()
+    if not moved:
+        bpy.data.objects.remove(surface, do_unlink=True)
+        return None
+    return surface
+
+
 def _warn_water_flatten_raise(max_raise):
     """Warn (once per generation -- add_warning collapses duplicates) when
     Flatten Water Surface lifted any water vertex by more than

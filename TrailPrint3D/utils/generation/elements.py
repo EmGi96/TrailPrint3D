@@ -711,6 +711,51 @@ def _rg_build_terrain_elements(
 
     print("Base elements Created")
 
+    # Multi Extruder: the water/ocean pieces are flattened/sunk on their own
+    # and only recessed into the map later (_apply_multi_extruder_booleans),
+    # so buildings and roads sample a map copy whose water is already where
+    # those pieces will sit -- Paint on Map gets this for free, its map is
+    # recessed in place. Removed again once both are built.
+    _water_surface = None
+    if gen.settings.elementMode == "MULTI_EXTRUDER" and (
+        terrain.get("water") is not None or terrain.get("ocean") is not None
+    ):
+        from ..terrain import water_lowered_surface
+
+        _water_surface = water_lowered_surface(
+            obj, terrain.get("water"), terrain.get("ocean")
+        )
+    try:
+        _rg_build_buildings_and_roads(
+            gen, terrain, obj, tp3d, map_km, _all_prefetched,
+            _advance_elem_progress, _chip_outcomes, _water_surface,
+        )
+    finally:
+        if _water_surface is not None:
+            bpy.data.objects.remove(_water_surface, do_unlink=True)
+
+    gen.runtime.elements = terrain
+
+    return terrain
+
+
+def _rg_build_buildings_and_roads(
+    gen, terrain, obj, tp3d, map_km, _all_prefetched,
+    _advance_elem_progress, _chip_outcomes, surface_obj,
+):
+    """Buildings and roads, draped onto *surface_obj* (the map, or Multi
+    Extruder's water-lowered copy of it)."""
+    global _puzzle_roads_data
+    from ...props import any_road_active  # deferred to avoid circular import
+    from ..metadata import writeMetadata  # deferred to avoid circular import at load time
+    from ..osm import buildings as _bld_mod
+    from ..osm.buildings import create_buildings
+    from ..osm.roads import create_roads
+    from ..scene import set_origin_to_3d_cursor
+
+    _ov = _progress.ProgressOverlay.get()
+    _surface = surface_obj if surface_obj is not None else obj
+
     # --------------------------------------------------
     # Buildings — own creation function + intersection post-processing.
     # --------------------------------------------------
@@ -725,6 +770,7 @@ def _rg_build_terrain_elements(
                 10,
                 gen.runtime.sScaleHor or 1,
                 prefetched_tiles=_all_prefetched.get("BUILDINGS"),
+                surface_obj=surface_obj,
             )
 
             if buildings is _bld_mod.BUILDINGS_EMPTY:
@@ -770,8 +816,8 @@ def _rg_build_terrain_elements(
                 roads_cut_into_map,
             )
 
-            _rg_recalc_normals(obj)
-            _terrain_tris_cache = _triangulated_terrain_faces(obj)
+            _rg_recalc_normals(_surface)
+            _terrain_tris_cache = _triangulated_terrain_faces(_surface)
             # PAINT and MULTI_EXTRUDER: roads are a thin raised strip on the
             # terrain, printed in place with the map -- no cutout. Single
             # Extruder modes need roads to stand on its own as a base-to-top
@@ -838,10 +884,6 @@ def _rg_build_terrain_elements(
             _progress.WarningsOverlay.add_warning(
                 _rpt("Map too big for {}.").format(_rpt("Roads")), "warn"
             )
-
-    gen.runtime.elements = terrain
-
-    return terrain
 
 
 def _rg_apply_single_color_mode(

@@ -330,15 +330,17 @@ class TP3D_OT_export_three_mf(bpy.types.Operator, TP3D_ExportBase):
             if not utils.is_3mf_extension_installed():
                 raise ExportError(_("3MF extension is not installed."))
 
-            if not addon_preferences.get_export_folder(context.scene.tp3d):
-                raise ExportError(
-                    _("Export path is empty! Please select a valid directory.")
-                )
+            # Empty or missing export folder, or nothing selected: say so
+            # instead of letting the export fail.
+            self.get_valid_export_path(context)
 
             if not self.filename:
                 raise ExportError(_("Please enter a filename."))
 
-            utils.export_selected_to_3mf(self.filename, manual=True)
+            # The helper puts its own "failed" line into the overlay.
+            if not utils.export_selected_to_3mf(self.filename, manual=True):
+                self.report({"ERROR"}, _("Exporting as 3mf Failed"))
+                return {"CANCELLED"}
             _warn(_("Exported as 3mf"), "ok")
 
         except ExportError as e:

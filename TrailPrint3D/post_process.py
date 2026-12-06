@@ -1663,9 +1663,11 @@ def map_info(context, map_obj, companions, index):
         ),
         "mmPerMeter": mm_per_meter,
         # Trees: print mm per real ground meter, and why they can't go on
-        # this map (too small a scale, no forest, already planted) or None.
+        # this map (too small a scale, already planted, ...) or None.
         "groundMmPerMeter": ground_mm_per_meter(map_obj),
         "treesReason": trees_ineligible_reason(map_obj, companions),
+        # No forest: Trees only plants the trees placed by hand.
+        "treesNoForest": not has_forest(map_obj, companions),
         # Elements built in Single / Multi Extruder Mode: the page greys out
         # Contour Lines, Trees and Snow (recess_elements_reason), else None.
         "recessReason": recess_elements_reason(map_obj),
@@ -1727,6 +1729,7 @@ def accessory_info(context, obj, index):
         "mmPerMeter": None,
         "groundMmPerMeter": None,
         "treesReason": reason,
+        "treesNoForest": False,
         "recessReason": None,
         "treesRecessReason": None,
         "treesTooSmall": False,
@@ -3023,10 +3026,16 @@ class PostProcessSession:
         depsgraph = context.evaluated_depsgraph_get()
         planted = 0
         thin = False
+        # Maps without forest and no tree placed by hand on them: nothing
+        # to plant -- only worth a word if no other map got trees either.
+        bare = []
         for map_obj in maps:
             problem = self._tree_problem(map_obj, companions)
             if problem:
                 messages.append({"level": "WARNING", "text": problem})
+                continue
+            if not (added_by_map.get(map_obj.name) or ()) and not has_forest(map_obj, companions):
+                bare.append(map_obj)
                 continue
             thin = thin or size_m * ground_mm_per_meter(map_obj) < TREE_MIN_PRINT_MM
             skip = {str(k) for k in (skip_by_map.get(map_obj.name) or [])}
@@ -3035,6 +3044,8 @@ class PostProcessSession:
                                    added=added_by_map.get(map_obj.name) or ())
         if planted:
             messages.append({"level": "INFO", "text": _rpt("Planted {count} trees.").format(count=planted)})
+        elif bare:
+            messages.extend({"level": "WARNING", "text": _no_forest_text(m)} for m in bare)
         if thin:
             messages.append({"level": "WARNING", "text": _rpt("Trees may be too thin for printing")})
         return planted > 0
@@ -3063,7 +3074,7 @@ class PostProcessSession:
         key = map_obj.name
         cached = self._tree_probes.get(key)
         if cached is None:
-            forest = forest_source(map_obj, companions)
+            forest = tree_source(map_obj, companions)
             cached = (forest, _SurfaceProbe(map_obj, companions, forest, context.evaluated_depsgraph_get()))
             self._tree_probes[key] = cached
         return cached
@@ -3076,7 +3087,7 @@ class PostProcessSession:
 
     @staticmethod
     def _snow_params(params):
-        """The snow settings: the page's seven, clamped, plus the fixed rest
+        """The snow settings: the page's eight, clamped, plus the fixed rest
         (utils/snow.py explains what each does)."""
         from .utils import snow
         def number(key, default, low, high):
@@ -3094,13 +3105,13 @@ class PostProcessSession:
             # On the page.
             "coverage": number("coverage", 40.0, 0.0, 100.0),
             "snowline": number("snowline", 50.0, 0.0, 100.0),
+            "softness": number("softness", snow.THRESHOLD_SOFTNESS, 0.0, 100.0),
             "maxSlope": number("maxSlope", 45.0, 1.0, 89.0),
             "amplitude": number("patchiness", 0.3, 0.0, 1.0),
             # Patch size in mm; the noise wants its frequency.
             "scale": 1.0 / number("patchSize", 3.5, 0.2, 200.0),
             "seed": seed,
             # Fixed.
-            "softness": snow.THRESHOLD_SOFTNESS,
             "slopeSoftness": snow.SLOPE_SOFTNESS_DEG,
             "hollows": snow.HOLLOWS,
             "smoothing": None,  # automatic, from the map's resolution
@@ -3261,7 +3272,8 @@ class PostProcessSession:
                 result.append(entry)
                 continue
             forest, probe = self._tree_probe(context, map_obj, companions)
-            trees = place_trees(map_obj, probe, size_m, spacing_m, shape, entry["messages"], seed=seed)
+            trees = [] if forest["kind"] == "none" else place_trees(
+                map_obj, probe, size_m, spacing_m, shape, entry["messages"], seed=seed)
             added = added_by_map.get(map_obj.name) or ()
             if added:
                 hand, entry["rejected"] = hand_placed_trees(map_obj, probe, size_m, shape, added, seed=seed)
@@ -3663,13 +3675,29 @@ def trees_ineligible_reason(map_obj, companions):
     recess = trees_recess_reason(map_obj)
     if recess:
         return recess
+    return None
+
+
+def has_forest(map_obj, companions):
+    """Whether *map_obj* has forest for Trees to spread over. Without it,
+    only trees placed by hand on the page go on it."""
     try:
-        if forest_source(map_obj, companions, check_only=True) is None:
-            return _rpt("No forest on this map")
+        return forest_source(map_obj, companions, check_only=True) is not None
     except (ReferenceError, RuntimeError) as exc:
         print(f"[TP3D post-process] forest check failed for {map_obj.name}: {exc}")
-        return _rpt("No forest on this map")
-    return None
+        return False
+
+
+def tree_source(map_obj, companions):
+    """forest_source, or for a map without forest {"kind": "none"} -- trees
+    then only go where they were placed by hand, in the scene's forest
+    color, and no ground changes color."""
+    from .utils.color_styles import material_role_colors
+
+    forest = forest_source(map_obj, companions)
+    if forest is not None:
+        return forest
+    return {"kind": "none", "rgb": tuple(int(c) for c in material_role_colors()["FOREST"])}
 
 
 def _world_triangles(objects, depsgraph):
@@ -3891,6 +3919,8 @@ class _SurfaceProbe:
                 return None
         elif not forest:
             pass
+        elif kind == "none":
+            return None
         elif kind == "faces":
             if int(self.map[3][index]) not in self.forest["slots"]:
                 return None
@@ -3941,9 +3971,12 @@ def plant_trees(map_obj, companions, depsgraph, size_m, spacing_m, shape, messag
     *added* (placed by hand), and add them as one TREES part, leaving out
     the trees whose tree_key is in *skip*; the forest ground takes the
     map's base color. Returns the number of trees planted."""
-    forest = forest_source(map_obj, companions)
+    forest = tree_source(map_obj, companions)
+    if forest["kind"] == "none" and not added:
+        return 0  # _apply_trees says so if nothing was planted anywhere
     probe = _SurfaceProbe(map_obj, companions, forest, depsgraph)
-    trees = place_trees(map_obj, probe, size_m, spacing_m, shape, messages, seed=seed)
+    trees = [] if forest["kind"] == "none" else place_trees(
+        map_obj, probe, size_m, spacing_m, shape, messages, seed=seed)
     if added:
         hand, rejected = hand_placed_trees(map_obj, probe, size_m, shape, added, seed=seed)
         trees += hand
@@ -3972,7 +4005,7 @@ def forest_hex(forest):
     """Hex sRGB the trees print in (the page's preview color)."""
     from .utils.color_styles import srgb_to_hex
 
-    rgb = forest["rgb"] if forest["kind"] == "texture" else _role_srgb(forest["material"])
+    rgb = forest["rgb"] if forest["kind"] in ("texture", "none") else _role_srgb(forest["material"])
     return srgb_to_hex(rgb) if rgb else None
 
 
@@ -4021,6 +4054,12 @@ class _TreeGrid:
                     if (px - x) ** 2 + (py - y) ** 2 < gap2:
                         return True
         return False
+
+
+def _no_forest_text(map_obj):
+    return _rpt(
+        "{name}: no forest -- click open ground in the preview to place trees by hand."
+    ).format(name=map_obj.name)
 
 
 def _no_room_text(map_obj, count):
@@ -4251,7 +4290,7 @@ def _tree_material(forest):
     from .utils.color import set_material_srgb
     from .utils.color_styles import MATERIAL_ROLE_PROP, srgb_to_hex
 
-    if forest["kind"] != "texture":
+    if forest["kind"] not in ("texture", "none"):
         return forest["material"]
     rgb = forest["rgb"]
     shared = bpy.data.materials.get("FOREST")
@@ -4271,6 +4310,8 @@ def _tree_material(forest):
 def _remove_forest_color(map_obj, forest, messages):
     """Give the forest's ground the map's base color -- the trees show it now."""
     kind = forest["kind"]
+    if kind == "none":
+        return  # no forest ground to recolor
     if kind == "faces":
         mesh = map_obj.data
         if forest["base_slot"] < 0:

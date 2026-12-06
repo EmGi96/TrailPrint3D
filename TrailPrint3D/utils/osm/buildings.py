@@ -26,6 +26,56 @@ _puzzle_buildings_data: tuple | None = None
 BUILDINGS_EMPTY = object()
 
 
+def _stitch_node_rings(node_lists):
+    """Join OSM way node-id lists that share end nodes into closed rings.
+
+    A multipolygon's outer (or inner) ring is often split across several
+    member ways, each only a segment of the outline. Returns the closed rings
+    (first id == last id); chains that never close are dropped, the same as
+    an unclosed building way.
+    """
+    pending = [list(n) for n in node_lists if len(n) >= 2]
+    rings = []
+    while pending:
+        current = pending.pop(0)
+        changed = True
+        while current[0] != current[-1] and changed:
+            changed = False
+            for i, seg in enumerate(pending):
+                if current[-1] == seg[0]:
+                    current.extend(seg[1:])
+                elif current[-1] == seg[-1]:
+                    current.extend(reversed(seg[:-1]))
+                elif current[0] == seg[-1]:
+                    current[:0] = seg[:-1]
+                elif current[0] == seg[0]:
+                    current[:0] = list(reversed(seg[1:]))
+                else:
+                    continue
+                pending.pop(i)
+                changed = True
+                break
+        if len(current) >= 4 and current[0] == current[-1]:
+            rings.append(current)
+    return rings
+
+
+def _uncovered_by_parts(base_poly, part_polys, sliver):
+    """The area of a building outline its building:part footprints leave
+    uncovered, or None if the parts cover it. Strips are first eroded then
+    dilated by *sliver*, so the seams left where parts tile the outline
+    exactly (or nearly) vanish instead of becoming hairline walls."""
+    rest = g2d.subtract(base_poly, g2d.union(part_polys))
+    if rest is None or rest.is_empty:
+        return None
+    if sliver > 0:
+        rest = rest.buffer(-sliver, join_style="mitre").buffer(sliver, join_style="mitre")
+    rest = g2d.validate(rest)
+    if rest is None or rest.is_empty:
+        return None
+    return rest
+
+
 def _fill_missed_cells(grid, z_floor):
     """Fill NaN cells of *grid* in place by growing the hit cells outward one
     ring per pass, each missed cell taking the mean of its already-filled
@@ -602,7 +652,14 @@ def buildings_geometry_for_polygon(piece_polygon, buildings_data):
     return b_verts, b_faces
 
 
-def create_buildings(gen: GenerationContext, default_height=10, scaleHor=1.0, prefetched_tiles=None):
+def create_buildings(
+    gen: GenerationContext, default_height=10, scaleHor=1.0, prefetched_tiles=None,
+    surface_obj=None,
+):
+    """Build every OSM building in the map area as one mesh, each footprint
+    draped onto the terrain. *surface_obj*, if given, is sampled for that
+    terrain height instead of the map -- Multi Extruder Mode passes a copy
+    with its water already lowered (terrain.water_lowered_surface)."""
 
     # Mercator scale used by convert_to_blender_coordinates (it reads sScaleHor
     # from the scene). Read once so the vectorized node conversion matches.
@@ -632,11 +689,12 @@ def create_buildings(gen: GenerationContext, default_height=10, scaleHor=1.0, pr
     # Build BVH once from the terrain, then bake a terrain heightmap grid so the
     # per-vertex drape is a vectorized numpy lookup instead of ~200k one-by-one
     # BVH raycasts (which were the ~30s cost).
+    _surface = surface_obj if surface_obj is not None else map
     depsgraph = bpy.context.evaluated_depsgraph_get()
-    eval_terrain = map.evaluated_get(depsgraph)
+    eval_terrain = _surface.evaluated_get(depsgraph)
     bm_terrain = bmesh.new()
     bm_terrain.from_mesh(eval_terrain.to_mesh())
-    bm_terrain.transform(map.matrix_world)
+    bm_terrain.transform(_surface.matrix_world)
     terrain_bvh = BVHTree.FromBMesh(bm_terrain)
     bm_terrain.free()
 
@@ -855,22 +913,36 @@ def create_buildings(gen: GenerationContext, default_height=10, scaleHor=1.0, pr
             if _ov.active and i % max(1, _tile_total // 20) == 0:
                 _elem_frac = ((_cntr - 1) + i / _tile_total) / _maxcntr
                 _ov.set_fetch_progress("buildings", 0.15 + 0.60 * _elem_frac)
+            relation_rings = None
             if element["type"] == "relation":
-                # Find the outer member way and use its nodes as the footprint
-                outer_way = None
+                # Stitch every outer member way into closed rings (an outline
+                # is often split across several ways -- taking just the first
+                # one left an open fragment and the building vanished), and
+                # every inner way into the courtyard holes. An empty role is
+                # treated as outer, per the multipolygon convention.
+                outer_nodes, inner_nodes = [], []
+                first_way = None
                 for member in element.get("members", []):
-                    if (
-                        member.get("type") == "way"
-                        and member.get("role") == "outer"
-                    ):
-                        outer_way = ways_by_id.get(member["ref"])
-                        if outer_way:
-                            break
-                if outer_way is None:
+                    if member.get("type") != "way":
+                        continue
+                    way = ways_by_id.get(member["ref"])
+                    if way is None:
+                        continue
+                    if member.get("role") == "inner":
+                        inner_nodes.append(way.get("nodes", []))
+                    elif member.get("role", "") in ("outer", ""):
+                        outer_nodes.append(way.get("nodes", []))
+                        if first_way is None:
+                            first_way = way
+                if first_way is None:
                     continue
-                # Treat the relation like the outer way but use relation tags if present
-                node_ids = outer_way.get("nodes", [])
-                tags = element.get("tags") or outer_way.get("tags", {})
+                relation_rings = (
+                    _stitch_node_rings(outer_nodes),
+                    _stitch_node_rings(inner_nodes),
+                )
+                node_ids = ()
+                # Use the relation's tags, falling back to the outer way's.
+                tags = element.get("tags") or first_way.get("tags", {})
             elif element["type"] == "way":
                 node_ids = element.get("nodes", [])
                 tags = element.get("tags", {})
@@ -889,13 +961,22 @@ def create_buildings(gen: GenerationContext, default_height=10, scaleHor=1.0, pr
             if not is_part and "building" not in tags:
                 continue
 
-            # build 2D footprint coords from cached node_xy
-            footprint = []
-            for nid in node_ids:
-                if nid in node_xy:
-                    x, y, nlat, nlon = node_xy[nid]
-                    footprint.append((x, y))
-            if len(footprint) < 3:
+            def ring_xy(ids):
+                """2D footprint coords of a node-id ring from cached node_xy."""
+                return [node_xy[nid][:2] for nid in ids if nid in node_xy]
+
+            if relation_rings is None:
+                footprint = ring_xy(node_ids)
+                if len(footprint) < 3:
+                    continue
+                poly = g2d.xy_ring_to_polygon(footprint)
+            else:
+                outer_rings, inner_rings = relation_rings
+                poly = g2d.union(g2d.xy_ring_to_polygon(ring_xy(r)) for r in outer_rings)
+                holes = g2d.union(g2d.xy_ring_to_polygon(ring_xy(r)) for r in inner_rings)
+                if poly is not None and holes is not None:
+                    poly = g2d.validate(g2d.subtract(poly, holes))
+            if poly is None or poly.is_empty:
                 continue
 
             # An explicit height tag is real surveyed/modeled data and always
@@ -959,9 +1040,6 @@ def create_buildings(gen: GenerationContext, default_height=10, scaleHor=1.0, pr
             # Validate the footprint and clip it to the map shape in 2D.
             # validate() repairs self-touching OSM outlines; the clip keeps
             # buildings from spilling past the map edge.
-            poly = g2d.xy_ring_to_polygon(footprint)
-            if poly is None:
-                continue
             if map_fp is not None:
                 poly = g2d.validate(poly.intersection(map_fp))
             if poly is None or poly.is_empty:
@@ -999,17 +1077,37 @@ def create_buildings(gen: GenerationContext, default_height=10, scaleHor=1.0, pr
             part_polys = [p["poly"] for p in parts]
             part_reps = [p.representative_point() for p in part_polys]
             tree = STRtree(part_reps)
+            # Parts are often mapped for only some of a building (e.g.
+            # Dresden's Residenzschloss: 16 towers/wings covering ~13% of
+            # it), so a base with parts still renders whatever its parts
+            # leave uncovered -- flat-roofed, since its own roof shape was
+            # modelled for the whole outline. The erode/dilate drops the
+            # thin slivers left along part edges when parts DO tile the
+            # outline, anything narrower than the min printable size.
+            _sliver = math.sqrt(min_area) / 2.0
+            remainders = []
             for b in bases:
                 # predicate kwarg is broken in Blender's Shapely build --
                 # bbox-only query then filter manually (see terrain.py).
-                b["has_parts"] = any(
-                    b["poly"].contains(part_reps[int(idx)])
+                inside = [
+                    part_polys[int(idx)]
                     for idx in tree.query(b["poly"])
+                    if b["poly"].contains(part_reps[int(idx)])
+                ]
+                b["has_parts"] = bool(inside)
+                rest = _uncovered_by_parts(b["poly"], inside, _sliver) if inside else None
+                if rest is None:
+                    continue
+                remainders.append(
+                    {**b, "poly": rest, "roof_shape": None, "has_parts": False}
                 )
         else:
+            remainders = []
             for b in bases:
                 b["has_parts"] = False
-        render_entries = parts + [b for b in bases if not b["has_parts"]]
+        render_entries = (
+            parts + [b for b in bases if not b["has_parts"]] + remainders
+        )
 
         if _ov.active:
             _ov.update(

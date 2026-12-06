@@ -988,6 +988,134 @@ def test_stitch_fragments_form_closed_ring():
     assert len(open_chains) == 0
 
 
+def test_building_relation_outer_split_across_ways():
+    """A building multipolygon whose outer ring is split over three member
+    ways (in any order/direction) must stitch into one closed ring; it used to
+    take only the first outer way and drop the building."""
+    from TrailPrint3D.utils.osm.buildings import _stitch_node_rings
+    a = [1, 2, 3]
+    b = [5, 4, 3]       # reversed relative to a
+    c = [5, 6, 1]
+    rings = _stitch_node_rings([a, c, b])
+    assert len(rings) == 1, f"Expected 1 ring, got {rings}"
+    ring = rings[0]
+    assert ring[0] == ring[-1] and sorted(set(ring)) == [1, 2, 3, 4, 5, 6], ring
+
+
+def test_building_relation_closed_and_open_rings():
+    """Already-closed member ways stay separate rings; a chain that never
+    closes is dropped instead of becoming a sliver footprint."""
+    from TrailPrint3D.utils.osm.buildings import _stitch_node_rings
+    outer = [1, 2, 3, 4, 1]
+    inner = [10, 11, 12, 10]
+    dangling = [20, 21, 22]
+    rings = _stitch_node_rings([outer, inner, dangling])
+    assert rings == [outer, inner], rings
+
+
+def test_building_parts_partial_coverage_keeps_rest():
+    """A courtyard building with building:parts on only some of it (Dresden's
+    Residenzschloss: ~13% covered) must keep the uncovered rest -- the whole
+    outline used to be dropped as soon as any part sat inside it."""
+    from shapely.geometry import Polygon, box
+    from TrailPrint3D.utils.osm.buildings import _uncovered_by_parts
+    base = Polygon([(0, 0), (100, 0), (100, 60), (0, 60)], [[(30, 20), (70, 20), (70, 40), (30, 40)]])
+    towers = [box(0, 0, 10, 10), box(90, 50, 100, 60)]
+    rest = _uncovered_by_parts(base, towers, 0.5)
+    assert rest is not None, "uncovered remainder was dropped"
+    expected = base.area - 200
+    assert abs(rest.area - expected) < 1.0, f"remainder area {rest.area}, expected {expected}"
+    assert not rest.contains(box(40, 25, 60, 35)), "courtyard hole was filled"
+
+
+def test_building_parts_full_coverage_leaves_nothing():
+    """Parts that tile the outline (with a hairline gap from rounding) leave
+    no remainder, so no sliver wall is extruded between them."""
+    from shapely.geometry import box
+    from TrailPrint3D.utils.osm.buildings import _uncovered_by_parts
+    base = box(0, 0, 100, 50)
+    parts = [box(0, 0, 49.99, 50), box(50, 0, 100, 50)]
+    assert _uncovered_by_parts(base, parts, 0.5) is None
+
+
+def _water_surface_fixture(flatten, insert):
+    """A 20x20mm sloped terrain grid (z = 5 + x/10) with a water slab over
+    its x > 10 half, and the stubbed scene settings water_lowered_surface reads."""
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    import TrailPrint3D.utils.terrain as terrain_mod
+
+    bpy.ops.mesh.primitive_grid_add(x_subdivisions=21, y_subdivisions=21, size=20, location=(10, 10, 0))
+    terrain = bpy.context.active_object
+    for v in terrain.data.vertices:
+        v.co.z = 5.0 + (v.co.x + 10.0) / 10.0
+    # A loose vertex standing in for the map's base, so the 0.4mm floor
+    # clamp sits far below the water like on a real map.
+    terrain.data.vertices.add(1)
+    terrain.data.vertices[-1].co = (-10.0, -10.0, 0.0)
+    terrain.data.update()
+    bpy.ops.mesh.primitive_cube_add(size=1, location=(15.5, 10, 6))
+    water = bpy.context.active_object
+    water.scale = (9.0, 20.0, 1.0)
+    bpy.ops.object.transform_apply(scale=True)
+    tp3d = SimpleNamespace(col_wFlattenTop=flatten, col_wInsert=insert, minThickness=3.0)
+    fake_bpy = SimpleNamespace(
+        context=SimpleNamespace(scene=SimpleNamespace(tp3d=tp3d), collection=bpy.context.collection),
+        data=bpy.data,
+    )
+    return terrain, water, patch.object(terrain_mod, "bpy", fake_bpy)
+
+
+def test_water_lowered_surface_sinks_only_water():
+    """Multi Extruder: buildings/roads sample a map copy whose water is sunk
+    by the Insert (they floated at the old water level); land is untouched
+    and the real map is never modified."""
+    from TrailPrint3D.utils.terrain import water_lowered_surface
+
+    terrain, water, stub = _water_surface_fixture(False, 1.5)
+    before = [v.co.z for v in terrain.data.vertices]
+    with stub:
+        surface = water_lowered_surface(terrain, water)
+    try:
+        assert surface is not None, "no surface built"
+        assert [v.co.z for v in terrain.data.vertices] == before, "map was modified"
+        for v, z0 in zip(surface.data.vertices, before):
+            x = v.co.x + 10.0
+            if x > 12.5:
+                assert abs(v.co.z - (z0 - 1.5)) < 1e-4, f"water vert at x={x} not sunk: {v.co.z} vs {z0}"
+            elif x < 9.5:
+                assert abs(v.co.z - z0) < 1e-4, f"land vert at x={x} moved: {v.co.z} vs {z0}"
+    finally:
+        for o in (surface, terrain, water):
+            if o is not None:
+                bpy.data.objects.remove(o, do_unlink=True)
+
+
+def test_water_lowered_surface_flattens_and_noop():
+    """With Flatten Water Surface the water is one level (median - Insert);
+    with neither setting there is nothing to lower and no copy is made."""
+    from TrailPrint3D.utils.terrain import water_lowered_surface
+
+    terrain, water, stub = _water_surface_fixture(True, 1.0)
+    with stub:
+        surface = water_lowered_surface(terrain, water)
+    try:
+        assert surface is not None
+        water_z = {round(v.co.z, 4) for v in surface.data.vertices if v.co.x + 10.0 > 12.5}
+        assert len(water_z) == 1, f"water not flat: {sorted(water_z)[:5]}"
+    finally:
+        for o in (surface, terrain, water):
+            if o is not None:
+                bpy.data.objects.remove(o, do_unlink=True)
+
+    terrain, water, stub = _water_surface_fixture(False, 0.0)
+    with stub:
+        assert water_lowered_surface(terrain, water) is None
+    for o in (terrain, water):
+        bpy.data.objects.remove(o, do_unlink=True)
+
+
 def test_close_chain_with_bbox_returns_polygon():
     """An open chain crossing two sides of the bbox must produce a closed polygon."""
     from TrailPrint3D.utils.terrain import _close_chain_with_bbox
@@ -1433,6 +1561,12 @@ if __name__ == "__main__":
     _run("coastline stitch: three sequential fragments → one",    test_stitch_three_fragments_chain)
     _run("coastline stitch: disjoint chains stay separate",       test_stitch_disjoint_chains_stay_separate)
     _run("coastline stitch: two halves form closed ring",         test_stitch_fragments_form_closed_ring)
+    _run("building relation: outer split over ways stitches", test_building_relation_outer_split_across_ways)
+    _run("building relation: closed rings kept, open dropped", test_building_relation_closed_and_open_rings)
+    _run("building parts: partial coverage keeps the rest",   test_building_parts_partial_coverage_keeps_rest)
+    _run("building parts: full coverage leaves no sliver",    test_building_parts_full_coverage_leaves_nothing)
+    _run("multi extruder water surface: sinks only water",   test_water_lowered_surface_sinks_only_water)
+    _run("multi extruder water surface: flatten + no-op",    test_water_lowered_surface_flattens_and_noop)
     _run("coastline bbox close: returns valid polygon",           test_close_chain_with_bbox_returns_polygon)
     _run("coastline faces: island probes cannot jump onto land", test_ocean_probes_do_not_jump_from_island_across_mainland)
     _run("coastline faces: narrow ocean channels stay water",    test_ocean_probes_preserve_narrow_channels)

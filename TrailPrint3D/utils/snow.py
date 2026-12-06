@@ -43,10 +43,11 @@ WALL_NORMAL_Z = 0.02
 # Grid cells for the smoothing / hollow blurs.
 MAX_GRID_CELLS = 1_500_000
 
-# Fixed settings (the page shows only coverage, snow threshold, max slope,
-# patchiness, patch size and seed):
-# width of the snow threshold's soft band, in % of the terrain height;
+# Default width of the snow threshold's soft band, in % of the terrain
+# height (the page's "Threshold softness").
 THRESHOLD_SOFTNESS = 15.0
+# Fixed settings (the page shows only coverage, snow threshold, threshold
+# softness, max slope, patchiness, patch size and seed):
 # snow thins out over this many degrees below the max slope;
 SLOPE_SOFTNESS_DEG = 10.0
 # how much more snow hollows get than exposed ridges (0..1);

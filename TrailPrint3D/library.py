@@ -296,9 +296,22 @@ def find_in_scene(scene, map_id):
     return None
 
 
+def _remove_name_clash(name):
+    """Remove the collection called *name* (with its objects) so a map
+    loaded under that name overwrites it."""
+    from .utils.scene import remove_collection_with_contents
+
+    clash = bpy.data.collections.get(name)
+    if clash is not None and clash.library is None:
+        remove_collection_with_contents(clash)
+
+
 def load_map(scene, map_id):
     """The library entry *map_id* as a collection in *scene* -- the copy
-    already there, or loaded from its file. None if there's no such entry."""
+    already there, or loaded from its file. None if there's no such entry.
+    Another collection with the entry's name is overwritten: removed with
+    its contents first, so the loaded map (and its objects) keep their names
+    instead of getting a ".001"."""
     if not valid_id(map_id):
         return None
     existing = find_in_scene(scene, map_id)
@@ -309,10 +322,15 @@ def load_map(scene, map_id):
     if not os.path.isfile(blend_path):
         return None
     meta = _read_meta(meta_path) or {}
-    with bpy.data.libraries.load(blend_path, link=False) as (data_from, data_to):
+    with bpy.data.libraries.load(blend_path, link=True) as (data_from, _data_to):
         names = list(data_from.collections)
-        wanted = meta.get("collection")
-        data_to.collections = [wanted] if wanted in names else names[:1]
+    wanted = meta.get("collection")
+    wanted = wanted if wanted in names else (names[0] if names else None)
+    if wanted is None:
+        return None
+    _remove_name_clash(meta.get("name") or wanted)
+    with bpy.data.libraries.load(blend_path, link=False) as (data_from, data_to):
+        data_to.collections = [wanted]
     loaded = [c for c in data_to.collections if c is not None]
     if not loaded:
         return None

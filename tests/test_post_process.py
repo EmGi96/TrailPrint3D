@@ -1840,6 +1840,40 @@ def _check_library(library, scene_utils, _LIBRARY, np, _time):
     assert not library.valid_id("../escape")
 
 
+def test_opening_a_saved_map_overwrites_a_collection_of_the_same_name():
+    """Opening a map from My Maps while another collection already has its
+    name replaces that collection (and its objects) -- the map comes in
+    under its own names, not as "Name.001" next to the old one."""
+    from TrailPrint3D import library
+    from TrailPrint3D.utils import scene as scene_utils
+
+    folder = os.path.join(_TMP.name, "library_clash")
+    prefs = bpy.context.preferences.addons["TrailPrint3D"].preferences
+    prefs.library_folder = folder
+    try:
+        with scene_utils.generation_collection(bpy.context, "map", "Map") as gen:
+            _terrain_map("ClashMap")
+        col = gen.collection
+        col.name = "Clash Map"
+        map_id = library.save_collection(col)
+        for obj in list(col.all_objects):
+            bpy.data.objects.remove(obj, do_unlink=True)
+        bpy.data.collections.remove(col)
+
+        other = bpy.data.collections.new("Clash Map")   # not a generation's
+        bpy.context.scene.collection.children.link(other)
+        stale = bpy.data.objects.new("ClashMap", bpy.data.meshes.new("ClashStale"))
+        other.objects.link(stale)
+
+        loaded = library.load_map(bpy.context.scene, map_id)
+        assert loaded is not None and loaded.name == "Clash Map", loaded and loaded.name
+        assert loaded[library.LIBRARY_ID_PROP] == map_id
+        assert [o.name for o in loaded.objects] == ["ClashMap"], [o.name for o in loaded.objects]
+        assert "ClashStale" not in bpy.data.meshes and "Clash Map.001" not in bpy.data.collections
+    finally:
+        prefs.library_folder = _LIBRARY
+
+
 def test_new_generation_clears_the_previous_ones():
     """A new generation takes the earlier ones out of the scene -- the saved
     ones come back from My Maps, unsaved ones are gone. Maps that aren't a
@@ -2483,12 +2517,35 @@ def test_trees_planted_with_thin_crown_warning():
     assert "Planted " in _messages_text(result)
 
 
-def test_trees_refused_without_forest():
+def test_trees_without_forest_only_placed_by_hand():
     m = _terrain_map("NoForest")
     m["Horizontal Scale"] = 1000.0
     m["latitude"] = 0.0
-    reason = _session([m]).info(bpy.context)["maps"][0]["treesReason"]
-    assert reason == "No forest on this map", reason
+    session = _session([m])
+    info = session.info(bpy.context)["maps"][0]
+    assert info["treesReason"] is None, info["treesReason"]
+    assert info["treesNoForest"] is True
+
+    # Nothing spread over the map, and Apply without a click plants nothing.
+    params = {"size": 8, "spacing": 12, "shape": "pine"}
+    preview = session.handle(bpy.context, {"kind": "preview", "action": "trees", "params": params})["preview"]
+    assert preview["trees"][0]["count"] == 0, preview["trees"][0]
+    result = session.handle(bpy.context, {"kind": "apply", "action": "trees", "params": params})
+    assert "no forest" in _messages_text(result), _messages_text(result)
+    m = bpy.context.scene.objects["NoForest"]  # a failed Apply restores the scene
+    assert not _trees_of(m)
+
+    # A tree placed by hand goes on, in the forest color, the ground untouched.
+    params["add"] = {m.name: [[20.0, 10.0]]}
+    preview = session.handle(bpy.context, {"kind": "preview", "action": "trees", "params": params})["preview"]
+    entry = preview["trees"][0]
+    assert entry["count"] == 1 and entry["color"], entry
+    result = session.handle(bpy.context, {"kind": "apply", "action": "trees", "params": params})
+    assert "Planted 1 trees." in _messages_text(result), _messages_text(result)
+    tree = _trees_of(m)[0]
+    assert tree.data.materials[0].name.startswith("FOREST"), tree.data.materials[0].name
+    assert all(p.material_index == 0 for p in m.data.polygons)
+    assert m.get("Trees") is True
 
 
 def test_trees_on_textured_forest_replace_its_pixels():
@@ -2767,13 +2824,19 @@ def test_snow_page_settings_and_fixed_rest():
     from TrailPrint3D.utils import snow
 
     p = post_process.PostProcessSession._snow_params(
-        {"coverage": 30, "snowline": 60, "maxSlope": 40, "patchiness": 0.5, "patchSize": 4, "seed": 3,
+        {"coverage": 30, "snowline": 60, "softness": 25, "maxSlope": 40, "patchiness": 0.5, "patchSize": 4,
+         "seed": 3,
          # Gone from the page: ignored if an old page still sends them.
-         "softness": 99, "hollows": 1, "smoothing": 40, "minPatch": 20, "thickness": 5})
-    assert (p["coverage"], p["snowline"], p["maxSlope"], p["amplitude"], p["seed"]) == (30, 60, 40, 0.5, 3)
+         "hollows": 1, "smoothing": 40, "minPatch": 20, "thickness": 5})
+    assert (p["coverage"], p["snowline"], p["softness"], p["maxSlope"], p["amplitude"], p["seed"]) == (
+        30, 60, 25, 40, 0.5, 3)
     assert abs(p["scale"] - 0.25) < 1e-12  # 4 mm patches
-    assert (p["softness"], p["slopeSoftness"], p["hollows"], p["minPatch"]) == (
-        snow.THRESHOLD_SOFTNESS, snow.SLOPE_SOFTNESS_DEG, snow.HOLLOWS, snow.MIN_PATCH_MM)
+    assert (p["slopeSoftness"], p["hollows"], p["minPatch"]) == (
+        snow.SLOPE_SOFTNESS_DEG, snow.HOLLOWS, snow.MIN_PATCH_MM)
+    # Threshold softness: clamped to 0-100, the old fixed band when not sent.
+    assert post_process.PostProcessSession._snow_params({"softness": 250})["softness"] == 100
+    assert post_process.PostProcessSession._snow_params({"softness": -5})["softness"] == 0
+    assert post_process.PostProcessSession._snow_params({})["softness"] == snow.THRESHOLD_SOFTNESS
     assert p["smoothing"] is None and "thickness" not in p
     # Automatic smoothing: 4 of the map's triangles wide (100 mm / 24 grid
     # = 4.2 mm each), capped at 10 mm.

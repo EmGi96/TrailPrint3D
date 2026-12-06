@@ -83,6 +83,7 @@ _TEST_FILES = [
     "test_online_access.py",
     "test_map_scale_ratio.py",
     "test_export_folder.py",
+    "test_paint_palette_export.py",
     "test_extruded_trail.py",
     "test_generation_snapshot.py",
     "test_geo_elevation.py",

@@ -547,7 +547,7 @@ __COMMON_CSS__
                     <span class="tool-title">Trees</span><span class="tool-badge" id="badge_trees"></span>
                 </button>
                 <div class="tool-body">
-                    <p class="tool-intro">Spreads miniature trees evenly over the forest, at their real size for the map's scale, printed in the forest color. Click open ground in the preview to add a tree by hand, or a tree to switch it off. Only for maps at 1:50,000 or closer — on anything smaller they'd be too tiny to print. On smaller-scale maps, widen the crowns so the trees are thick enough to print.</p>
+                    <p class="tool-intro">Spreads miniature trees evenly over the forest, at their real size for the map's scale, printed in the forest color. Click open ground in the preview to add a tree by hand, or a tree to switch it off — on maps without forest, that's how trees go on. Only for maps at 1:50,000 or closer — on anything smaller they'd be too tiny to print. On smaller-scale maps, widen the crowns so the trees are thick enough to print.</p>
                     <div class="field-row"><span>Shape</span>
                         <div class="seg" id="tr_shape">
                             <button type="button" class="element-mode-btn" data-shape="pine" title="Conifers: pointed cones">Pine</button>
@@ -585,6 +585,7 @@ __COMMON_CSS__
                     <p class="tool-intro">Snow settles where it would in nature — higher up, on gentler ground, more in hollows — broken into patches. It's painted onto the map in white — water, roads, buildings and the trail stay as they are.</p>
                     <div class="field-row"><label for="sn_coverage" title="How much of the ground that can hold snow (above the snow threshold, not too steep) gets it">Coverage (%)</label><input type="number" id="sn_coverage" min="0" max="100" step="1" value="40"></div>
                     <div class="field-row"><label for="sn_snowline" title="Where snow starts, in % of the terrain height (like Color by Height). A blue plane shows the height while you change it">Snow threshold (%)</label><input type="number" id="sn_snowline" min="0" max="100" step="1" value="50"></div>
+                    <div class="field-row"><label for="sn_softness" title="How gradually snow fades in around the threshold, in % of the terrain height: 0 = a hard line, larger = a wider band where snow thins out below and thickens above. The band's edges show as faint outlines around the blue plane">Threshold softness (%)</label><input type="number" id="sn_softness" min="0" max="100" step="1" value="15"></div>
                     <div class="field-row"><label for="sn_maxSlope" title="Snow never lies on ground steeper than this">Max slope (°)</label><input type="number" id="sn_maxSlope" min="1" max="89" step="1" value="45"></div>
                     <div class="field-row"><label for="sn_patchiness" title="How much the snow breaks up into patches: 0 = one even blanket">Patchiness</label><input type="number" id="sn_patchiness" min="0" max="1" step="0.05" value="0.3"></div>
                     <div class="field-row"><label for="sn_patchSize" title="About how big the patches are: small = speckles, large = broad snowfields">Patch size (mm)</label><input type="number" id="sn_patchSize" min="0.2" max="200" step="0.1" value="3.5"></div>
@@ -3423,6 +3424,7 @@ __COMMON_CSS__
                     });
                 });
                 updateTreeCount();
+                if (noRoom) updateTreesUI();
                 if (noRoom) setStatus('No room for a tree there — it would stand on a road, a building, a cliff or off the map.', 'warn');
             });
         }
@@ -3488,6 +3490,7 @@ __COMMON_CSS__
             if (num('tr_size', 8) * m.groundMmPerMeter < TREE_MIN_PRINT_MM) return false;
             (trAdded[map] = trAdded[map] || []).push([hit.point.x, -hit.point.z]);
             showPendingTree(m, hit.point.x, -hit.point.z, hit.point.y);
+            updateTreesUI();
             requestTreePreview();
             return true;
         }
@@ -3535,7 +3538,7 @@ __COMMON_CSS__
             $('tr_allOn').hidden = !off;
         }
         $('tr_allOn').addEventListener('click', clearTreeChoices);
-        $('tr_noneAdded').addEventListener('click', function() { trAdded = {}; requestTreePreview(); });
+        $('tr_noneAdded').addEventListener('click', function() { trAdded = {}; updateTreesUI(); requestTreePreview(); });
         function fmtMm(v) { return v >= 10 ? v.toFixed(0) : v >= 1 ? v.toFixed(1) : v.toFixed(2); }
         function updateTreesUI() {
             const list = $('tr_list');
@@ -3562,6 +3565,11 @@ __COMMON_CSS__
                 if (!tileEnabled(m.name)) { b.textContent = 'switched off'; li.className = 'done'; }
                 else if (m.trees) { b.textContent = 'has trees'; li.className = 'done'; }
                 else if (m.treesReason) { b.textContent = m.treesReason; }
+                else if (m.treesNoForest && !(trAdded[m.name] || []).length) {
+                    // No forest to spread trees over: only clicks plant them.
+                    b.textContent = 'no forest — click the map to place trees';
+                    ratios.push(m.groundMmPerMeter);
+                }
                 else {
                     const mayBeThin = size * m.groundMmPerMeter < TREE_MIN_PRINT_MM;
                     b.textContent = mayBeThin ? 'may be too thin' : 'will get trees';
@@ -3593,10 +3601,8 @@ __COMMON_CSS__
         // Live preview like the trees: Blender scores the terrain and picks
         // the snow (utils/snow.py), the page draws its top in white.
         // Nothing changes until Apply.
-        const SNOW_FIELDS = ['coverage', 'snowline', 'maxSlope', 'patchiness', 'patchSize', 'seed'];
-        const SNOW_DEFAULTS = { coverage: 40, snowline: 50, maxSlope: 45, patchiness: 0.3, patchSize: 3.5, seed: 0 };
-        // The snow threshold's soft band, fixed (utils/snow.THRESHOLD_SOFTNESS).
-        const SNOW_THRESHOLD_SOFTNESS = 15;
+        const SNOW_FIELDS = ['coverage', 'snowline', 'softness', 'maxSlope', 'patchiness', 'patchSize', 'seed'];
+        const SNOW_DEFAULTS = { coverage: 40, snowline: 50, softness: 15, maxSlope: 45, patchiness: 0.3, patchSize: 3.5, seed: 0 };
         let snowTimer = null;
         function scheduleSnowPreview() {
             clearTimeout(snowTimer);
@@ -3606,7 +3612,7 @@ __COMMON_CSS__
             onNumber($('sn_' + k), function() { scheduleSnowPreview(); saveState(); });
         });
 
-        // While the snow threshold changes: a blue plane
+        // While the snow threshold or its softness changes: a blue plane
         // over each map at that height -- Color by Height's 0-100 % range,
         // the same one the snow uses -- with the soft band's edges as faint
         // outlines. Fades out a moment after the last change.
@@ -3623,7 +3629,7 @@ __COMMON_CSS__
             clearTimeout(thresholdTimer);
             if (openTool !== 'snow') return;
             const pct = num('sn_snowline', SNOW_DEFAULTS.snowline);
-            const soft = SNOW_THRESHOLD_SOFTNESS;
+            const soft = Math.min(100, Math.max(0, num('sn_softness', SNOW_DEFAULTS.softness)));
             enabledMaps().forEach(function(m) {
                 if (!m.colorRange) return;
                 const low = m.colorRange[0], high = m.colorRange[1];
@@ -3651,6 +3657,7 @@ __COMMON_CSS__
             thresholdTimer = setTimeout(clearThresholdPlane, 1500);
         }
         onNumber($('sn_snowline'), showThresholdPlane);
+        onNumber($('sn_softness'), showThresholdPlane);
         function snowParams() {
             const p = {};
             SNOW_FIELDS.forEach(function(k) { p[k] = num('sn_' + k, SNOW_DEFAULTS[k]); });

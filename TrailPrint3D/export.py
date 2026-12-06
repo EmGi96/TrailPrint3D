@@ -197,6 +197,80 @@ def _split_paint_companion_faces(duplicates):
     return new_objs
 
 
+def _read_paint_palette(mesh):
+    """The mesh's 3MF paint palette ({index: "#RRGGBB"}), or {} if unset/invalid."""
+    import ast
+
+    try:
+        palette = ast.literal_eval(mesh.get("3mf_paint_extruder_colors", "{}"))
+    except (ValueError, SyntaxError):
+        return {}
+    return palette if isinstance(palette, dict) else {}
+
+
+def _unify_paint_palettes(duplicates):
+    """Give every paint-textured export duplicate one shared palette.
+
+    Each textured map stores its own palette, built from only the colours
+    present on it -- a multi-tile tile without rock, say, has forest one slot
+    lower than its neighbour. The 3MF exporter builds the file's filament list
+    from the first index it sees per colour, but segments each mesh with that
+    mesh's own indices, so tiles with a differently ordered palette print in
+    the wrong filaments. Remapping is safe: segmentation matches texture
+    pixels by colour, so only the index -> colour table (and the 1-based
+    default extruder that points into it) has to change.
+
+    For Multi Tile Generator maps the union also covers every textured tile in
+    the scene (in MultitileIndex order), so a single tile exported on its own
+    gets the same slots as the whole batch and lines up in the slicer.
+
+    Returns the shared palette, or {} if no duplicate is paint-textured.
+    """
+    paint_dups = [
+        d for d in duplicates if d.type == "MESH" and d.data and d.data.get("3mf_is_paint_texture")
+    ]
+    if not paint_dups:
+        return {}
+
+    sources = []
+    if any("MultitileIndex" in d for d in duplicates):
+        sources.extend(
+            sorted(
+                (
+                    o
+                    for o in bpy.context.scene.objects
+                    if "MultitileIndex" in o
+                    and o.get("Object type") == "MAP"
+                    and o.type == "MESH"
+                    and o.data.get("3mf_is_paint_texture")
+                ),
+                key=lambda o: (o["MultitileIndex"], o.name),
+            )
+        )
+    # Textured maps first, so the terrain's base colour keeps slot 0 (extruder 1).
+    sources.extend(sorted(paint_dups, key=lambda d: d.get("Object type") != "MAP"))
+
+    palette = {}
+    for src in sources:
+        own = _read_paint_palette(src.data)
+        for key in sorted(own):
+            hexcol = own[key]
+            if hexcol not in palette.values():
+                palette[(max(palette) + 1) if palette else 0] = hexcol
+
+    for dup in paint_dups:
+        mesh = dup.data
+        own = _read_paint_palette(mesh)
+        old_default = mesh.get("3mf_paint_default_extruder")
+        if old_default is not None:
+            hexcol = own.get(int(old_default) - 1)
+            new_key = next((k for k, v in palette.items() if v == hexcol), None)
+            if new_key is not None:
+                mesh["3mf_paint_default_extruder"] = new_key + 1
+        mesh["3mf_paint_extruder_colors"] = str(palette)
+    return palette
+
+
 def auto_export_puzzle(objects, name):
     """Auto-export a finished puzzle (pieces, holder/frame, trail decals).
 
@@ -246,17 +320,24 @@ def export_selected_to_3mf(
 
     from .utils import show_message_box
 
+    """Export the selection (with children) as one 3MF into the export
+    folder. Returns True if the file was written, False otherwise (the
+    reason is in the warnings overlay)."""
     exportPath = bpy.context.scene.tp3d.get("export_path", "")
     if not exportPath:
         exportPath = addon_preferences.get_prefs().default_export_folder
     if not exportPath:
         _progress.WarningsOverlay.add_warning(_rpt("Export folder not set"), "error")
-        return {"FINISHED"}
+        return False
+    if not os.path.isdir(bpy.path.abspath(exportPath)):
+        _progress.WarningsOverlay.add_warning(
+            _rpt("Invalid export directory: {path}").format(path=bpy.path.abspath(exportPath)), "error")
+        return False
 
     selected_objects = bpy.context.selected_objects
     if not selected_objects:
         show_message_box("No objects selected")
-        return {"FINISHED"}
+        return False
 
     # 1. Duplicate all selected objects + children (preserve hierarchy)
     all_to_export = list(selected_objects)
@@ -306,6 +387,11 @@ def export_selected_to_3mf(
         # sliding-puzzle frame) become their own companion duplicates first,
         # so the loop below colours them like a normal map's.
         _split_paint_companion_faces(duplicates)
+
+        # Every textured mesh (all tiles of a multi-tile map, puzzle pieces)
+        # must share one palette, or the slicer paints some in the wrong
+        # filaments.
+        _unify_paint_palettes(duplicates)
 
         from .props import texture_trail_active
         from .utils.texture import (
@@ -404,7 +490,11 @@ def export_selected_to_3mf(
                         _palette_dirty = True
                     tag_solid_color_for_paint_export(dup, _ccol, palette)
                 if _palette_dirty:
-                    map_dup.data["3mf_paint_extruder_colors"] = str(palette)
+                    # Every textured mesh, not just map_dup: they must all
+                    # keep sharing the one palette (see _unify_paint_palettes).
+                    for d in duplicates:
+                        if d.type == "MESH" and d.data and d.data.get("3mf_is_paint_texture"):
+                            d.data["3mf_paint_extruder_colors"] = str(palette)
 
     # ------------------------------------------------------------------
     #  New grouping logic based on tp3d.keep_positions
@@ -478,8 +568,9 @@ def export_selected_to_3mf(
     _3mf_api = get_threemf_api()
     if _3mf_api is None:
         _progress.WarningsOverlay.add_warning(_rpt("3MF Addon not installed"), "error")
-        return
+        return False
 
+    ok = False
     try:
         tp3d = bpy.context.scene.tp3d
         _is_texture_mode: bool = tp3d.tex_use_texture
@@ -516,6 +607,7 @@ def export_selected_to_3mf(
         if result.status != "FINISHED":
             print("Export Error:\n" + "\n".join(result.warnings))
             raise Exception(_("3MF export failed"))  # noqa: TRY002
+        ok = True
         if not manual:
             _progress.WarningsOverlay.add_warning(_rpt("Exported as 3mf"), "ok")
     except Exception as e:
@@ -530,7 +622,7 @@ def export_selected_to_3mf(
             col.objects.unlink(obj)
         bpy.data.objects.remove(obj)
 
-    return {"FINISHED"}
+    return ok
 
 
 def customThumbnail(objects, output_path, resolution=256):
