@@ -829,7 +829,6 @@ def _rg_build_buildings_and_roads(
                 gen,
                 gen.elevation.el_sHeight,
                 gen.runtime.sScaleHor,
-                full_depth=_roads_full_depth,
                 terrain_tris=_terrain_tris_cache,
                 prefetched_tiles=_all_prefetched.get("STREETS"),
             )

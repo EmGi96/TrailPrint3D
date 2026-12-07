@@ -82,20 +82,15 @@ class RoadConfig:
     )
 
     @classmethod
-    def from_scene(cls, tp3d, full_depth: bool = False) -> "RoadConfig":
+    def from_scene(cls, tp3d) -> "RoadConfig":
         from ...props import get_road_active  # deferred to avoid circular import at load time
 
+        # Every tier the user enabled is built, in every element mode --
+        # including Single Extruder's full-depth road piece. Dense tiers
+        # (service/footway/path/...) used to be dropped silently there, so an
+        # area with only such roads generated "0 roads" although the prefetch
+        # preview showed them.
         tier_active = {tier: get_road_active(tp3d, tier) for tier in TIER_TAGS}
-
-        if full_depth:
-            # Same reasoning as the old service/footway exclusion: pedestrian,
-            # cycle_bridle and path are similarly dense thin-line tiers that
-            # don't remesh cleanly as a standalone full-depth piece. Track is
-            # exempt -- it behaves like the sparse arterial tiers (long, few
-            # segments).
-            _too_dense_for_full_depth = {"service", "footway", "pedestrian", "cycle_bridle", "path"}
-            for t in _too_dense_for_full_depth:
-                tier_active[t] = False
 
         return cls(
             min_lat=tp3d.minLat,
@@ -871,7 +866,7 @@ def roads_geometry_for_polygon(
 
 
 def create_roads(
-    gen: GenerationContext, default_height=10.0, scaleHor=1.0, full_depth=None, terrain_tris=None,
+    gen: GenerationContext, default_height=10.0, scaleHor=1.0, terrain_tris=None,
     prefetched_tiles=None,
 ):
     """
@@ -881,8 +876,6 @@ def create_roads(
         gen: Generation context (must contain mapObject, tile bounds, etc.)
         default_height: Fallback height for extrusion if terrain data is missing.
         scaleHor: Horizontal scaling factor.
-        full_depth: If given, overrides the elementMode-derived default (affects RoadConfig
-            and the cutter's Z depth). If None, derived from gen.settings.elementMode.
         terrain_tris: Optional pre-triangulated terrain surface (see
             ``_triangulated_terrain_faces``), used to set the cutter's bottom Z exactly at
             the terrain surface's lowest point instead of the model's own bounding box.
@@ -920,9 +913,7 @@ def create_roads(
 
     # --- Configuration ---------------------------------------------------
     try:
-        if full_depth is None:
-            full_depth = roads_cut_into_map(gen.settings.elementMode)
-        config = RoadConfig.from_scene(bpy.context.scene.tp3d, full_depth=full_depth)
+        config = RoadConfig.from_scene(bpy.context.scene.tp3d)
     except Exception as e:
         raise GenerationError(_rpt("Failed to load road configuration: {error}").format(error=e))
 
