@@ -97,6 +97,7 @@ _TEST_FILES = [
     "test_osm_pipeline.py",
     "test_post_process.py",
     "test_prefetch.py",
+    "test_projection_origin.py",
     "test_satellite.py",
     "test_tile_generation.py",
     "test_updater.py",

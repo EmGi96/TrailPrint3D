@@ -133,7 +133,7 @@ def is_bbox_overlapping(obj1, obj2):
     return all(max1[i] >= min2[i] and max2[i] >= min1[i] for i in range(3))
 
 
-def fetch_coastline_ways(prefetched_tiles, scaleHor):
+def fetch_coastline_ways(prefetched_tiles, scaleHor, origin=(0.0, 0.0)):
     """Extract raw directed coastline way sequences from pre-fetched Overpass data.
 
     Returns a list of coordinate chains: each chain is a list of (x, y) tuples
@@ -146,20 +146,13 @@ def fetch_coastline_ways(prefetched_tiles, scaleHor):
     prefetched_tiles : dict  {bbox -> (data_dict, from_cache_bool)}
                        The COASTLINE entry from the prefetch result dict.
     scaleHor         : float  horizontal scale factor
+    origin           : (x, y) the scene's projection origin (geo.projection_origin)
     """
-    import math as _math
-
-    from ... import constants as _const  # type: ignore
+    from ..geo import project_xy
 
     def _ll_to_bl(lat, lon):
-        """Inline Mercator → Blender XY, elevation fixed at 0."""
-        x = _const.R * _math.radians(lon) * scaleHor
-        y = (
-            _const.R
-            * _math.log(_math.tan(_math.pi / 4 + _math.radians(lat) / 2))
-            * scaleHor
-        )
-        return (x, y)
+        """Mercator → Blender XY, elevation fixed at 0."""
+        return project_xy(lat, lon, scaleHor, origin)
 
     chains = []
     seen_way_ids = set()

@@ -1140,13 +1140,20 @@ def compute_and_store_tile_bounds(gen_or_obj):
     return world_verts, num_subdivisions, disable_cache, minLat, maxLat, minLon, maxLon
 
 
-def get_tile_elevation_ranges(obj, elevations, scale_hor):
+def get_tile_elevation_ranges(obj, elevations, scale_hor, origin_y=None):
     """Return raw and Mercator-corrected elevation ranges, both in meters.
 
     Uses bulk mesh coordinates without fetching elevations again. The corrected
     range can be scaled after the batch-wide Fixed Height factor is known.
+    *origin_y*: the projection origin's y (geo.projection_origin), None for
+    the scene's own.
     """
     import numpy as np
+
+    from .geo import (  # deferred to avoid circular import at load time
+        latitude_radians_np,
+        projection_origin,
+    )
 
     n_verts = len(obj.data.vertices)
     if n_verts == 0 or len(elevations) != n_verts:
@@ -1159,9 +1166,9 @@ def get_tile_elevation_ranges(obj, elevations, scale_hor):
     coords = coords.reshape((n_verts, 3))
     matrix_y = np.array(obj.matrix_world[1], dtype=np.float64)
     world_y = coords @ matrix_y[:3] + matrix_y[3]
-    lat_rad = 2.0 * np.arctan(
-        np.exp(world_y / (const.R * scale_hor))
-    ) - np.pi / 2.0
+    if origin_y is None:
+        origin_y = projection_origin()[1]
+    lat_rad = latitude_radians_np(world_y, scale_hor, origin_y)
     values = np.asarray(elevations, dtype=np.float64)
     corrected = values / np.cos(lat_rad)
     return (

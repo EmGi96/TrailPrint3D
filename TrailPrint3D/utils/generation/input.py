@@ -429,7 +429,13 @@ def _rg_calculate_horizontal_scale(gen: GenerationContext):
 
 
 def _rg_convert_then_center_coordinates(gen: GenerationContext):
-    from ..geo import convert_to_blender_coordinates_batch
+    from ..geo import convert_to_blender_coordinates_batch, ensure_projection_origin
+
+    # Centre a scene's first map on the world origin (geo.py, "Projection
+    # origin") -- before any coordinate below is projected.
+    lats = [c[0] for c in gen.runtime.pathCoordinates]
+    lons = [c[1] for c in gen.runtime.pathCoordinates]
+    ensure_projection_origin(min(lats), min(lons), max(lats), max(lons))
 
     blender_coords = convert_to_blender_coordinates_batch(gen.runtime.pathCoordinates)
     if "separate_paths" in gen.settings.flags or len(gen.runtime.pathSegs or []) > 1:

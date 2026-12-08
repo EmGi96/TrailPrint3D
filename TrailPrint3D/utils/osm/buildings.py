@@ -661,9 +661,13 @@ def create_buildings(
     terrain height instead of the map -- Multi Extruder Mode passes a copy
     with its water already lowered (terrain.water_lowered_surface)."""
 
-    # Mercator scale used by convert_to_blender_coordinates (it reads sScaleHor
-    # from the scene). Read once so the vectorized node conversion matches.
+    # Mercator scale and projection origin used by convert_to_blender_coordinates
+    # (it reads both from the scene). Read once so the vectorized node
+    # conversion matches.
+    from ..geo import projection_origin  # deferred to avoid circular import at load time
+
     _sScaleHor = bpy.context.scene.tp3d.sScaleHor
+    _origin_x, _origin_y = projection_origin()
     _t_setup = time.time()
 
     # Copy map and extrude vertical faces outward
@@ -866,12 +870,12 @@ def create_buildings(
             arr = np.array(
                 [raw_nodes[nid] for nid in nid_list], dtype=np.float64
             )  # (N, 2) lat, lon
-            xs = const.R * np.radians(arr[:, 1]) * _sScaleHor
+            xs = (const.R * np.radians(arr[:, 1]) - _origin_x) * _sScaleHor
             ys = (
                 const.R
                 * np.log(np.tan(np.pi / 4.0 + np.radians(arr[:, 0]) / 2.0))
-                * _sScaleHor
-            )
+                - _origin_y
+            ) * _sScaleHor
             for nid, x, y, (nlat, nlon) in zip(
                 nid_list, xs.tolist(), ys.tolist(), arr.tolist()
             ):

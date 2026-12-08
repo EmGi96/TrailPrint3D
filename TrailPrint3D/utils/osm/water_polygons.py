@@ -275,7 +275,7 @@ def _inverse_3857(x, y):
     return (lat, lon)
 
 
-def query_ocean_polygon(min_lat, min_lon, max_lat, max_lon, scaleHor):
+def query_ocean_polygon(min_lat, min_lon, max_lat, max_lon, scaleHor, origin=(0.0, 0.0)):
     """Return the ocean/water Shapely (Multi)Polygon for the requested
     geographic bbox, already reprojected into TP3D's own local Blender-space
     Mercator.
@@ -440,6 +440,7 @@ def query_ocean_polygon(min_lat, min_lon, max_lat, max_lon, scaleHor):
         return None
 
     from .. import geometry2d as _g2d
+    from ..geo import project_xy
 
     merged = _g2d.union(clipped)
     merged = _g2d.validate(merged)
@@ -460,16 +461,11 @@ def query_ocean_polygon(min_lat, min_lon, max_lat, max_lon, scaleHor):
         return (lon, lat)
 
     def _latlon_to_tp3d_local(lon, lat):
-        # Mirrors the existing _ll_to_bl closures in osm/gen.py and
-        # terrain.py exactly. Longitude is intentionally NOT normalized:
-        # lon=181 should remain east of lon=180, matching the caller's bbox.
-        x = const.R * math.radians(lon) * scaleHor
-        y = (
-            const.R
-            * math.log(math.tan(math.pi / 4.0 + math.radians(lat) / 2.0))
-            * scaleHor
-        )
-        return (x, y)
+        # Same projection as the _ll_to_bl closures in osm/gen.py and
+        # terrain.py (geo.project_xy). Longitude is intentionally NOT
+        # normalized: lon=181 should remain east of lon=180, matching the
+        # caller's bbox.
+        return project_xy(lat, lon, scaleHor, origin)
 
     latlon_geom = _shp_transform(_to_latlon, merged)
     local_geom = _shp_transform(

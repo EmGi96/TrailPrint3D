@@ -48,17 +48,99 @@ def map_scale_ratio():
     magnitude = 10 ** max(0, math.floor(math.log10(denominator)) - 2)
     return f"1:{round(denominator / magnitude) * magnitude}"
 
+# ---------------------------------------------------------------------------
+# Projection origin
+#
+# Blender x/y = (Mercator km - origin) * sScaleHor. The origin is one point
+# per scene, in convert_to_neutral_coordinates' unscaled km, so maps of any
+# scale share it. The first map generated in a scene holding no TrailPrint3D
+# objects sets it to that map's center (ensure_projection_origin), putting
+# the map on the world origin instead of hundreds of km out, where float32
+# mesh data and matrices lose precision. Later maps in the same scene keep
+# the origin, so they still sit at their true positions relative to it
+# (Extend, adjacency, trails and "replace the map on this spot" rely on
+# that). A scene without one (a .blend from before this) uses (0, 0), the
+# old absolute placement.
+#
+# Code that projects lat/lon itself instead of through the functions below
+# must apply the same origin: mercator_km/project_xy/unproject_xy are the
+# bpy-free forms for worker threads (read projection_origin() on the main
+# thread and pass it in).
+# ---------------------------------------------------------------------------
+
+PROJECTION_ORIGIN_PROP = "TP3D_ProjectionOrigin"
+
+
+def projection_origin(scene=None) -> tuple[float, float]:
+    """The scene's projection origin in unscaled Mercator km, (0, 0) if unset."""
+    scene = scene if scene is not None else bpy.context.scene
+    value = scene.get(PROJECTION_ORIGIN_PROP)
+    try:
+        return float(value[0]), float(value[1])
+    except (TypeError, IndexError, ValueError):
+        return 0.0, 0.0
+
+
+def _scene_has_generated_objects(scene) -> bool:
+    return any("Object type" in obj or "objType" in obj for obj in scene.objects)
+
+
+def ensure_projection_origin(south, west, north, east, scene=None) -> bool:
+    """MAIN THREAD. Call with a new map's geographic bounds before its first
+    projection: if *scene* holds no TrailPrint3D objects yet, centre the
+    projection on those bounds so the map is built at the world origin.
+    Otherwise keep the scene's origin, so the new map lines up with the ones
+    already there. Returns True if the origin was (re)set.
+
+    Call it once per generation, at the flow's entry point -- not per tile:
+    a batch's own blank tiles are untagged until generated, so a second call
+    mid-batch would move the origin under tiles already placed."""
+    scene = scene if scene is not None else bpy.context.scene
+    if _scene_has_generated_objects(scene):
+        return False
+    x1, y1 = mercator_km(south, west)
+    x2, y2 = mercator_km(north, east)
+    scene[PROJECTION_ORIGIN_PROP] = ((x1 + x2) / 2, (y1 + y2) / 2)
+    return True
+
+
+def mercator_km(lat, lon) -> tuple[float, float]:
+    """Unscaled Mercator km, no origin (convert_to_neutral_coordinates' x/y)."""
+    return (
+        const.R * math.radians(lon),
+        const.R * math.log(math.tan(math.pi / 4 + math.radians(lat) / 2)),
+    )
+
+
+def project_xy(lat, lon, scale_hor, origin=(0.0, 0.0)) -> tuple[float, float]:
+    """bpy-free convert_to_blender_coordinates x/y, for a given scale/origin."""
+    x, y = mercator_km(lat, lon)
+    return (x - origin[0]) * scale_hor, (y - origin[1]) * scale_hor
+
+
+def unproject_xy(x, y, scale_hor, origin=(0.0, 0.0)) -> tuple[float, float]:
+    """bpy-free convert_to_geo: Blender x/y -> (latitude, longitude)."""
+    mx = x / scale_hor + origin[0]
+    my = y / scale_hor + origin[1]
+    longitude = math.degrees(mx / const.R)
+    latitude = math.degrees(2 * math.atan(math.exp(my / const.R)) - math.pi / 2)
+    return latitude, longitude
+
+
+def latitude_radians_np(world_y, scale_hor, origin_y=0.0):
+    """Latitude in radians of Blender Y values (numpy array), e.g. for the
+    per-vertex Mercator elevation correction."""
+    return 2.0 * np.arctan(np.exp((world_y / scale_hor + origin_y) / const.R)) - np.pi / 2.0
+
+
 def convert_to_blender_coordinates(lat, lon, elevation,timestamp):
 
     scaleHor = bpy.context.scene.tp3d.sScaleHor
     autoScale = bpy.context.scene.tp3d.sAutoScale
     scaleElevation = bpy.context.scene.tp3d.scaleElevation
 
-    R = const.R
-    x = R * math.radians(lon) * scaleHor
-    y = R * math.log(math.tan(math.pi / 4 + math.radians(lat) / 2)) * scaleHor
+    x, y = project_xy(lat, lon, scaleHor, projection_origin())
     z = elevation / 1000 * scaleElevation * autoScale
-
 
     return (x, y, z)
 
@@ -73,6 +155,7 @@ def convert_to_blender_coordinates_batch(coords) -> list[tuple[float, float, flo
     autoScale = bpy.context.scene.tp3d.sAutoScale
     scaleElevation = bpy.context.scene.tp3d.scaleElevation
     R = const.R
+    origin_x, origin_y = projection_origin()
 
     arr = np.array([(c[0], c[1], c[2]) for c in coords], dtype=np.float64)
     if len(arr) == 0:
@@ -82,8 +165,8 @@ def convert_to_blender_coordinates_batch(coords) -> list[tuple[float, float, flo
     lons = arr[:, 1]
     elevs = arr[:, 2]
 
-    x = R * np.radians(lons) * scaleHor
-    y = R * np.log(np.tan(np.pi / 4.0 + np.radians(lats) / 2.0)) * scaleHor
+    x = (R * np.radians(lons) - origin_x) * scaleHor
+    y = (R * np.log(np.tan(np.pi / 4.0 + np.radians(lats) / 2.0)) - origin_y) * scaleHor
     z = elevs / 1000.0 * scaleElevation * autoScale
 
     return list(zip(x.tolist(), y.tolist(), z.tolist()))
@@ -105,12 +188,7 @@ def convert_to_neutral_coordinates(lat, lon, elevation,timestamp):
 def convert_to_geo(x,y):
     """Converts Blender x/y offsets to latitude/longitude."""
 
-    scaleHor = bpy.context.scene.tp3d.sScaleHor
-
-    R = const.R
-    longitude = math.degrees((x) / (R * scaleHor) )
-    latitude = math.degrees(2 * math.atan(math.exp((y) / (R * scaleHor) )) - math.pi / 2)
-    return latitude, longitude
+    return unproject_xy(x, y, bpy.context.scene.tp3d.sScaleHor, projection_origin())
 
 def parallel_distance(lat, lon1, lon2):
     """East-west distance in km along the parallel at *lat*. Unlike

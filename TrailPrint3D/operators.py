@@ -3955,22 +3955,10 @@ def _collect_existing_maps():
             if not scale_hor or half_w <= 0 or half_h <= 0:
                 continue
             cx, cy, _ = obj.matrix_world.translation
-            R = const.R
-
-            def lon_of(x, _R=R, _s=scale_hor):
-                return math.degrees(x / (_R * _s))
-
-            def lat_of(y, _R=R, _s=scale_hor):
-                return math.degrees(
-                    2 * math.atan(math.exp(y / (_R * _s))) - math.pi / 2
-                )
-
-            bounds = {
-                "north": lat_of(cy + half_h),
-                "south": lat_of(cy - half_h),
-                "east": lon_of(cx + half_w),
-                "west": lon_of(cx - half_w),
-            }
+            origin = utils.projection_origin()
+            south, west = utils.unproject_xy(cx - half_w, cy - half_h, scale_hor, origin)
+            north, east = utils.unproject_xy(cx + half_w, cy + half_h, scale_hor, origin)
+            bounds = {"north": north, "south": south, "east": east, "west": west}
 
         entry = {
             "shape": shape,
@@ -4436,6 +4424,8 @@ class TP3D_OT_puzzle_configurator(bpy.types.Operator):
         )
         fixed_scale = target_mm / neutral_extent if neutral_extent > 0 else 1.0
         bpy.context.scene.tp3d["sScaleHor"] = fixed_scale
+        # A scene's first map is built on the world origin (geo.py).
+        utils.ensure_projection_origin(south, west, north, east)
 
         x1, y1, _unused = utils.convert_to_blender_coordinates(south, west, 0, 0)
         x2, y2, _unused = utils.convert_to_blender_coordinates(north, east, 0, 0)
@@ -5270,6 +5260,9 @@ class TP3D_OT_map_generator(bpy.types.Operator):
                 raise GenerationError
 
             overlay.update(0.06, "Creating base tile…", "Building terrain…")
+            # A scene's first map is built on the world origin (geo.py).
+            _west, _south, _east, _north = polygon.bounds
+            utils.ensure_projection_origin(_south, _west, _north, _east)
             blank = io_geojson.build_tile_from_polygon(
                 polygon,
                 props.objSize,
@@ -5315,6 +5308,8 @@ class TP3D_OT_map_generator(bpy.types.Operator):
             neutral_extent = max(abs(nx2 - nx1), abs(ny2 - ny1))
             fixed_scale = props.objSize / neutral_extent if neutral_extent > 0 else 1.0
             bpy.context.scene.tp3d["sScaleHor"] = fixed_scale
+            # A scene's first map is built on the world origin (geo.py).
+            utils.ensure_projection_origin(south, west, north, east)
 
             x1, y1, _unused = utils.convert_to_blender_coordinates(south, west, 0, 0)
             x2, y2, _unused = utils.convert_to_blender_coordinates(north, east, 0, 0)
@@ -6503,6 +6498,12 @@ class TP3D_OT_append_collection(bpy.types.Operator):
 
         # Convert to Blender coordinates and find map center ---
         overlay.update(0.24, "Coordinate Conversion", "Converting to Blender space…")
+        utils.ensure_projection_origin(
+            min(c[0] for c in coordinates),
+            min(c[1] for c in coordinates),
+            max(c[0] for c in coordinates),
+            max(c[1] for c in coordinates),
+        )
         blender_coords = [
             utils.convert_to_blender_coordinates(lat, lon, ele, timestamp)
             for lat, lon, ele, timestamp in coordinates

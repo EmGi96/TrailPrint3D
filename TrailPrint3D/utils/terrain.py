@@ -2598,7 +2598,10 @@ def createOcean(gen: GenerationContext, prefetched_coastline, scaleHor, tile):
 
     Returns None when ocean in the geographic bbox misses the actual tile shape.
     """
-    from .. import constants as _const  # deferred to avoid circular import at load time
+    from .geo import (  # deferred to avoid circular import at load time
+        project_xy,
+        projection_origin,
+    )
     from .mesh_ops import (  # deferred to avoid circular import at load time  # deferred to avoid circular import at load time
         merge_with_map,
         projection,
@@ -2611,8 +2614,9 @@ def createOcean(gen: GenerationContext, prefetched_coastline, scaleHor, tile):
     )
 
     _t_ocean = time.time()
+    origin = projection_origin()
 
-    raw_chains = fetch_coastline_ways(prefetched_coastline, scaleHor)
+    raw_chains = fetch_coastline_ways(prefetched_coastline, scaleHor, origin)
     print(
         f"  [ocean] fetch_coastline_ways: {len(raw_chains)} raw ways  ({time.time() - _t_ocean:.3f}s)"
     )
@@ -2637,17 +2641,11 @@ def createOcean(gen: GenerationContext, prefetched_coastline, scaleHor, tile):
         print(f"    closed[{i}]: {len(c)} pts  start={c[0]}")
 
     # Build bbox in the same LOCAL Blender coordinate frame used by
-    # fetch_coastline_ways (inline Mercator with the same scaleHor).
+    # fetch_coastline_ways (same scaleHor and projection origin).
     # We cannot use tile.bound_box in world space because the tile object may
     # have been translated by xTerrainOffset/yTerrainOffset.
     def _ll_to_bl(lat, lon):
-        x = _const.R * math.radians(lon) * scaleHor
-        y = (
-            _const.R
-            * math.log(math.tan(math.pi / 4 + math.radians(lat) / 2))
-            * scaleHor
-        )
-        return (x, y)
+        return project_xy(lat, lon, scaleHor, origin)
 
     sw = _ll_to_bl(gen.runtime.tbMinLat, gen.runtime.tbMinLon)
     ne = _ll_to_bl(gen.runtime.tbMaxLat, gen.runtime.tbMaxLon)
@@ -2742,8 +2740,11 @@ def createOceanFromWaterPolygons(gen: GenerationContext, scaleHor, tile):
     PAINT/texture mode, a merged-into-tile mesh object for single color mode,
     or None if no water overlaps the tile shape / the dataset couldn't be prepared.
     """
-    from .. import constants as _const  # deferred to avoid circular import at load time
     from . import geometry2d as _g2d
+    from .geo import (  # deferred to avoid circular import at load time
+        project_xy,
+        projection_origin,
+    )
     from .mesh_ops import (
         merge_objects,
         merge_with_map,
@@ -2753,6 +2754,7 @@ def createOceanFromWaterPolygons(gen: GenerationContext, scaleHor, tile):
     )  # deferred to avoid circular import at load time
 
     _t_ocean = time.time()
+    origin = projection_origin()
 
     poly = query_ocean_polygon(
         gen.runtime.tbMinLat,
@@ -2760,6 +2762,7 @@ def createOceanFromWaterPolygons(gen: GenerationContext, scaleHor, tile):
         gen.runtime.tbMaxLat,
         gen.runtime.tbMaxLon,
         scaleHor,
+        origin,
     )
     print(
         f"  [ocean/waterpoly] query_ocean_polygon: {time.time() - _t_ocean:.3f}s "
@@ -2778,13 +2781,7 @@ def createOceanFromWaterPolygons(gen: GenerationContext, scaleHor, tile):
     # comment) -- needed so Taubin smoothing below pins the tile-edge
     # vertices correctly and adjacent tiles keep stitching together.
     def _ll_to_bl(lat, lon):
-        x = _const.R * math.radians(lon) * scaleHor
-        y = (
-            _const.R
-            * math.log(math.tan(math.pi / 4 + math.radians(lat) / 2))
-            * scaleHor
-        )
-        return (x, y)
+        return project_xy(lat, lon, scaleHor, origin)
 
     sw = _ll_to_bl(gen.runtime.tbMinLat, gen.runtime.tbMinLon)
     ne = _ll_to_bl(gen.runtime.tbMaxLat, gen.runtime.tbMaxLon)

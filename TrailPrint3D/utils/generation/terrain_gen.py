@@ -817,9 +817,14 @@ def _rg_displace_terrain_with_curve(gen: GenerationContext):
     try:
         if gen.runtime.sScaleHor is None:
             raise GenerationError(_rpt("Horizontal scale (sScaleHor) is not set."))
-        lat_rad = 2.0 * np.arctan(
-            np.exp(world_y / (const.R * gen.runtime.sScaleHor))
-        ) - (np.pi / 2.0)
+        from ..geo import (  # deferred to avoid circular import at load time
+            latitude_radians_np,
+            projection_origin,
+        )
+
+        lat_rad = latitude_radians_np(
+            world_y, gen.runtime.sScaleHor, projection_origin()[1]
+        )
         merc = 1.0 / np.cos(lat_rad)
     except Exception as e:  # noqa: BLE001
         raise GenerationError(
