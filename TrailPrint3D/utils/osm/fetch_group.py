@@ -11,6 +11,7 @@ from ... import progress as _progress
 from .bbox_snap import snap as snap_bbox
 from . import extras as _extras
 from .fetch_utils import (
+    OVERPASS_URL,
     _overpass_request,
     cache_kind_version,
     requested_highway_tags,
@@ -409,7 +410,7 @@ def fetch_osm_combined(
     if query is None:
         return result
 
-    overpass_url = "https://overpass-api.de/api/interpreter"
+    overpass_url = OVERPASS_URL
     progress_suffix = (
         f"  ({tile_progress[0]}/{tile_progress[1]})" if tile_progress else ""
     )

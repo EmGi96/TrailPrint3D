@@ -291,6 +291,37 @@ def test_overpass_request_overload_backs_off_exponentially():
     assert waits == [5, 10, 20], waits
 
 
+def test_overpass_request_busy_main_server_falls_back():
+    """A busy overpass-api.de is followed at once by the fallback server; after
+    every server failed, it waits and starts over at the main one."""
+    from unittest.mock import patch
+
+    from TrailPrint3D.utils.osm.fetch_utils import (
+        OVERPASS_FALLBACK_URLS,
+        OVERPASS_URL,
+        _overpass_request,
+    )
+
+    data = {"elements": []}
+    busy = _make_response(502)
+    busy.headers = {}
+    ok = _make_response(200, data)
+    with patch("TrailPrint3D.utils.osm.fetch_utils.requests.post", side_effect=[busy, ok]) as post, \
+         patch("TrailPrint3D.utils.osm.fetch_utils.time.sleep") as sleep:
+        result = _overpass_request("query", OVERPASS_URL, max_retries=5)
+    assert result == data, result
+    urls = [c.args[0] for c in post.call_args_list]
+    assert urls == [OVERPASS_URL, OVERPASS_FALLBACK_URLS[0]], urls
+    assert [c.args[0] for c in sleep.call_args_list] == [1]
+
+    with patch("TrailPrint3D.utils.osm.fetch_utils.requests.post", return_value=busy) as post, \
+         patch("TrailPrint3D.utils.osm.fetch_utils.time.sleep") as sleep:
+        assert _overpass_request("query", OVERPASS_URL, max_retries=4) is None
+    urls = [c.args[0] for c in post.call_args_list]
+    assert urls == [OVERPASS_URL, OVERPASS_FALLBACK_URLS[0]] * 2, urls
+    assert [c.args[0] for c in sleep.call_args_list] == [1, 5, 1], sleep.call_args_list
+
+
 def test_overpass_request_get_method():
     """method='GET' uses requests.get, not requests.post."""
     from unittest.mock import patch
@@ -1512,6 +1543,7 @@ if __name__ == "__main__":
     _run("overpass request: progress_callback streams body", test_overpass_request_progress_callback_streams_body)
     _run("overpass request: runtime-error remark retried", test_overpass_request_runtime_error_remark_is_retried)
     _run("overpass request: overload exponential backoff", test_overpass_request_overload_backs_off_exponentially)
+    _run("overpass request: busy main server falls back", test_overpass_request_busy_main_server_falls_back)
     _run("overpass request: GET method uses requests.get",test_overpass_request_get_method)
 
     # Per-tile parallel fetcher

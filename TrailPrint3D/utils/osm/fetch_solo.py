@@ -15,6 +15,7 @@ from .bbox_snap import snap as snap_bbox
 from .exclusions import filter_excluded
 from . import extras as _extras
 from .fetch_utils import (
+    OVERPASS_URL,
     _overpass_request,
     cache_kind_version,
     requested_highway_tags,
@@ -109,7 +110,7 @@ def fetch_osm_data(
     east = max(-180.0, min(180.0, east))
     south = max(-90.0, min(90.0, south))
     north = max(-90.0, min(90.0, north))
-    overpass_url = "https://overpass-api.de/api/interpreter"
+    overpass_url = OVERPASS_URL
 
     # --------------------------------------------------
     # Build query

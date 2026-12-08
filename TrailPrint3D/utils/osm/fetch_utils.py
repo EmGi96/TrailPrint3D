@@ -140,6 +140,22 @@ def _runtime_error_remark(data):
     return None
 
 
+# The public Overpass server every OSM request goes to first.
+OVERPASS_URL = "https://overpass-api.de/api/interpreter"
+# Tried when OVERPASS_URL is busy (an overload status, a timeout, a query cut
+# off by its limits) or unreachable, before waiting and starting over. Only
+# for requests to OVERPASS_URL itself -- a request to any other address
+# (tests, a custom server) is never redirected.
+# Private.coffee (formerly overpass.kumi.systems): free, no rate limit,
+# commercial use allowed. Its terms ask for a User-Agent naming the project
+# and a way to reach it (_HEADERS), notice before large-scale use, and a
+# reference to its privacy policy: https://overpass.private.coffee/
+OVERPASS_FALLBACK_URLS = ("https://overpass.private.coffee/api/interpreter",)
+_HEADERS = {"User-Agent": "TrailPrint3D/3.00 (+https://trailprint3d.com)", "Accept": "*/*"}
+# Pause before switching to the next server -- it isn't the one that's busy.
+_SWITCH_PAUSE_S = 1
+
+
 def _overpass_request(
     query,
     overpass_url,
@@ -155,10 +171,12 @@ def _overpass_request(
     Parameters
     ----------
     query        : Overpass QL string
-    overpass_url : endpoint URL
+    overpass_url : endpoint URL. For OVERPASS_URL, OVERPASS_FALLBACK_URLS are
+                   tried in turn when it is busy or unreachable; only after
+                   every server failed does it wait (backoff) and start over.
     method       : 'POST' (default) or 'GET'
     timeout      : per-request timeout in seconds
-    max_retries  : total attempts before giving up
+    max_retries  : total attempts before giving up, over all servers
     log_callback : optional callable(str) for progress messages — called from
                    whatever thread this runs on, so keep it thread-safe.
     progress_callback : optional callable(str), same threading rules. When
@@ -171,24 +189,58 @@ def _overpass_request(
     Returns the parsed JSON dict on success, or None on failure.
     """
     log_callback = log_callback or progress_callback
+    endpoints = [overpass_url]
+    if overpass_url == OVERPASS_URL:
+        endpoints += list(OVERPASS_FALLBACK_URLS)
+    current = 0       # index into endpoints for the next attempt
+    backoffs = 0      # waits so far -- 5, 10, 20 s ...
     last_error = None
     last_status = None
+
+    def report(message):
+        print(message)
+        if log_callback:
+            log_callback(message)
+
+    def before_next(attempt, reason, response=None, busy=True):
+        """After a failed *attempt*: say what happens next, then switch to
+        the next server (*busy*: the server is overloaded or unreachable) or
+        wait. Nothing after the last attempt."""
+        nonlocal current, backoffs
+        next_attempt = attempt + 2
+        if next_attempt > max_retries:
+            return
+        if busy and current + 1 < len(endpoints):
+            current += 1
+            report(f"{reason} — trying another Overpass server ({next_attempt}/{max_retries})")
+            time.sleep(_SWITCH_PAUSE_S)
+            return
+        if busy:
+            delay = _backoff_delay(backoffs, response)
+            backoffs += 1
+        else:
+            delay = _BACKOFF_BASE_S + attempt
+        current = 0
+        report(f"{reason} — trying again in {delay} s ({next_attempt}/{max_retries})")
+        time.sleep(delay)
+
     for attempt in range(max_retries):
+        url = endpoints[current]
         try:
             stream = progress_callback is not None
             if method == "POST":
                 response = requests.post(
-                    overpass_url,
+                    url,
                     data={"data": query},
-                    headers={"User-Agent": "TrailPrint3D_3.00", "Accept": "*/*"},
+                    headers=_HEADERS,
                     timeout=timeout,
                     stream=stream,
                 )
             else:
                 response = requests.get(
-                    overpass_url,
+                    url,
                     params={"data": query},
-                    headers={"User-Agent": "TrailPrint3D_3.00", "Accept": "*/*"},
+                    headers=_HEADERS,
                     timeout=timeout,
                     stream=stream,
                 )
@@ -212,27 +264,16 @@ def _overpass_request(
                         return data
                     last_error = RuntimeError(remark)
                     print(f"Overpass API: incomplete answer (attempt {attempt + 1}/{max_retries}): {remark}")
-                    if log_callback:
-                        log_callback(f"Overpass API: query hit the server's limit — retrying {attempt + 2}/{max_retries}"
-                                     if attempt + 2 <= max_retries else
-                                     f"Overpass API: query hit the server's limit after {max_retries} attempts")
-                if attempt + 1 < max_retries:
-                    time.sleep(_backoff_delay(attempt))
+                    if attempt + 1 >= max_retries and log_callback:
+                        log_callback(f"Overpass API: query hit the server's limit after {max_retries} attempts")
+                    before_next(attempt, "Overpass API: query hit the server's limit")
+                else:
+                    before_next(attempt, "Overpass API sent an unreadable answer")
             else:
                 last_status = response.status_code
-                next_attempt = attempt + 2
-                if next_attempt <= max_retries:
-                    print(
-                        f"Overpass API returned HTTP {response.status_code} — retrying {next_attempt}/{max_retries}"
-                    )
-                    if log_callback:
-                        log_callback(
-                            f"Overpass API returned HTTP {response.status_code} — retrying {next_attempt}/{max_retries}"
-                        )
-                else:
-                    print(
-                        f"Overpass API returned HTTP {response.status_code} after {max_retries} attempts"
-                    )
+                busy = response.status_code in _OVERLOAD_STATUSES
+                if attempt + 1 >= max_retries:
+                    print(f"Overpass API returned HTTP {response.status_code} after {max_retries} attempts")
                     if log_callback:
                         log_callback(
                             format_api_error(
@@ -241,45 +282,26 @@ def _overpass_request(
                                 extra=f"after {max_retries} attempts",
                             )
                         )
-                if next_attempt <= max_retries:
-                    if response.status_code in _OVERLOAD_STATUSES:
-                        time.sleep(_backoff_delay(attempt, response))
-                    else:
-                        time.sleep(_BACKOFF_BASE_S + attempt)
+                reason = (f"The Overpass server is busy (HTTP {response.status_code})" if busy
+                          else f"Overpass API returned HTTP {response.status_code}")
+                before_next(attempt, reason, response, busy=busy)
 
         except requests.exceptions.Timeout as e:
             last_error = e
-            next_attempt = attempt + 2
             print(f"Overpass API timed out (attempt {attempt + 1}/{max_retries})")
-            if log_callback:
-                if next_attempt <= max_retries:
-                    log_callback(
-                        format_api_error(
-                            "Overpass API",
-                            e,
-                            extra=f"retrying {next_attempt}/{max_retries}",
-                        )
-                    )
-                else:
-                    log_callback(
-                        format_api_error(
-                            "Overpass API",
-                            e,
-                            extra=f"after {max_retries} attempts",
-                        )
-                    )
+            if attempt + 1 >= max_retries:
+                if log_callback:
+                    log_callback(format_api_error("Overpass API", e, extra=f"after {max_retries} attempts"))
             # A query the client gave up on keeps running on the server and
             # holds one of our (two) rate-limit slots until it finishes --
-            # back off instead of queueing straight behind it.
-            if next_attempt <= max_retries:
-                time.sleep(_backoff_delay(attempt))
+            # back off (or go elsewhere) instead of queueing straight behind it.
+            before_next(attempt, "The Overpass server did not answer in time")
         except requests.RequestException as e:
             last_error = e
             print(format_api_error("Overpass API", e))
-            if log_callback:
+            if attempt + 1 >= max_retries and log_callback:
                 log_callback(format_api_error("Overpass API", e))
-            if attempt + 1 < max_retries:
-                time.sleep(_backoff_delay(attempt))
+            before_next(attempt, "Could not reach the Overpass server")
 
     print(
         format_api_error(
