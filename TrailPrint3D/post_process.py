@@ -1663,20 +1663,20 @@ def map_info(context, map_obj, companions, index):
         ),
         "mmPerMeter": mm_per_meter,
         # Trees: print mm per real ground meter, and why they can't go on
-        # this map (too small a scale, already planted, ...) or None.
+        # this map (too small a scale, no scale data) or None.
         "groundMmPerMeter": ground_mm_per_meter(map_obj),
         "treesReason": trees_ineligible_reason(map_obj, companions),
         # No forest: Trees only plants the trees placed by hand.
         "treesNoForest": not has_forest(map_obj, companions),
         # Elements built in Single / Multi Extruder Mode: the page greys out
-        # Contour Lines, Trees and Snow (recess_elements_reason), else None.
+        # Contour Lines and Snow (recess_elements_reason), else None. Trees
+        # go on those maps too, standing on the forest pieces.
         "recessReason": recess_elements_reason(map_obj),
-        # Trees go on Multi Extruder maps too (trees_recess_reason).
-        "treesRecessReason": trees_recess_reason(map_obj),
         # Too large a map for trees (they'd be too small to see): the page
         # says so once for the whole map instead of per tile.
         "treesTooSmall": bool(ground_mm_per_meter(map_obj) is not None
                               and ground_mm_per_meter(map_obj) < TREE_MIN_MM_PER_M),
+        # Already planted: Trees then only adds the trees placed by hand.
         "trees": bool(map_obj.get(TREES_PROP)),
         "snow": bool(map_obj.get(SNOW_PROP)),
         # The 3D view's Model info panel (generation_notes).
@@ -1731,7 +1731,6 @@ def accessory_info(context, obj, index):
         "treesReason": reason,
         "treesNoForest": False,
         "recessReason": None,
-        "treesRecessReason": None,
         "treesTooSmall": False,
         "trees": False,
         "snow": False,
@@ -3026,17 +3025,22 @@ class PostProcessSession:
         depsgraph = context.evaluated_depsgraph_get()
         planted = 0
         thin = False
-        # Maps without forest and no tree placed by hand on them: nothing
-        # to plant -- only worth a word if no other map got trees either.
-        bare = []
+        # Maps without forest (or with trees already) and no tree placed by
+        # hand on them: nothing to plant -- only worth a word if no other
+        # map got trees either.
+        bare, planted_before = [], []
         for map_obj in maps:
             problem = self._tree_problem(map_obj, companions)
             if problem:
                 messages.append({"level": "WARNING", "text": problem})
                 continue
-            if not (added_by_map.get(map_obj.name) or ()) and not has_forest(map_obj, companions):
-                bare.append(map_obj)
-                continue
+            if not (added_by_map.get(map_obj.name) or ()):
+                if map_obj.get(TREES_PROP):
+                    planted_before.append(map_obj)
+                    continue
+                if not has_forest(map_obj, companions):
+                    bare.append(map_obj)
+                    continue
             thin = thin or size_m * ground_mm_per_meter(map_obj) < TREE_MIN_PRINT_MM
             skip = {str(k) for k in (skip_by_map.get(map_obj.name) or [])}
             planted += plant_trees(map_obj, companions, depsgraph, size_m, spacing_m,
@@ -3044,8 +3048,11 @@ class PostProcessSession:
                                    added=added_by_map.get(map_obj.name) or ())
         if planted:
             messages.append({"level": "INFO", "text": _rpt("Planted {count} trees.").format(count=planted)})
-        elif bare:
+        else:
             messages.extend({"level": "WARNING", "text": _no_forest_text(m)} for m in bare)
+            messages.extend({"level": "INFO", "text": _rpt(
+                "{name}: already has trees -- click open ground in the preview to add more."
+            ).format(name=m.name)} for m in planted_before)
         if thin:
             messages.append({"level": "WARNING", "text": _rpt("Trees may be too thin for printing")})
         return planted > 0
@@ -3272,8 +3279,8 @@ class PostProcessSession:
                 result.append(entry)
                 continue
             forest, probe = self._tree_probe(context, map_obj, companions)
-            trees = [] if forest["kind"] == "none" else place_trees(
-                map_obj, probe, size_m, spacing_m, shape, entry["messages"], seed=seed)
+            trees = place_trees(map_obj, probe, size_m, spacing_m, shape, entry["messages"],
+                                seed=seed) if _spreads(forest) else []
             added = added_by_map.get(map_obj.name) or ()
             if added:
                 hand, entry["rejected"] = hand_placed_trees(map_obj, probe, size_m, shape, added, seed=seed)
@@ -3670,11 +3677,6 @@ def trees_ineligible_reason(map_obj, companions):
         return _rpt(
             "At {scale} trees would be too small to see -- they need a map scale of {limit} or closer."
         ).format(scale=_scale_text(mm_per_meter), limit=_scale_text(TREE_MIN_MM_PER_M))
-    if map_obj.get(TREES_PROP):
-        return _rpt("Already has trees")
-    recess = trees_recess_reason(map_obj)
-    if recess:
-        return recess
     return None
 
 
@@ -3691,13 +3693,46 @@ def has_forest(map_obj, companions):
 def tree_source(map_obj, companions):
     """forest_source, or for a map without forest {"kind": "none"} -- trees
     then only go where they were placed by hand, in the scene's forest
-    color, and no ground changes color."""
+    color, and no ground changes color. A map that already has trees gets
+    replant_source instead."""
     from .utils.color_styles import material_role_colors
 
+    if map_obj.get(TREES_PROP):
+        return replant_source(map_obj, companions)
     forest = forest_source(map_obj, companions)
     if forest is not None:
         return forest
     return {"kind": "none", "rgb": tuple(int(c) for c in material_role_colors()["FOREST"])}
+
+
+def replant_source(map_obj, companions):
+    """tree_source for a map that already has trees: more go on only where
+    placed by hand ("replant" -- no second spread over the forest, whose
+    ground already took the base color), in the color of the trees already
+    there. Single / Multi Extruder forest pieces, recolored or not, are
+    still ground they can stand on ("objects"); the trees planted before
+    are obstacles like any other part."""
+    from .utils.color_styles import material_role, material_role_colors
+
+    pieces = [
+        c for c in companions
+        if c.type == "MESH" and c.get("Object type") == "FOREST"
+        and len(c.data.polygons) and tile_of(c, [map_obj]) == map_obj.name
+    ]
+    material = next(
+        (m for c in companions
+         if c.type == "MESH" and c.get("Object type") == "TREES"
+         and tile_of(c, [map_obj]) == map_obj.name
+         for m in c.data.materials if m is not None),
+        None,
+    )
+    if material is None:
+        material = next((m for m in bpy.data.materials if material_role(m) == "FOREST"), None)
+    source = {"kind": "objects" if pieces else "none", "objects": pieces, "replant": True,
+              "rgb": tuple(int(c) for c in material_role_colors()["FOREST"])}
+    if material is not None:
+        source["material"] = material
+    return source
 
 
 def _world_triangles(objects, depsgraph):
@@ -3748,7 +3783,7 @@ _RECESS_FILL_MODES = {"SINGLECOLORMODE_REMESH", "MULTI_EXTRUDER"}
 
 
 def recess_elements_reason(map_obj):
-    """Why Contour Lines, Trees and Snow can't go on *map_obj* because its elements
+    """Why Contour Lines and Snow can't go on *map_obj* because its elements
     were built in Single / Multi Extruder Mode (pieces in recesses cut into
     the map), or None. An older map without a recorded run: elements on."""
     from .utils.metadata import read_generation_notes
@@ -3761,15 +3796,6 @@ def recess_elements_reason(map_obj):
     if mode == "MULTI_EXTRUDER":
         return _rpt("Not for maps generated in Multi Extruder Mode")
     return None
-
-
-def trees_recess_reason(map_obj):
-    """recess_elements_reason for Trees: Multi Extruder maps take them -- the
-    forest shells are separate objects the trees stand on, and they turn to
-    the base color once the trees are planted."""
-    if map_obj.get("elementMode") == "MULTI_EXTRUDER":
-        return None
-    return recess_elements_reason(map_obj)
 
 
 _ELEMENT_KINDS = {"CITY", "WATER", "FOREST", "GLACIER", "FARMLAND", "SCREE", "GREENSPACE", "ROADS"}
@@ -3794,6 +3820,16 @@ def _fills_map_recess(obj) -> bool:
     if kind in _ELEMENT_KINDS or kind in EXTRA_KIND_NAMES:
         return obj.get("elementMode") in _RECESS_FILL_MODES
     return False
+
+
+# Recess pieces trees never stand on.
+_NO_TREE_GROUND = {"WATER", "ROADS", "TRAIL"}
+
+
+def _tree_ground_piece(obj) -> bool:
+    """Whether *obj* fills a recess in its map (_fills_map_recess) with
+    ground a tree can stand on -- not water, a road or the trail."""
+    return _fills_map_recess(obj) and obj.get("Object type") not in _NO_TREE_GROUND
 
 
 def shell_surface_bvh(context, map_obj, riders):
@@ -3864,9 +3900,17 @@ class _SurfaceProbe:
             data = _world_triangles(forest["objects"], depsgraph)
             self.forest_bvh = _bvh(data) if data is not None else None
         forest_names = {o.name for o in forest.get("objects", ())}
+        # Single / Multi Extruder pieces filling recesses in the map (city,
+        # farmland, ... -- not water, roads or the trail) are its printed
+        # surface there: ground a tree placed by hand can stand on.
+        ground = [o for o in companions if o.name not in forest_names and _tree_ground_piece(o)]
+        data = _world_triangles(ground, depsgraph) if ground else None
+        self.ground_bvh = _bvh(data) if data is not None else None
+        ground_names = {o.name for o in ground}
         # Everything else standing on the map (trail, roads, buildings,
         # text, contour lines, ...) keeps the trees off it.
         obstacles = [o for o in companions if o.name not in forest_names
+                     and o.name not in ground_names
                      and o.type in {"MESH", "CURVE", "FONT"}]
         data = _world_triangles(obstacles, depsgraph) if obstacles else None
         self.obstacle_bvh = _bvh(data) if data is not None else None
@@ -3926,6 +3970,11 @@ class _SurfaceProbe:
                 return None
         elif not self._texture_forest(index, loc):
             return None
+        gloc, ghit = self._down(self.ground_bvh, x, y)
+        if gloc is not None and gloc.z >= z - 0.05:
+            if forest:
+                return None  # a city / farmland / ... piece, not forest
+            z, normal = gloc.z, ghit[0]
         if normal.z < 0.4:
             return None  # a cliff
         oloc, _ohit = self._down(self.obstacle_bvh, x, y)
@@ -3972,11 +4021,11 @@ def plant_trees(map_obj, companions, depsgraph, size_m, spacing_m, shape, messag
     the trees whose tree_key is in *skip*; the forest ground takes the
     map's base color. Returns the number of trees planted."""
     forest = tree_source(map_obj, companions)
-    if forest["kind"] == "none" and not added:
+    spread = _spreads(forest)
+    if not spread and not added:
         return 0  # _apply_trees says so if nothing was planted anywhere
     probe = _SurfaceProbe(map_obj, companions, forest, depsgraph)
-    trees = [] if forest["kind"] == "none" else place_trees(
-        map_obj, probe, size_m, spacing_m, shape, messages, seed=seed)
+    trees = place_trees(map_obj, probe, size_m, spacing_m, shape, messages, seed=seed) if spread else []
     if added:
         hand, rejected = hand_placed_trees(map_obj, probe, size_m, shape, added, seed=seed)
         trees += hand
@@ -3997,15 +4046,25 @@ def plant_trees(map_obj, companions, depsgraph, size_m, spacing_m, shape, messag
     obj = _build_tree_object(map_obj, trees, forest)
     obj.data.materials.append(_tree_material(forest))
     map_obj[TREES_PROP] = True
-    _remove_forest_color(map_obj, forest, messages)
+    if not forest.get("replant"):
+        _remove_forest_color(map_obj, forest, messages)
     return len(trees)
+
+
+def _spreads(forest):
+    """Whether trees spread over *forest* on their own: not on a map without
+    one, nor on one that already has trees (only those placed by hand)."""
+    return forest["kind"] != "none" and not forest.get("replant")
 
 
 def forest_hex(forest):
     """Hex sRGB the trees print in (the page's preview color)."""
     from .utils.color_styles import srgb_to_hex
 
-    rgb = forest["rgb"] if forest["kind"] in ("texture", "none") else _role_srgb(forest["material"])
+    if forest.get("material") is not None:
+        rgb = _role_srgb(forest["material"])
+    else:
+        rgb = forest["rgb"]
     return srgb_to_hex(rgb) if rgb else None
 
 
@@ -4290,7 +4349,7 @@ def _tree_material(forest):
     from .utils.color import set_material_srgb
     from .utils.color_styles import MATERIAL_ROLE_PROP, srgb_to_hex
 
-    if forest["kind"] not in ("texture", "none"):
+    if forest.get("material") is not None:
         return forest["material"]
     rgb = forest["rgb"]
     shared = bpy.data.materials.get("FOREST")

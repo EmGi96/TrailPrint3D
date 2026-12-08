@@ -547,7 +547,7 @@ __COMMON_CSS__
                     <span class="tool-title">Trees</span><span class="tool-badge" id="badge_trees"></span>
                 </button>
                 <div class="tool-body">
-                    <p class="tool-intro">Spreads miniature trees evenly over the forest, at their real size for the map's scale, printed in the forest color. Click open ground in the preview to add a tree by hand, or a tree to switch it off — on maps without forest, that's how trees go on. Only for maps at 1:50,000 or closer — on anything smaller they'd be too tiny to print. On smaller-scale maps, widen the crowns so the trees are thick enough to print.</p>
+                    <p class="tool-intro">Spreads miniature trees evenly over the forest, at their real size for the map's scale, printed in the forest color. Click open ground in the preview to add a tree by hand, or a tree to switch it off — on maps without forest, that's how trees go on, and on a map that already has trees it adds more. Only for maps at 1:50,000 or closer — on anything smaller they'd be too tiny to print. On smaller-scale maps, widen the crowns so the trees are thick enough to print.</p>
                     <div class="field-row"><span>Shape</span>
                         <div class="seg" id="tr_shape">
                             <button type="button" class="element-mode-btn" data-shape="pine" title="Conifers: pointed cones">Pine</button>
@@ -2543,10 +2543,10 @@ __COMMON_CSS__
 
         // ── Single / Multi Extruder maps ───────────────────────────────
         // Their elements sit as pieces in recesses cut into the map, so
-        // Contour Lines, Trees and Snow don't fit them: greyed out when every map
+        // Contour Lines and Snow don't fit them: greyed out when every map
         // shown was generated that way (post_process.recess_elements_reason).
-        // Trees still go on Multi Extruder maps (treesRecessReason).
-        const RECESS_GATED_TOOLS = {contour_lines: 'recessReason', trees: 'treesRecessReason', snow: 'recessReason'};
+        // Trees still go on them, standing on the forest pieces.
+        const RECESS_GATED_TOOLS = {contour_lines: 'recessReason', snow: 'recessReason'};
         function updateRecessGate() {
             const maps = info.maps;
             Object.keys(RECESS_GATED_TOOLS).forEach(function(name) {
@@ -3482,11 +3482,12 @@ __COMMON_CSS__
             return hit || null;
         }
         // A click on open ground with Trees open: plant one there, on a
-        // map that can take trees. False if the click isn't on such a map.
+        // map that can take trees -- one that has trees already too: Apply
+        // then adds just these. False if the click isn't on such a map.
         function addTreeAt(hit) {
             const map = hit ? tileOfMesh(hit.object) : null;
             const m = map && info.maps.find(function(x) { return x.name === map; });
-            if (!m || !tileEnabled(map) || m.trees || m.treesReason) return false;
+            if (!m || !tileEnabled(map) || m.treesReason) return false;
             if (num('tr_size', 8) * m.groundMmPerMeter < TREE_MIN_PRINT_MM) return false;
             (trAdded[map] = trAdded[map] || []).push([hit.point.x, -hit.point.z]);
             showPendingTree(m, hit.point.x, -hit.point.z, hit.point.y);
@@ -3563,8 +3564,20 @@ __COMMON_CSS__
                 a.textContent = m.name.replace(/\.\d{3,}$/, '');
                 const b = document.createElement('span');
                 if (!tileEnabled(m.name)) { b.textContent = 'switched off'; li.className = 'done'; }
-                else if (m.trees) { b.textContent = 'has trees'; li.className = 'done'; }
                 else if (m.treesReason) { b.textContent = m.treesReason; }
+                else if (m.trees) {
+                    // Planted already: only the trees placed by hand go on now.
+                    const more = (trAdded[m.name] || []).length;
+                    if (more) {
+                        b.textContent = 'will get ' + more + ' more tree' + (more === 1 ? '' : 's');
+                        thin = thin || size * m.groundMmPerMeter < TREE_MIN_PRINT_MM;
+                        todo++;
+                    } else {
+                        b.textContent = 'has trees — click the map to add more';
+                        li.className = 'done';
+                    }
+                    ratios.push(m.groundMmPerMeter);
+                }
                 else if (m.treesNoForest && !(trAdded[m.name] || []).length) {
                     // No forest to spread trees over: only clicks plant them.
                     b.textContent = 'no forest — click the map to place trees';

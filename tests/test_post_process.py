@@ -2389,7 +2389,8 @@ def test_trees_on_forest_faces_apply_and_undo():
     # The forest ground took the base color.
     assert all(p.material_index == 0 for p in m.data.polygons)
     assert m.get("Trees") is True
-    assert session.info(bpy.context)["maps"][0]["treesReason"] == "Already has trees"
+    # Planted maps still take trees -- the ones placed by hand.
+    assert session.info(bpy.context)["maps"][0]["treesReason"] is None
 
     # Nothing grows through the trail.
     depsgraph = bpy.context.evaluated_depsgraph_get()
@@ -2445,9 +2446,29 @@ def test_trees_preview_changes_nothing_and_matches_apply():
     for i in skipped:
         x, y, r = flat[i * stride], flat[i * stride + 1], flat[i * stride + 4]
         assert not any(abs(p.x - x) < 1e-3 and abs(p.y - y) < 1e-3 for p in xy), (x, y)
-    # Planted: the preview has nothing left to show.
+    # Planted: no second spread over the forest, only trees placed by hand.
     after = session.handle(bpy.context, {"kind": "preview", "action": "trees", "params": params})["preview"]["trees"][0]
-    assert after["count"] == 0 and "Already has trees" in after["problem"]
+    assert after["count"] == 0 and "problem" not in after, after
+    # Right on top of a planted tree: no room. On open ground: one more.
+    on_tree = [flat[kept[0] * stride], flat[kept[0] * stride + 1]]
+    open_ground = [30.0, 30.0]
+    more = session.handle(bpy.context, {"kind": "preview", "action": "trees",
+                                        "params": dict(params, add={m.name: [on_tree, open_ground]})})
+    more = more["preview"]["trees"][0]
+    assert more["count"] == 1 and more["rejected"] == [on_tree], more
+    assert more["color"] == entry["color"], (more["color"], entry["color"])
+    nothing = session.handle(bpy.context, {"kind": "apply", "action": "trees", "params": params})
+    assert "already has trees" in _messages_text(nothing), _messages_text(nothing)
+    # A refused Apply puts the scene back as copies: look the map up again.
+    m = bpy.context.scene.objects["TreeMap"]
+    assert len(_trees_of(m)) == 1
+    first = _trees_of(m)[0]
+    session.handle(bpy.context, {"kind": "apply", "action": "trees",
+                                 "params": dict(params, add={m.name: [open_ground]})})
+    trees = _trees_of(m)
+    assert len(trees) == 2, trees
+    second = next(t for t in trees if t != first)
+    assert second.data.materials[0] == first.data.materials[0]
 
 
 def test_trees_fill_thin_forest_strips():
@@ -2614,8 +2635,8 @@ def test_trees_on_forest_element_objects():
 
 
 def test_trees_on_multi_extruder_forest_shells():
-    """Multi Extruder maps take trees (Contour Lines and Snow still don't);
-    the forest shells then print in the base color. Single Extruder: no trees."""
+    """Multi and Single Extruder maps take trees (Contour Lines and Snow
+    still don't); the forest pieces then print in the base color."""
     m = _terrain_map("MemTrees")
     m["Horizontal Scale"] = 1000.0
     m["latitude"] = 0.0
@@ -2633,7 +2654,6 @@ def test_trees_on_multi_extruder_forest_shells():
     session = _session([m])
     entry = session.info(bpy.context)["maps"][0]
     assert entry["recessReason"], entry  # Contour Lines / Snow stay off
-    assert entry["treesRecessReason"] is None, entry
     assert entry["treesReason"] is None, entry["treesReason"]
     result = session.handle(bpy.context, {"kind": "apply", "action": "trees",
                                           "params": {"size": 8, "spacing": 12, "shape": "round"}})
@@ -2646,7 +2666,41 @@ def test_trees_on_multi_extruder_forest_shells():
     s["Horizontal Scale"] = 1000.0
     s["latitude"] = 0.0
     s["elementMode"] = "SINGLECOLORMODE_REMESH"
-    assert post_process.trees_ineligible_reason(s, []) == "Not for maps generated in Single Extruder Mode"
+    assert post_process.recess_elements_reason(s), "Contour Lines / Snow stay off"
+    assert post_process.trees_ineligible_reason(s, []) is None
+
+
+def test_trees_placed_by_hand_on_single_extruder_pieces():
+    """On a Single Extruder map a city piece filling its recess is ground a
+    tree placed by hand stands on; a water piece isn't."""
+    m = _terrain_map("SemCity")
+    m["Horizontal Scale"] = 1000.0
+    m["latitude"] = 0.0
+    m["elementMode"] = "SINGLECOLORMODE_REMESH"
+    pieces = {}
+    for kind, xy in (("CITY", (25, -25)), ("WATER", (-25, 25))):
+        bpy.ops.mesh.primitive_cube_add(size=1, location=(xy[0], xy[1], 7.5))
+        piece = bpy.context.object
+        piece.scale = (20, 20, 1)
+        bpy.ops.object.transform_apply(scale=True)
+        piece.name = f"SemCity_{kind}"
+        piece["Object type"] = kind
+        piece["elementMode"] = "SINGLECOLORMODE_REMESH"
+        piece.data.materials.append(_material(kind, (0.5, 0.5, 0.5)))
+        pieces[kind] = piece
+    bpy.context.view_layer.update()
+
+    session = _session([m])
+    assert session.info(bpy.context)["maps"][0]["treesReason"] is None
+    on_city, on_water = [25.0, -25.0], [-25.0, 25.0]
+    params = {"size": 4, "spacing": 12, "shape": "pine", "add": {m.name: [on_city, on_water]}}
+    entry = session.handle(bpy.context, {"kind": "preview", "action": "trees",
+                                         "params": params})["preview"]["trees"][0]
+    assert entry["count"] == 1 and entry["rejected"] == [on_water], entry
+    session.handle(bpy.context, {"kind": "apply", "action": "trees", "params": params})
+    tree = _trees_of(m)[0]
+    zs = [(tree.matrix_world @ v.co).z for v in tree.data.vertices]
+    assert min(zs) > 7.0, min(zs)  # standing on the city piece's top (8)
 
 
 # ── Procedural Snow ──────────────────────────────────────────────────────

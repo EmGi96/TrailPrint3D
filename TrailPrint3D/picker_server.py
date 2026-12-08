@@ -2076,6 +2076,10 @@ class _Handler(BaseHTTPRequestHandler):
             return
         body = (
             self.html_path.read_text(encoding='utf-8')
+            # Addon version in the browser tab/window title of every generator
+            # page. Done first, before any token is filled in, so only the
+            # page's own <head> <title> is touched, never an injected one.
+            .replace('</title>', f" v{'.'.join(str(x) for x in const.ADDON_VERSION)}</title>", 1)
             .replace('__PORT__', str(cast(tuple[str, int], self.server.server_address)[1]))
             .replace('__OBJSIZE__', str(self.obj_size))
             .replace('__COMMON_CSS__', _COMMON_CSS_PATH.read_text(encoding='utf-8'))
