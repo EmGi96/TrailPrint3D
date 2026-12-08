@@ -368,6 +368,23 @@ __COMMON_CSS__
             border: 1px solid var(--accent); border-radius: 16px; padding: 6px 14px; font-size: 12px; color: var(--text-primary);
             pointer-events: none; white-space: nowrap; }
         #hint:empty { display: none; }
+        /* Update notice, top centre of the 3D view (same as the sidebar's;
+           picker_server.refresh_update_state). The hint moves below it. */
+        #updateBanner { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 10; display: flex;
+            align-items: center; gap: 10px; background: rgba(26,26,26,0.94); border: 1px solid var(--accent); border-radius: 8px;
+            padding: 6px 8px 6px 14px; font-size: 12.5px; color: var(--text-primary); white-space: nowrap;
+            box-shadow: 0 4px 18px rgba(0,0,0,0.45); }
+        #updateBanner[hidden] { display: none; }
+        #updateBanner .update-sub { color: var(--text-secondary); }
+        #updateAction { padding: 5px 12px; background: var(--send-action); color: #fff; border: none; border-radius: 4px;
+            cursor: pointer; font: inherit; font-size: 12px; font-weight: 600; }
+        #updateAction:hover:not(:disabled) { filter: brightness(1.1); }
+        #updateAction:disabled { opacity: 0.6; cursor: default; }
+        #updateAction[hidden] { display: none; }
+        #updateClose { width: 24px; height: 24px; padding: 0; background: none; border: 1px solid transparent; border-radius: 4px;
+            color: var(--text-secondary); cursor: pointer; font-size: 16px; line-height: 1; }
+        #updateClose:hover { border-color: var(--accent); color: var(--text-primary); }
+        body:has(#updateBanner:not([hidden])) #hint { top: 52px; }
         #dimsLabel { position: absolute; bottom: 10px; left: 10px; z-index: 10; background: rgba(26,26,26,0.85);
             border: 1px solid var(--border); border-radius: 4px; padding: 6px 10px; font-size: 12px; color: var(--text-secondary);
             font-variant-numeric: tabular-nums; pointer-events: none; }
@@ -825,6 +842,11 @@ __COMMON_CSS__
             <button type="button" id="dimToggle" title="Show or hide the map's width dimension and scale" hidden>Hide label</button>
         </div>
         <div id="hint"></div>
+        <div id="updateBanner" role="status" hidden>
+            <span id="updateText"></span>
+            <button type="button" id="updateAction"></button>
+            <button type="button" id="updateClose" title="Hide this notice until the next version" aria-label="Dismiss">×</button>
+        </div>
         <div class="help-wrap">
             <span class="help-icon" tabindex="0" aria-label="3D view help">?</span>
             <div class="help-tip" role="tooltip">
@@ -4769,6 +4791,60 @@ __COMMON_CSS__
             });
             // The page always starts with every tool card closed.
         }
+
+        // ══ Update notice ═════════════════════════════════════════════════
+        // Same notice as the sidebar's: shown while a newer version is out
+        // and not dismissed. Polled until Blender's version check is done.
+        (function() {
+            const banner = $('updateBanner'), text = $('updateText'), action = $('updateAction');
+            let timer = null, premium = false;
+            function post(a) {
+                return fetch(BASE + '/update_action', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ action: a }) }).catch(function() {});
+            }
+            function render(u) {
+                const st = u.status;
+                banner.hidden = !(st === 'update_available' || st === 'installing' || st === 'installed');
+                if (banner.hidden) return;
+                premium = !!u.premium;
+                action.disabled = st !== 'update_available';
+                action.hidden = st === 'installed';
+                if (st === 'installed') {
+                    text.innerHTML = '';
+                    text.append('Update to v' + u.version + ' installed. ');
+                    const sub = document.createElement('span');
+                    sub.className = 'update-sub';
+                    sub.textContent = 'Restart Blender to apply.';
+                    text.append(sub);
+                    return;
+                }
+                text.textContent = 'Update available: v' + u.version;
+                action.textContent = st === 'installing' ? 'Installing…'
+                    : (u.premium ? 'Get Update' : 'Download & Install');
+                action.title = u.premium ? 'Open the Patreon post for this update'
+                    : 'Download and install the new version. Blender must be restarted afterwards.';
+            }
+            function poll() {
+                fetch(BASE + '/update_status', { cache: 'no-store' })
+                    .then(function(r) { return r.json(); })
+                    .then(function(u) {
+                        render(u);
+                        // Keep asking while the check (or an install) is running.
+                        const busy = u.status === 'checking' || u.status === 'installing';
+                        timer = setTimeout(poll, busy ? 3000 : 60000);
+                    })
+                    .catch(function() { timer = setTimeout(poll, 10000); });
+            }
+            action.addEventListener('click', function() {
+                if (!premium) { action.disabled = true; action.textContent = 'Installing…'; }
+                post(premium ? 'open' : 'install').then(function() { clearTimeout(timer); timer = setTimeout(poll, 1500); });
+            });
+            $('updateClose').addEventListener('click', function() {
+                banner.hidden = true;
+                post('dismiss');
+            });
+            poll();
+        })();
 
         // ══ Start ═════════════════════════════════════════════════════════
         // Every number field drags like Blender's (the placement controls

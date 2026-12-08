@@ -684,6 +684,64 @@ def post_process_glb_path() -> pathlib.Path:
     return _POST_PROCESS_GLB_PATH
 
 
+# Update notice on the Post-processing page (GET /update_status, POST
+# /update_action {action: dismiss|install|open}) -- the same notice as the
+# sidebar's (panels._draw_header_and_update_banner). The state is a
+# snapshot refreshed on the main thread (refresh_update_state), since the
+# dismissed version lives in the add-on preferences; actions are queued
+# and run there too (process_update_actions).
+_update_state: dict = {'status': 'checking'}
+_pending_update_actions: 'queue.Queue[str]' = queue.Queue()
+
+
+def refresh_update_state() -> None:
+    """Rebuild the /update_status snapshot from updater + preferences.
+    Main thread only."""
+    from . import addon_preferences, temp, updater
+
+    if _update_state.get('status') == 'installing':
+        if updater.status not in ('installed', 'error'):
+            return
+    premium = bool(temp.PREMIUMVERSION)
+    if premium:
+        status, latest = updater.premium_status, updater.premium_latest_version
+    else:
+        status, latest = updater.status, updater.latest_version
+    version = '.'.join(str(x) for x in latest) if latest else ''
+    if status == 'update_available':
+        try:
+            if addon_preferences.get_prefs().dismissed_update_version == version:
+                status = 'dismissed'
+        except (AttributeError, KeyError):
+            pass
+    _update_state.clear()
+    _update_state.update(status=status, version=version, premium=premium,
+                         current='.'.join(str(x) for x in const.ADDON_VERSION))
+
+
+def process_update_actions() -> None:
+    """Run the update notice's queued button clicks. Main thread only."""
+    import bpy  # type: ignore
+
+    from . import addon_preferences
+
+    while True:
+        try:
+            action = _pending_update_actions.get_nowait()
+        except queue.Empty:
+            return
+        version = _update_state.get('version', '')
+        if action == 'dismiss' and version:
+            addon_preferences.get_prefs().dismissed_update_version = version
+        elif action == 'open':
+            bpy.ops.tp3d.open_premium_update()
+        elif action == 'install':
+            # Blocks this tick while the zip downloads, like the sidebar's
+            # button; the install itself runs on a timer afterwards.
+            bpy.ops.tp3d.install_update()
+        refresh_update_state()
+
+
 def drain_pending_prefetch() -> list:
     """Pop every prefetch request payload queued since the last call."""
     requests = []
@@ -1894,6 +1952,15 @@ class _Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
+        if self.path == '/update_status':
+            # The Post-processing page's update notice -- see refresh_update_state.
+            body = json.dumps(_update_state).encode('utf-8')
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if self.path == '/post_process_status':
             body = json.dumps(_post_process_job).encode('utf-8')
             self.send_response(200)
@@ -2218,6 +2285,22 @@ class _Handler(BaseHTTPRequestHandler):
             if isinstance(payload, dict):
                 _model_preview_job.update(status='queued', message='')
                 _pending_model_previews.put(payload)
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/plain')
+            self.send_header('Content-Length', '2')
+            self.end_headers()
+            self.wfile.write(b'ok')
+            return
+        if self.path == '/update_action':
+            length = int(self.headers.get('Content-Length', 0))
+            try:
+                action = json.loads(self.rfile.read(length)).get('action')
+            except (json.JSONDecodeError, AttributeError):
+                action = None
+            if action in ('dismiss', 'install', 'open'):
+                if action == 'install':
+                    _update_state['status'] = 'installing'
+                _pending_update_actions.put(action)
             self.send_response(200)
             self.send_header('Content-Type', 'text/plain')
             self.send_header('Content-Length', '2')

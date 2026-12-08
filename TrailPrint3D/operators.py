@@ -6238,6 +6238,9 @@ class TP3D_OT_post_process_generator(bpy.types.Operator):
         mp.merge_settings_snapshot(utils.build_online_access_state())
         # The export dock's Print Profile dropdown and its manager.
         mp.process_slicer_profile_requests(context.scene.tp3d)
+        # The 3D view's update notice (same as the sidebar's).
+        mp.process_update_actions()
+        mp.refresh_update_state()
 
         # One request per tick, so the page's status polls get answered
         # between long actions.
