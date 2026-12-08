@@ -1536,7 +1536,9 @@ def cut_into_puzzle_pieces(
     how the picker page lays out its rows x columns jigsaw grid over the
     drawn rectangle. Each piece's boundary is expected to already include its
     interlocking tab/blank curves; this function does not generate jigsaw
-    geometry itself.
+    geometry itself. An optional 'center': [x, y] (same normalization) sets
+    the piece's origin directly -- sent for hex/radial pieces, whose row/col
+    don't describe a rectangular grid.
 
     `tolerance_mm` -- real-world gap to leave between adjacent pieces.
     Applied as a uniform inward `buffer()` on every piece polygon, which
@@ -1814,10 +1816,29 @@ def cut_into_puzzle_pieces(
             # center, and not this shape's own bounding-box center, which tabs/
             # blanks skew off-center) is also what callers like BottomText rely
             # on obj.location for afterward.
-            cell_dx = ((col + 0.5) / cols_total - 0.5) * grid_w
-            cell_dy = ((row + 0.5) / rows_total - 0.5) * grid_h
-            bpy.context.scene.cursor.location.x = grid_cx + cell_dx * grid_cos - cell_dy * grid_sin
-            bpy.context.scene.cursor.location.y = grid_cy + cell_dx * grid_sin + cell_dy * grid_cos
+            # Hex/radial pieces carry their own normalized "center" (their
+            # row/col are axial hex / ring-segment indices, not a rectangular
+            # grid, so the cell math below would put them on a fake square
+            # grid). It's normalized against the same rotated bbox as
+            # "points", so no rotation is applied here. A heavily boundary-
+            # clipped hex can have its nominal center outside what is left
+            # of it -- fall back to a point inside the piece then.
+            center = piece.get("center")
+            if center:
+                origin_x = x_min + center[0] * (x_max - x_min)
+                origin_y = y_min + center[1] * (y_max - y_min)
+                if not seam_poly.contains(g2d.Point(origin_x, origin_y)):
+                    inside = seam_poly.centroid
+                    if not seam_poly.contains(inside):
+                        inside = seam_poly.representative_point()
+                    origin_x, origin_y = inside.x, inside.y
+            else:
+                cell_dx = ((col + 0.5) / cols_total - 0.5) * grid_w
+                cell_dy = ((row + 0.5) / rows_total - 0.5) * grid_h
+                origin_x = grid_cx + cell_dx * grid_cos - cell_dy * grid_sin
+                origin_y = grid_cy + cell_dx * grid_sin + cell_dy * grid_cos
+            bpy.context.scene.cursor.location.x = origin_x
+            bpy.context.scene.cursor.location.y = origin_y
             set_origin_to_3d_cursor(piece_obj)
 
             _bevel_bottom_edges(piece_obj, bevel_width)

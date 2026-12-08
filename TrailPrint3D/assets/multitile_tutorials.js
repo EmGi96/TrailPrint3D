@@ -510,15 +510,17 @@ function tp3dMultitileTutorialGpx() {
         {
             target: '#map',
             title: 'Grid placed around the trail',
-            text: 'The orange box and the grid were placed automatically around the full extent of the trail.<br><br>' +
+            text: 'The orange box and the grid were placed automatically around the whole trail.<br><br>' +
                   'The rectangle shape works well for linear routes — each tile covers a different section.'
         },
         {
             target: function() { return document.getElementById('subdivisionSlider').parentElement; },
             placement: 'right',
             title: 'Set the segments',
-            text: '<b>Segments</b> controls how many tiles the trail is split into.<br><br>' +
-                  'Drag the slider to <b>2</b> to get two tiles: one for each half of the route.',
+            text: '<b>Segments</b> is the number of tiles along the longer side of the orange box. The other ' +
+                  'side gets as many tiles as it needs.<br><br>' +
+                  'Drag the slider to <b>2</b>. The box around this trail is square, so you get ' +
+                  '<b>2 × 2 = 4 tiles</b>.',
             demo: tp3dMtDemoSlider('subdivisionSlider', TP3D_MT_SEGMENTS),
             waitFor: tp3dMtWaitForSlider(function() { return tp3dMtSegmentsValue() === TP3D_MT_SEGMENTS; }),
             waitText: 'Set Segments to 2',
@@ -542,8 +544,8 @@ function tp3dMultitileTutorialGpx() {
             target: '#totalSizeInfo',
             placement: 'right',
             title: 'Total map size',
-            text: 'The total display size of both tiles together is shown here. ' +
-                  'Adjust <b>Size (mm)</b> to change how big each individual tile is.'
+            text: 'Here you can see how big the finished map is, with all tiles and the gaps between them.<br><br>' +
+                  '<b>Size (mm)</b> above sets how big <b>each tile</b> is, not the whole map.'
         },
         {
             target: function() { return document.getElementById('resolutionSlider').parentElement; },
@@ -566,7 +568,7 @@ function tp3dMultitileTutorialGpx() {
             target: ['#send', '.export-folder-pick'],
             placement: 'right',
             title: 'Generate your tiles',
-            text: 'Click <b>Generate</b> to generate both trail tiles.',
+            text: 'Click <b>Generate</b> to generate all tiles. The trail runs across them.',
             waitFor: tp3dTutorial.waitForClick('#send'),
             waitText: 'Click Generate',
             skippable: true
@@ -583,7 +585,7 @@ function tp3dMultitileTutorialCountry() {
             title: 'Create a country map',
             text: 'A GeoJSON file holds a real geographic boundary — a country, a region, a park. ' +
                   'Import it and the grid is clipped to that exact outline, so each tile follows the border.<br><br>' +
-                  'We will split <b>Germany</b> into two tiles.<br><br>' +
+                  'We will split <b>Germany</b> into four tiles.<br><br>' +
                   'You can exit this tutorial at any time with <b>✕</b> or <b>Esc</b>.'
         },
         {
@@ -606,7 +608,8 @@ function tp3dMultitileTutorialCountry() {
             target: function() { return document.getElementById('subdivisionSlider').parentElement; },
             placement: 'right',
             title: 'Set the segments',
-            text: '<b>Segments</b> sets how many tiles wide the country is split.<br><br>' +
+            text: '<b>Segments</b> is the number of tiles along the longer side of the orange box. The other ' +
+                  'side gets as many tiles as it needs.<br><br>' +
                   'Drag it to <b>2</b>.',
             demo: tp3dMtDemoSlider('subdivisionSlider', TP3D_MT_SEGMENTS),
             waitFor: tp3dMtWaitForSlider(function() { return tp3dMtSegmentsValue() === TP3D_MT_SEGMENTS; }),
@@ -617,8 +620,8 @@ function tp3dMultitileTutorialCountry() {
         {
             target: '#map',
             title: 'Tiles clipped to Germany',
-            text: 'The grid is now split into two columns. Tiles that lie fully outside Germany\'s border are ' +
-                  'removed, and the rest follow its outline exactly.<br><br>' +
+            text: 'Germany is taller than it is wide, so you get <b>2 rows of 2 tiles</b>. Each tile is cut to ' +
+                  'Germany\'s border, and tiles that lie fully outside it are left out.<br><br>' +
                   'You can drag the orange box to reposition or resize it if you want a different crop.'
         },
         {

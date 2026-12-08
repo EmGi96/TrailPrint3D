@@ -740,6 +740,9 @@
             var files = Array.from(e.target.files).slice(0, 1);
             this.value = '';
             if (!files.length) return;
+            // No trail on the map before: an area that's already drawn is
+            // moved onto the new trail (below).
+            var firstTrail = gpxPaths.length === 0;
             if (gpxPaths.length > 0) {
                 gpxPaths = []; gpxNames = [];
                 gpxLayer.clearLayers();
@@ -784,10 +787,14 @@
                             // trail point (trail ~80% of it), and fit to that
                             // instead. Only when no area is drawn yet -- an
                             // existing one (including one restored from the
-                            // previous session) is kept. Skipped for a GeoJSON
-                            // boundary, which is the tile outline instead.
+                            // previous session) is kept, but moved onto the
+                            // trail's center (same size) when this is the first
+                            // trail. Skipped for a GeoJSON boundary, which is
+                            // the tile outline instead.
                             if (coords === null && geojsonPaths.length === 0) {
                                 placeShapeAroundBounds(gpxLayer.getBounds(), 0.8, tp3dLayerLatLngs(gpxLayer));
+                            } else if (firstTrail && coords && geojsonPaths.length === 0) {
+                                tp3dCenterShapeOnTrail();
                             }
                             tp3dFitTrailImport();
                         }
@@ -1239,6 +1246,13 @@
             // Keep this window: it shows the progress, then turns into the
             // Post-processing page for the new map (picker_ui.js).
             payload.stay_open = true;
+            // Settings Blender applies once this map is built (the Local DEM
+            // tutorial puts the Elevation source back this way: sent through
+            // /update_setting now, it would already apply to this map).
+            if (window.tp3dSettingsAfterGenerate) {
+                payload.after_settings = window.tp3dSettingsAfterGenerate;
+                window.tp3dSettingsAfterGenerate = null;
+            }
             tp3dPushHistory(tp3dBuildStateSnapshot(), tp3dHistorySummary(), tp3dHistoryThumbnail()).then(function(historyId) {
                 payload.history_id = historyId;
                 return fetch('http://127.0.0.1:' + PORT + '/confirm', {

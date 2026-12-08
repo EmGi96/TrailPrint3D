@@ -601,7 +601,10 @@ var tp3dTutorial = (function() {
 
     // opts.onComplete runs only when the tutorial is finished -- its last
     // step passed -- not when it's exited early (✕, Esc, stop()).
+    // opts.onEnd runs whenever the tutorial ends, finished or exited early
+    // (after onExit of the step it ended on, before onComplete).
     var onComplete = null;
+    var onEnd = null;
     var skipped = {};  // step indices skipped via skipIf (never shown) this run
     var shown = {};    // step indices shown this run
     var reviewing = false;  // current step was revisited (see go())
@@ -612,6 +615,7 @@ var tp3dTutorial = (function() {
         build();
         steps = stepList;
         onComplete = (opts && opts.onComplete) || null;
+        onEnd = (opts && opts.onEnd) || null;
         skipped = {};
         shown = {};
         reviewing = false;
@@ -636,6 +640,9 @@ var tp3dTutorial = (function() {
         document.removeEventListener('pointerdown', onPointerDown, true);
         document.removeEventListener('pointerup', onPointerUp, true);
         root.classList.remove('active');
+        var end = onEnd;
+        onEnd = null;
+        if (end) { try { end(); } catch (e) {} }
     }
 
     // Resolves (once) when the user clicks anything matching *selector*.
@@ -702,7 +709,9 @@ var tp3dTutorial = (function() {
 //              look at the page's current state), or null for a placeholder
 //              entry that's listed but not available yet. Optional prepare
 //              is called right before the tutorial starts (e.g. to reset
-//              the page to a known state).
+//              the page to a known state). Optional onEnd is called when
+//              the tutorial ends, finished or exited early (e.g. to undo a
+//              setting the tutorial changed).
 //   offerId    optional: enables window.tp3dOfferTutorials(), which -- the
 //              first time this generator is used -- shows a one-step guide
 //              pointing out the button (a demo mouse glides over and clicks
@@ -846,7 +855,8 @@ function tp3dTutorialMenu(opts) {
                     console.error('[TP3D tutorial] prepare failed:', e);
                 }).then(function() {
                     tp3dTutorial.start(tut.steps(), {
-                        onComplete: tut.id ? function() { markComplete(tut.id); } : null
+                        onComplete: tut.id ? function() { markComplete(tut.id); } : null,
+                        onEnd: typeof tut.onEnd === 'function' ? tut.onEnd : null
                     });
                 });
             });

@@ -120,6 +120,10 @@ function tp3dResetMapGenerator() {
 
     saveState();
 
+    // A Local DEM File left on (e.g. by the Local DEM tutorial) would make
+    // every other tutorial's terrain come out flat outside that file.
+    tp3dApiBackToMapterhorn();
+
     // Same defaults the page itself starts with: the static HTML's slider
     // value, and Size from the scene's Object Size (OBJ_SIZE, as on load).
     setInput('resolutionSlider', document.getElementById('resolutionSlider').defaultValue || 8);
@@ -227,6 +231,11 @@ function tp3dHasGpx() {
     return typeof gpxPaths !== 'undefined' && gpxPaths.length > 0;
 }
 
+// The Matterhorn with Zermatt below it -- where the first tutorial starts:
+// one unmistakable peak in the middle of the view, so the area drawn there
+// makes a striking first map.
+var TP3D_MATTERHORN_VIEW_BOUNDS = [[45.94, 7.60], [46.01, 7.72]];
+
 function tp3dMapTutorialNoGpx() { return tp3dMapGenerateSteps(false); }
 function tp3dMapTutorialGpx() { return tp3dMapGenerateSteps(true); }
 
@@ -249,7 +258,9 @@ function tp3dMapGenerateSteps(withGpx) {
             target: '#shapeToggle',
             interactive: true,
             placement: 'right',
-            title: 'Select a shape'
+            title: 'Select a shape',
+            text: 'Pick the outline of your map: a rectangle, square, hexagon, circle and more.<br><br>' +
+                  'Hover over a shape to see its name, then click <b>Next</b>.'
         }
     ];
     var gpx = [
@@ -257,9 +268,12 @@ function tp3dMapGenerateSteps(withGpx) {
             target: '#importGpx',
             placement: 'right',
             title: 'Import a GPX file',
-            text: 'Click <b>Import GPX</b> and pick the GPX file of your route.<br><br>' +
+            text: 'A <b>GPX file</b> is a recorded route, exported from apps like Komoot, Strava or your GPS ' +
+                  'watch. Click <b>Import GPX</b> and pick the GPX file of your route. The map is placed around ' +
+                  'it automatically.<br><br>' +
                   'No GPX file at hand? Use our sample route instead.<br><br>' +
-                  'We picked the <b>hexagon</b> shape for this tutorial.',
+                  'We picked the <b>hexagon</b> shape for this tutorial.<br><br>' +
+                  'You can exit this tutorial at any time with <b>✕</b> or <b>Esc</b>.',
             buttons: [{ label: 'Use sample GPX file', onClick: tp3dLoadSampleGpx }],
             waitFor: tp3dTutorial.waitUntil(tp3dHasGpx),
             waitText: 'Import a GPX file'
@@ -275,7 +289,8 @@ function tp3dMapGenerateSteps(withGpx) {
             target: '#drawBtn',
             placement: 'right',
             title: 'Draw your area',
-            text: 'Move the map to the place you want to print, then click the <b>pencil</b> to start drawing.',
+            text: 'We zoomed to the <b>Matterhorn</b> in Switzerland for you. You can also move the map to any ' +
+                  'other place you want to print.<br><br>Then click the <b>pencil</b> to start drawing.',
             waitFor: tp3dTutorial.waitForClick('#drawBtn'),
             waitText: 'Click the pencil',
             skipIf: tp3dHasDrawnArea
@@ -347,7 +362,11 @@ function tp3dMapGenerateSteps(withGpx) {
             text: 'Pick a different map background, like <b>Satellite</b> or <b>Topographic</b>, to see ' +
                   'your area better.',
             onEnter: tp3dHoldLayersOpen,
-            onExit: tp3dReleaseLayersOpen
+            onExit: tp3dReleaseLayersOpen,
+            // Goes on as soon as another background is picked.
+            waitFor: tp3dTutorial.waitForEvent(map, 'baselayerchange'),
+            waitText: 'Pick a background',
+            skippable: true
         },
         // Already shown at the end of the first tutorial -- left out of the GPX one.
         withGpx ? null : {
@@ -471,7 +490,8 @@ function tp3dMapTutorialColors() {
             placement: 'bottom',
             title: 'Map elements',
             text: 'These are the parts of your map that get their own color, like water, forest or roads.<br><br>' +
-                  'We placed a sample area for you to try them on.'
+                  'We placed a sample area for you to try them on.<br><br>' +
+                  'You can exit this tutorial at any time with <b>✕</b> or <b>Esc</b>.'
         },
         {
             target: '.element-source-switch-compact',
@@ -490,13 +510,14 @@ function tp3dMapTutorialColors() {
             waitText: 'Click an element',
             skippable: true
         },
+        // Skipped when Forest was already switched on in the step above.
         Object.assign(tp3dPrefetchElementStep(
             'forest',
             'Enable forests',
             'Click the <b>Forest</b> chip to include forests in your colored map.',
             'Click Forest',
             null
-        ), { skipIf: function() { return !tp3dIsOsm(); } }),
+        ), { skipIf: function() { return !tp3dIsOsm() || tp3dElementMatches('forest'); } }),
         {
             target: function() {
                 var wrap = tp3dElementChipWrap('water');
@@ -505,7 +526,8 @@ function tp3dMapTutorialColors() {
             interactive: true,
             placement: 'right',
             title: 'Pick the kind of water',
-            text: 'Hover over <b>Water</b> to choose which kinds to include.<br><br>' +
+            text: 'Hover over <b>Water</b> to choose which kinds to include. Water has to be on (green) to ' +
+                  'change them; click it to switch it on.<br><br>' +
                   '<b>Small Rivers</b> and <b>Big Rivers</b> are only needed if one of your rivers is missing.',
             // Holds the flyout open for the step, and closes it again after.
             onEnter: function() { tp3dHoldFlyoutOpen('water'); },
@@ -520,6 +542,30 @@ function tp3dMapTutorialColors() {
             waitFor: tp3dTutorial.waitForClick('.settings-gear-btn'),
             waitText: 'Click Settings',
             skipIf: tp3dSettingsOpen
+        },
+        {
+            // Found through its switch: Element Smoothing's row carries the
+            // same .element-mode-row class and comes first.
+            target: function() {
+                var sw = tp3dInSettings('.element-mode-switch')();
+                return sw ? sw.closest('.adv-field-row') : null;
+            },
+            interactive: true,
+            placement: 'bottom',
+            width: 360,
+            title: 'How the colors are printed',
+            text: '<b>Element Print Mode</b> decides how the colors end up on your print:' +
+                  '<ul class="tp3d-tut-list">' +
+                  '<li><b>Paint:</b> the colors are painted on the map, which is printed in one piece on a ' +
+                  'multi-color printer</li>' +
+                  '<li><b>Single Extruder:</b> every element is its own piece, printed separately and pressed ' +
+                  'into its cutout. No multi-color printer needed</li>' +
+                  '<li><b>Multi Extruder:</b> every element is a thin shell sitting in the map, printed together ' +
+                  'with it on a multi-color printer. Helps against colors bleeding into each other</li>' +
+                  '</ul>' +
+                  'Hover over an option\'s <b>?</b> for a picture.',
+            onEnter: function() { if (window.tp3dActivateSettingsTab) window.tp3dActivateSettingsTab('elements'); },
+            skipIf: function() { return !tp3dSettingsOpen(); }
         },
         {
             target: tp3dSettingsCard('water'),
@@ -546,6 +592,8 @@ function tp3dMapTutorialColors() {
                   '<li><b>Width Multiplier:</b> thicker or thinner roads</li>' +
                   '<li><b>Height:</b> how far the roads stick out</li>' +
                   '<li><b>Cut Tolerance:</b> small gap around roads in Single Extruder mode, so the pieces fit</li>' +
+                  '<li><b>Railway Width:</b> how wide railways are printed (they have their own color)</li>' +
+                  '<li><b>Paint Roads:</b> Paint mode only: paints the roads into the map\'s colors</li>' +
                   '</ul>',
             skipIf: function() { return !tp3dIsOsm(); }
         },
@@ -587,7 +635,8 @@ function tp3dMapTutorialShapes() {
             title: 'Import a GeoJSON boundary',
             text: 'A GeoJSON file holds a real outline, like a country, region or park border. ' +
                   'Your map takes exactly that shape.<br><br>' +
-                  'Click <b>GeoJSON</b> to pick a file, or try our sample of Germany.',
+                  'Click <b>GeoJSON</b> to pick a file, or try our sample of Germany.<br><br>' +
+                  'You can exit this tutorial at any time with <b>✕</b> or <b>Esc</b>.',
             buttons: [{ label: 'Use sample GeoJSON', onClick: tp3dLoadSampleGeojson }],
             waitFor: tp3dTutorial.waitUntil(tp3dHasGeojson),
             waitText: 'Import a GeoJSON file'
@@ -627,8 +676,11 @@ function tp3dMapTutorialShapes() {
             },
             placement: 'right',
             title: 'Remove an imported file',
-            text: 'To go back to a normal shape, click <b>Clear SVG Shape</b> or pick another shape. ' +
-                  'An imported GeoJSON has a <b>Clear GeoJSON</b> button in the same place.'
+            text: 'To go back to a normal shape, click <b>Clear SVG Shape</b>. ' +
+                  'An imported GeoJSON has a <b>Clear GeoJSON</b> button in the same place.',
+            waitFor: tp3dTutorial.waitUntil(function() { return !tp3dHasSvgShape(); }),
+            waitText: 'Click Clear SVG Shape',
+            skippable: true
         }
     ];
 }
@@ -790,13 +842,14 @@ function tp3dMapTutorialPrefetch() {
             title: 'Prefetch and edit Elements',
             text: 'Prefetching shows the map elements or land-cover areas on the map before you generate, ' +
                   'so you can pick which ones to keep.<br><br>' +
-                  'It works with both <b>OSM</b> and <b>ESA WorldCover</b> selected.'
+                  'It works with both <b>OSM</b> and <b>ESA WorldCover</b> selected.<br><br>' +
+                  'You can exit this tutorial at any time with <b>✕</b> or <b>Esc</b>.'
         },
         {
             target: '#map',
             title: 'Munich old town',
             text: 'We zoomed into Munich\'s old town, right next to the river Isar. ' +
-                  'The orange box is the area whose elements get prefetched.',
+                  'The blue box is the area whose elements get prefetched.',
             onEnter: function() {
                 tp3dAllElementsOff(true);
                 tp3dZoomToMunich();
@@ -890,6 +943,16 @@ function tp3dIsLocalDem() {
     var select = tp3dApiSelect();
     return !!select && select.value === 'LOCAL_DEM';
 }
+// Elevation source from Local DEM File back to Mapterhorn, through its own
+// Settings select (same /update_setting call and row visibility as a user's
+// pick). The DEM File itself stays selected. True if it was switched.
+function tp3dApiBackToMapterhorn() {
+    var select = tp3dApiSelect();
+    if (!select || select.value !== 'LOCAL_DEM') return false;
+    select.value = 'MAPTERHORN';
+    select.dispatchEvent(new Event('change'));
+    return true;
+}
 function tp3dDemPathRow() {
     var cell = document.querySelector('#settingsModal .dem-path-cell');
     return cell ? cell.closest('.adv-field-row') : null;
@@ -957,6 +1020,44 @@ function tp3dPrepareLocalDemTutorial() {
         }).catch(function() {});
         SETTINGS_STATE.demFilePath = '';
     }
+
+    // A map generated during the tutorial still uses the DEM File; Blender
+    // switches the source back once it's built (sendPayload, operators.py).
+    window.tp3dSettingsAfterGenerate = { api: 'MAPTERHORN' };
+}
+
+// End of the Local DEM tutorial, finished or exited: the Elevation source
+// goes back to Mapterhorn. When Generate was clicked, sendPayload has already
+// taken tp3dSettingsAfterGenerate along and Blender switches it after the
+// build; otherwise it's switched here, and the user is told.
+function tp3dEndLocalDemTutorial() {
+    var pending = window.tp3dSettingsAfterGenerate;
+    window.tp3dSettingsAfterGenerate = null;
+    if (!pending) return;
+    if (tp3dApiBackToMapterhorn()) {
+        tp3dAlert('The tutorial is over, so the Elevation source was set back to Mapterhorn. ' +
+                  'To use your GeoTIFF file again, open Settings → Other and set Elevation source to ' +
+                  'Local DEM File. Your file stays selected there.', 'Elevation source reset');
+    }
+}
+
+// Puts a square area in the middle of the DEM File's coverage, half the size
+// of its shorter side, so it sits well inside the green outline (the sample
+// area tp3dPlaceSampleArea uses is wider than the sample file). Kept as is
+// when an area is already drawn inside the coverage.
+function tp3dPlaceAreaInsideDem() {
+    if (typeof tp3dDemLayer === 'undefined' || !tp3dDemLayer.getLayers().length) {
+        if (!tp3dHasDrawnArea()) tp3dPlaceSampleArea();
+        return;
+    }
+    var cover = tp3dDemLayer.getBounds();
+    if (tp3dHasDrawnArea() && typeof rectLayer !== 'undefined' && rectLayer &&
+        cover.contains(rectLayer.getBounds())) return;
+    var nw = map.project(cover.getNorthWest(), 0), se = map.project(cover.getSouthEast(), 0);
+    var half = Math.min(se.x - nw.x, se.y - nw.y) / 4;
+    var cx = (nw.x + se.x) / 2, cy = (nw.y + se.y) / 2;
+    var inner = L.latLngBounds(map.unproject([cx - half, cy - half], 0), map.unproject([cx + half, cy + half], 0));
+    placeShapeAroundBounds(inner, 1);
 }
 
 function tp3dZoomToDemCoverage() {
@@ -974,7 +1075,9 @@ function tp3dMapTutorialLocalDem() {
             text: 'A <b>GeoTIFF DEM</b> is an image file where every pixel holds a <b>height</b> instead of a color, ' +
                   'and that knows exactly where on Earth it lies.<br><br>' +
                   'Many national mapping agencies offer them for free, often far more detailed than the online ' +
-                  'elevation services. With your own file, the terrain is read from it instead of being downloaded.'
+                  'elevation services. With your own file, the terrain is read from it instead of being downloaded.' +
+                  '<br><br>No file of your own? There\'s a small sample later in this tutorial.<br><br>' +
+                  'You can exit this tutorial at any time with <b>✕</b> or <b>Esc</b>.'
         },
         {
             target: '.settings-gear-btn',
@@ -1049,7 +1152,7 @@ function tp3dMapTutorialLocalDem() {
             text: 'We placed an area inside the coverage for you. Move or resize it as you like, ' +
                   'just keep it within the green outline.',
             onEnter: function() {
-                if (!tp3dHasDrawnArea()) tp3dPlaceSampleArea();
+                tp3dPlaceAreaInsideDem();
                 tp3dZoomToDemCoverage();
             },
             interactive: true
@@ -1059,7 +1162,9 @@ function tp3dMapTutorialLocalDem() {
             placement: 'right',
             title: 'Generate your map',
             text: 'Click <b>Generate</b>. The terrain now comes from your file.<br><br>' +
-                  'The setting stays on until you switch the <b>Elevation source</b> back in the settings.',
+                  'When the tutorial is over, the <b>Elevation source</b> is set back to <b>Mapterhorn</b> ' +
+                  '(after this map is built). To use your file again, set it to <b>Local DEM File</b> in ' +
+                  'Settings → Other; your file stays selected.',
             waitFor: tp3dTutorial.waitForClick('#send'),
             waitText: 'Click Generate',
             skippable: true
@@ -1198,6 +1303,10 @@ function tp3dDemoClickEsa() {
 // Settings popup's Puzzle tab (settings_modal.js's tp3dBuildPuzzleTab).
 function tp3dPlateTabPanel() { return document.getElementById('plateTabFields'); }
 function tp3dShowPlateTab() { if (window.tp3dActivateSettingsTab) window.tp3dActivateSettingsTab('puzzle'); }
+function tp3dPuzzleTabActive() {
+    var tab = document.getElementById('settings-tab-puzzle');
+    return !!tab && tab.classList.contains('active');
+}
 
 function tp3dIsTopoLayer() {
     return typeof activeBaseLayerName !== 'undefined' && activeBaseLayerName === 'Topographic';
@@ -1568,12 +1677,19 @@ function tp3dSlidingTutorialCreate() {
             onExit: tp3dSlidingStopGridHint
         },
         {
-            target: '#map',
+            // Focused on the drawn area, with the popup beside it: centered
+            // on the whole map, the popup covered the top row of tiles.
+            target: function() {
+                var el = typeof rectLayer !== 'undefined' && rectLayer && rectLayer.getElement && rectLayer.getElement();
+                return el || document.getElementById('map');
+            },
             interactive: true,
+            placement: 'right',
             title: 'Pick the empty slot',
             text: 'The <b>red dashed</b> tile is the empty slot. It isn\'t generated, so the other tiles ' +
                   'have room to slide.<br><br>' +
-                  'Click any tile to make it the empty one instead. This is optional.',
+                  'Click any tile to make it the empty one instead. For the middle tile, click next to ' +
+                  'the round handle in its center. This is optional.',
             demo: tp3dDemoClickSlidingTile
         },
         {
@@ -1589,15 +1705,26 @@ function tp3dSlidingTutorialCreate() {
         {
             target: '.settings-gear-btn',
             placement: 'bottom',
-            title: 'Corners and tolerance',
-            text: '<b>Corner Radius</b> and <b>Tolerance</b> are in the settings.<br><br>' +
+            title: 'Puzzle settings',
+            text: 'The tiles\' <b>Corner Radius</b> and <b>Tolerance</b>, and the <b>frame</b> around ' +
+                  'them, are set in the settings.<br><br>' +
                   'Click <b>Settings</b>.',
             waitFor: tp3dTutorial.waitForClick('.settings-gear-btn'),
             waitText: 'Click Settings',
             skippable: true,
             skipIf: tp3dSettingsOpen
         },
-        // Only shown when the settings were opened on the step above.
+        // This and the steps up to "Close the settings" are only shown when
+        // the settings were opened on the step above.
+        {
+            target: function() { return document.getElementById('settings-tab-puzzle'); },
+            placement: 'bottom',
+            title: 'The Puzzle tab',
+            text: 'Everything about the puzzle itself is on the <b>Puzzle</b> tab. Click it.',
+            waitFor: tp3dTutorial.waitUntil(tp3dPuzzleTabActive),
+            waitText: 'Click Puzzle',
+            skipIf: function() { return !tp3dSettingsOpen() || tp3dPuzzleTabActive(); }
+        },
         {
             target: function() {
                 return ['#cornerRadiusInput', '#toleranceInput'].map(function(sel) {
@@ -1614,6 +1741,17 @@ function tp3dSlidingTutorialCreate() {
                   'the best results.<br><br>' +
                   'We keep the defaults for this tutorial.',
             onEnter: function() { if (window.tp3dActivateSettingsTab) window.tp3dActivateSettingsTab('puzzle'); },
+            skipIf: function() { return !tp3dSettingsOpen(); }
+        },
+        {
+            target: tp3dPlateTabPanel,
+            interactive: true,
+            title: 'The frame',
+            text: 'Every sliding puzzle comes with a <b>frame</b> that keeps the tiles together. The dashed ' +
+                  'black line on the map is its outline.<br><br>' +
+                  'Set the frame\'s thickness, corner radius and text here. <b>Terrain on Frame</b> ' +
+                  'continues the map onto the frame.',
+            onEnter: tp3dShowPlateTab,
             skipIf: function() { return !tp3dSettingsOpen(); }
         },
         {
@@ -1663,37 +1801,6 @@ function tp3dSlidingTutorialCreate() {
             skipIf: tp3dIsOsm
         },
         {
-            target: '.settings-gear-btn',
-            placement: 'bottom',
-            title: 'The frame',
-            text: 'Every sliding puzzle comes with a <b>frame</b> that keeps the tiles together. The dashed ' +
-                  'black line on the map is its outline.<br><br>' +
-                  'Its thickness, corners and text are in the settings, on the <b>Puzzle</b> tab. ' +
-                  'Click <b>Settings</b> to have a look. This is optional.',
-            waitFor: tp3dTutorial.waitForClick('.settings-gear-btn'),
-            waitText: 'Click Settings',
-            skippable: true,
-            skipIf: tp3dSettingsOpen
-        },
-        // Only shown when the settings were opened on the step above.
-        {
-            target: tp3dPlateTabPanel,
-            interactive: true,
-            title: 'Frame settings',
-            text: 'Set the frame\'s thickness, corner radius and text here. <b>Terrain on Frame</b> ' +
-                  'continues the map onto the frame.',
-            onEnter: tp3dShowPlateTab,
-            skipIf: function() { return !tp3dSettingsOpen(); }
-        },
-        {
-            target: tp3dInSettings('.tp3d-modal-close-btn'),
-            title: 'Close the settings',
-            text: 'Your changes are saved right away. Close the settings to continue.',
-            waitFor: tp3dTutorial.waitUntil(function() { return !tp3dSettingsOpen(); }),
-            waitText: 'Close the settings',
-            skipIf: function() { return !tp3dSettingsOpen(); }
-        },
-        {
             target: ['#send', '.export-folder-pick'],
             placement: 'right',
             title: 'Generate your puzzle',
@@ -1739,7 +1846,10 @@ var TP3D_MAP_TUTORIAL_MENU = {
             id: 'map-generate',
             title: 'Map Generation Basics',
             description: 'Pick any place in the world and turn it into a 3D map.',
-            prepare: tp3dResetMapGenerator,
+            prepare: function() {
+                tp3dResetMapGenerator();
+                map.fitBounds(TP3D_MATTERHORN_VIEW_BOUNDS);
+            },
             steps: tp3dMapTutorialNoGpx
         },
         {
@@ -1787,6 +1897,7 @@ var TP3D_MAP_TUTORIAL_MENU = {
             title: 'Use local Datasets (GeoTiff)',
             description: 'Use your own elevation file and see which area it covers.',
             prepare: tp3dPrepareLocalDemTutorial,
+            onEnd: tp3dEndLocalDemTutorial,
             steps: tp3dMapTutorialLocalDem
         }
     ]

@@ -2500,6 +2500,15 @@ function tp3dBuildElementsTab() {
     sourceSection.grid.appendChild(tp3dBuildOsmSmoothingToggle());
     wrap.appendChild(sourceSection.card);
 
+    // The Paint/Single/Multi Extruder switch on its own line, then the
+    // Element Tolerance and Element Thickness it gates side by side --
+    // above the element cards, since it decides how all of them print.
+    var modeSection = tp3dBuildSection('Print Mode', 'settings-grid-2');
+    if (typeof ELEMENT_SOURCE !== 'undefined') modeSection.grid.appendChild(tp3dBuildElementModeSwitch());
+    modeSection.grid.appendChild(tp3dBuildFieldRow(ELEMENT_TOLERANCE_FIELD));
+    modeSection.grid.appendChild(tp3dBuildFieldRow(ELEMENT_SHELL_THICKNESS_FIELD));
+    if (modeSection.grid.children.length) wrap.appendChild(modeSection.card);
+
     var cardsSection = tp3dBuildSection('Elements', 'elements-grid');
     wrap.appendChild(cardsSection.card);
 
@@ -2532,13 +2541,6 @@ function tp3dBuildElementsTab() {
         cardsSection.grid.appendChild(extrasRow);
     }
 
-    // The Paint/Single/Multi Extruder switch on its own line, then the
-    // Element Tolerance and Element Thickness it gates side by side.
-    var modeSection = tp3dBuildSection('Print Mode', 'settings-grid-2');
-    if (typeof ELEMENT_SOURCE !== 'undefined') modeSection.grid.appendChild(tp3dBuildElementModeSwitch());
-    modeSection.grid.appendChild(tp3dBuildFieldRow(ELEMENT_TOLERANCE_FIELD));
-    modeSection.grid.appendChild(tp3dBuildFieldRow(ELEMENT_SHELL_THICKNESS_FIELD));
-    if (modeSection.grid.children.length) wrap.appendChild(modeSection.card);
     tp3dRefreshMapTabVisibility();
 
     return wrap;

@@ -1815,8 +1815,12 @@ def create_post_process_tutorial_sample(context):
     context.scene.collection.children.link(col)
 
     def make_material(name, rgb):
-        mat = bpy.data.materials.get(name) if bpy.data.materials else None
-        mat = mat or bpy.data.materials.new(name)
+        # An existing one is shared with the user's own maps: used as it is,
+        # never recolored.
+        mat = bpy.data.materials.get(name)
+        if mat is not None:
+            return mat
+        mat = bpy.data.materials.new(name)
         mat.use_nodes = True
         bsdf = next((node for node in mat.node_tree.nodes if node.type == "BSDF_PRINCIPLED"), None)
         if bsdf is not None:
@@ -1843,6 +1847,7 @@ def create_post_process_tutorial_sample(context):
     bm.free()
     mesh.materials.append(base)
     mesh.materials.append(forest)
+    mesh.materials.append(water)
 
     map_obj = bpy.data.objects.new("Tutorial - Mountain", mesh)
     col.objects.link(map_obj)
@@ -1854,40 +1859,40 @@ def create_post_process_tutorial_sample(context):
     map_obj["objSize"] = 80.0
     map_obj["minThickness"] = 3.0
     map_obj["elementMode"] = "PAINT"
-    map_obj["Horizontal Scale"] = 1000000.0
+    # 1:10,000 on the ground (Horizontal Scale is mm per Web Mercator km,
+    # see ground_mm_per_meter): the 80 mm map spans 800 m, close enough for
+    # Trees' default crowns to print (TREE_MIN_MM_PER_M).
     map_obj["latitude"] = 47.0
+    map_obj["Horizontal Scale"] = 100.0 * math.cos(math.radians(47.0))
+    # 600 m of relief over the terrain's 3..14 mm (terrain._elevation_mm_per_meter):
+    # Contour Lines' default 100 m then comes out ~1.8 mm apart.
+    map_obj["Elevation Range (m)"] = 600.0
+    map_obj["lowestZ"] = 3.0
+    map_obj["highestZ"] = 14.0
+    # The outline a generated map stores (primitives.py) -- without it the
+    # Backplate tool refuses the map ("no stored outline").
+    map_obj["map_polygon_wkt"] = (f"POLYGON (({-half} {-half}, {half} {-half}, "
+                                  f"{half} {half}, {-half} {half}, {-half} {-half}))")
+    # What every generated map starts with (utils/metadata.py) -- Bottom Mark
+    # only marks maps that carry BottomMark = False.
+    map_obj["Dovetail"] = False
+    map_obj["MagnetHoles"] = False
+    map_obj["BottomMark"] = False
     map_obj["TP3DTutorialSample"] = True
 
+    # Painted on the map like Paint mode does (forest_source's "faces"):
+    # forest on the lower south-west slope for Trees, a lake in the low
+    # north-east corner.
     for polygon in mesh.polygons:
         if polygon.normal.z > 0.5:
             cx = sum(mesh.vertices[index].co.x for index in polygon.vertices) / len(polygon.vertices)
             cy = sum(mesh.vertices[index].co.y for index in polygon.vertices) / len(polygon.vertices)
-            polygon.material_index = 1 if (cx < -8.0 and cy < 8.0) else 0
-
-    # A real forest companion gives Trees a target instead of an empty demo.
-    bpy.ops.mesh.primitive_cube_add(size=1.0, location=(-18.0, -10.0, 6.0))
-    forest_obj = bpy.context.object
-    forest_obj.name = "Tutorial Forest"
-    forest_obj.scale = (14.0, 10.0, 0.8)
-    forest_obj["Object type"] = "FOREST"
-    forest_obj["TP3DTutorialSample"] = True
-    forest_obj.data.materials.append(forest)
-    for existing_col in list(forest_obj.users_collection):
-        for obj in list(existing_col.objects):
-            if obj is forest_obj:
-                existing_col.objects.unlink(forest_obj)
-    col.objects.link(forest_obj)
-
-    bpy.ops.mesh.primitive_cube_add(size=1.0, location=(20.0, 18.0, 3.0))
-    water_obj = bpy.context.object
-    water_obj.name = "Tutorial Lake"
-    water_obj.scale = (10.0, 6.0, 0.5)
-    water_obj["Object type"] = "WATER"
-    water_obj["TP3DTutorialSample"] = True
-    water_obj.data.materials.append(water)
-    for existing_col in list(water_obj.users_collection):
-        existing_col.objects.unlink(water_obj)
-    col.objects.link(water_obj)
+            if cx > 22.0 and cy > 22.0:
+                polygon.material_index = 2
+            elif cx < -8.0 and cy < 8.0:
+                polygon.material_index = 1
+            else:
+                polygon.material_index = 0
 
     context.scene.tp3d.currentMap = map_obj
     for obj in list(context.selected_objects):

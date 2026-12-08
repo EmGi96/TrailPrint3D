@@ -3213,14 +3213,34 @@ def test_tutorial_sample_creation():
     assert map_obj is not None
     assert map_obj.get("Object type") == "MAP"
     assert map_obj.get("TP3DTutorialSample") is True
-    assert any(o.get("Object type") == "FOREST" and o.get("TP3DTutorialSample")
-               for o in bpy.context.scene.objects)
-    assert any(o.get("Object type") == "WATER" and o.get("TP3DTutorialSample")
-               for o in bpy.context.scene.objects)
+    # Forest and lake are painted onto the map (Paint mode), not hidden parts.
+    used = {map_obj.data.materials[p.material_index].name for p in map_obj.data.polygons}
+    assert {"FOREST", "WATER"} <= used, used
 
     session = post_process.PostProcessSession(names)
     info = session.info(bpy.context)
     assert len(info["maps"]) == 1
+    # Every tool the Post-processing tutorials teach can run on it.
+    entry = info["maps"][0]
+    for key in ("treesReason", "recessReason", "dovetailReason", "backplateReason"):
+        assert entry[key] is None, (key, entry[key])
+    assert not entry["treesNoForest"] and not entry["treesTooSmall"]
+    assert entry["bottomMark"] is False
+    placed = {"map": map_obj.name, "x": 5.0, "y": -10.0, "rotation": 0, "bottom": False,
+              "operation": "paint", "color": [1, 1, 1]}
+    for action, params in (
+        ("contour_lines", {"realMeters": True, "distance": 100, "offset": 0, "thickness": 0.4}),
+        ("trees", {"shape": "mixed", "size": 8, "spacing": 12, "seed": 0, "skip": {}, "add": {}}),
+        ("backplate", {"plateMode": "SOLID_PLATE", "textLayout": "NONE"}),
+        ("bottom_mark", {"cutout": True}),
+        ("text", dict(placed, text="Peak", font="", size=8)),
+        ("pin", dict(placed, style="cone", height=4, diameter=1.6, cutout=False, clearance=0.2)),
+    ):
+        result = session.apply(bpy.context, action, params)
+        levels = [m["level"] for m in result["messages"]]
+        assert "INFO" in levels and "ERROR" not in levels, (action, _messages_text(result))
+        session.undo(bpy.context)
+    session.dispose()
 
 
 def _accessory(kind):

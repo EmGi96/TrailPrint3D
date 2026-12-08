@@ -4933,6 +4933,7 @@ class TP3D_OT_map_generator(bpy.types.Operator):
         self._processing = True
         stay_open = False
         succeeded = False
+        data = {}
         try:
             data = json.loads(rp.read_text(encoding="utf-8"))
             try:
@@ -4962,6 +4963,13 @@ class TP3D_OT_map_generator(bpy.types.Operator):
             self._cleanup(context)
             # Never left over for an unrelated later generation.
             mp.take_embedded_progress_port()
+            # Settings the page asked to change only after this map was built
+            # (the Local DEM tutorial's Elevation source reset, map_tutorials.js):
+            # through /update_setting they'd have applied to this map already.
+            after = data.get("after_settings") if isinstance(data, dict) else None
+            if isinstance(after, dict):
+                for key, value in after.items():
+                    utils.apply_setting_update(context.scene.tp3d, key, value)
 
         if stay_open:
             self._hand_off_to_post_process(context, succeeded)
