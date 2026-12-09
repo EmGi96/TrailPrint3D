@@ -1,4 +1,5 @@
 import json
+import re
 import time
 from typing import NamedTuple
 
@@ -156,6 +157,22 @@ _HEADERS = {"User-Agent": "TrailPrint3D/3.00 (+https://trailprint3d.com)", "Acce
 _SWITCH_PAUSE_S = 1
 
 
+def _html_error_text(raw):
+    """The error an Overpass server sends as an HTML page with HTTP 200 instead
+    of JSON (e.g. "runtime error: open64: 2 No such file or directory
+    /opt/osm/db//osm3s_osm_base" while its database is down), shortened for
+    the progress line -- or None if *raw* isn't such a page."""
+    if not isinstance(raw, (bytes, bytearray)):
+        return None
+    text = raw[:8000].decode("utf-8", "replace")
+    match = re.search(r"Error</strong>:\s*(.*?)</p>", text, re.S)
+    if not match:
+        return None
+    message = re.sub(r"<[^>]+>", "", match.group(1))
+    message = re.sub(r"\s+", " ", message).strip()
+    return (message[:90] + "…") if len(message) > 90 else (message or None)
+
+
 def _overpass_request(
     query,
     overpass_url,
@@ -246,17 +263,21 @@ def _overpass_request(
                 )
 
             if response.status_code == 200:
+                raw = None
                 try:
                     if stream:
-                        data = json.loads(
-                            _read_with_progress(response, progress_callback, progress_label)
-                        )
+                        raw = _read_with_progress(response, progress_callback, progress_label)
+                        data = json.loads(raw)
                     else:
                         data = response.json()
                 except ValueError as e:
                     last_error = e
                     last_status = response.status_code
-                    print(f"Attempt {attempt + 1}: Invalid JSON response")
+                    if raw is None:
+                        raw = getattr(response, "content", None)
+                    server_error = _html_error_text(raw)
+                    print(f"Attempt {attempt + 1}: Invalid JSON response from {url}"
+                          + (f": {server_error}" if server_error else ""))
                     data = None
                 if data is not None:
                     remark = _runtime_error_remark(data)
@@ -268,7 +289,8 @@ def _overpass_request(
                         log_callback(f"Overpass API: query hit the server's limit after {max_retries} attempts")
                     before_next(attempt, "Overpass API: query hit the server's limit")
                 else:
-                    before_next(attempt, "Overpass API sent an unreadable answer")
+                    before_next(attempt, f"The Overpass server reported an error ({server_error})"
+                                if server_error else "The Overpass server sent no map data")
             else:
                 last_status = response.status_code
                 busy = response.status_code in _OVERLOAD_STATUSES

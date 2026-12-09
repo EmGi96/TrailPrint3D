@@ -465,15 +465,37 @@ function drawPrefetchResult(result) {
         : 'Nothing found for the enabled elements.' + (notes.length ? ' ' + notes.join('; ') + '.' : '');
 }
 
-function setPrefetchBusy(busy, label) {
+// While busy the button shows a spinner, the backend's progress message and
+// the elapsed *secs*. The message is cut short with "…" (CSS max-width) so a
+// long retry message doesn't push the bar onto a second row; the whole text
+// is the button's tooltip meanwhile, and the spinner and seconds stay visible.
+var prefetchBtnTitle = null;
+function setPrefetchBusy(busy, label, secs) {
     var btn = document.getElementById('prefetchBtn');
+    if (prefetchBtnTitle === null) prefetchBtnTitle = btn.title;
     btn.disabled = busy;
-    btn.textContent = label || 'Prefetch Elements';
-    if (busy) {
-        var spinner = document.createElement('span');
-        spinner.className = 'prefetch-spinner';
-        btn.insertBefore(spinner, btn.firstChild);
+    btn.classList.toggle('busy', busy);
+    if (btn.parentElement) btn.parentElement.classList.toggle('busy', busy);
+    btn.textContent = '';
+    if (!busy) {
+        btn.textContent = label || 'Prefetch Elements';
+        btn.title = prefetchBtnTitle;
+        return;
     }
+    var spinner = document.createElement('span');
+    spinner.className = 'prefetch-spinner';
+    btn.appendChild(spinner);
+    var text = document.createElement('span');
+    text.className = 'prefetch-btn-label';
+    text.textContent = label || 'Fetching…';
+    btn.appendChild(text);
+    if (secs != null) {
+        var time = document.createElement('span');
+        time.className = 'prefetch-btn-time';
+        time.textContent = ' · ' + secs + 's';
+        btn.appendChild(time);
+    }
+    btn.title = text.textContent;
 }
 
 function pollPrefetch(startedAt) {
@@ -495,7 +517,7 @@ function pollPrefetch(startedAt) {
                 // Elapsed time ticks even while the backend sits in one long
                 // step (e.g. Overpass still running the query), so it never looks stuck.
                 var secs = Math.round((Date.now() - startedAt) / 1000);
-                setPrefetchBusy(true, (job.message || 'Fetching…') + ' · ' + secs + 's');
+                setPrefetchBusy(true, job.message || 'Fetching…', secs);
                 prefetchPollTimer = setTimeout(function() { pollPrefetch(startedAt); }, 700);
             }
         })

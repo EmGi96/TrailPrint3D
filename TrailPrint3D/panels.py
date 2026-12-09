@@ -757,7 +757,10 @@ def _draw_element_box(layout, props):
                             text=parsed.error or parsed.warning,
                             icon="ERROR" if parsed.error else "INFO",
                         )
-                body.prop(slot, "width" if slot.geometry == "LINE" else "area")
+                # An Area slot's open ways become lines too, so both use Width.
+                body.prop(slot, "width")
+                if slot.geometry == "AREA":
+                    body.prop(slot, "area")
             add = col.row()
             add.enabled = count < 5
             add.operator("tp3d.custom_osm_add", icon="ADD")

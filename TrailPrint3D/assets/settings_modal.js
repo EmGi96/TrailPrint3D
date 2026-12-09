@@ -2372,7 +2372,7 @@ function tp3dBuildCustomOsmCard() {
         name.addEventListener('change', function() { setField(index, 'name', name.value); });
 
         var geometry = document.createElement('select');
-        geometry.title = 'Line: ways drawn at a fixed printed width. Area: closed ways and multipolygons';
+        geometry.title = 'Line: ways built like roads, strips of a fixed printed width standing on the map. Area: closed ways and multipolygons as areas, thin open ways (lifts, fences) as such lines';
         [['AREA', 'Area'], ['LINE', 'Line']].forEach(function(opt) {
             var o = document.createElement('option');
             o.value = opt[0];
@@ -2435,28 +2435,33 @@ function tp3dBuildCustomOsmCard() {
         }
         tags.addEventListener('input', checkAndSend);
 
-        // Line -> printed width, Area -> area threshold.
+        // Printed width for both types (an Area slot's open ways become
+        // lines too); Area adds its area threshold.
         var numberHost = document.createElement('div');
         wrap.appendChild(numberHost);
-        function buildNumber() {
-            numberHost.innerHTML = '';
-            var isLine = geometry.value === 'LINE';
+        function addNumber(label, key, step, min, max) {
             var field = document.createElement('label');
             field.className = 'card-field';
-            field.textContent = isLine ? 'Width (mm)' : 'Area Threshold';
+            field.textContent = label;
             var input = document.createElement('input');
             input.type = 'number';
-            input.step = isLine ? '0.1' : '0.5';
-            input.min = isLine ? '0.1' : '0';
-            if (isLine) input.max = '10';
-            input.value = isLine ? slot.width : slot.area;
+            input.step = step;
+            input.min = min;
+            if (max) input.max = max;
+            input.value = slot[key];
             input.addEventListener('change', function() {
                 var v = parseFloat(input.value);
                 if (isNaN(v)) return;
-                setField(index, isLine ? 'width' : 'area', v);
+                setField(index, key, v);
             });
             field.appendChild(input);
             numberHost.appendChild(field);
+        }
+        function buildNumber() {
+            numberHost.innerHTML = '';
+            var isLine = geometry.value === 'LINE';
+            addNumber(isLine ? 'Width (mm)' : 'Line Width (mm)', 'width', '0.1', '0.1', '10');
+            if (!isLine) addNumber('Area Threshold', 'area', '0.5', '0');
         }
         buildNumber();
         geometry.addEventListener('change', function() {

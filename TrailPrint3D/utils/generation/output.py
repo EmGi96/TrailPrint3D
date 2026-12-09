@@ -253,9 +253,12 @@ def _rg_export(gen: GenerationContext):
                 if _alive_object(elem_obj):
                     elem_obj.select_set(True)
         elif elements and gen.settings.elementMode == "PAINT":
-            for key in ("roads", "buildings"):
-                elem_obj = elements.get(key)
-                if _alive_object(elem_obj):
+            # Roads, buildings and custom elements' line strips
+            # (elements._rg_build_line_roads) sit on the painted map.
+            for key, elem_obj in elements.items():
+                if (key in ("roads", "buildings") or key.endswith("_lines")) and _alive_object(
+                    elem_obj
+                ):
                     elem_obj.select_set(True)
 
         if textobj:

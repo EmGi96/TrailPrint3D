@@ -322,6 +322,28 @@ def test_overpass_request_busy_main_server_falls_back():
     assert [c.args[0] for c in sleep.call_args_list] == [1, 5, 1], sleep.call_args_list
 
 
+def test_overpass_request_html_error_page_is_reported():
+    """An HTML error page with HTTP 200 (server's database down) is retried
+    elsewhere, and the progress line shows the server's own error text."""
+    from unittest.mock import MagicMock, patch
+
+    from TrailPrint3D.utils.osm.fetch_utils import OVERPASS_URL, _overpass_request
+
+    page = MagicMock()
+    page.status_code = 200
+    page.json.side_effect = ValueError("Expecting value")
+    page.content = (b'<html><body><p>The data included in this document is from www.openstreetmap.org.</p>\n'
+                    b'<p><strong style="color:#FF0000">Error</strong>: runtime error: open64: 2 No such file '
+                    b'or directory /opt/osm/db//osm3s_osm_base Unix_Socket::7 </p></body></html>')
+    ok = _make_response(200, {"elements": []})
+    messages = []
+    with patch("TrailPrint3D.utils.osm.fetch_utils.requests.post", side_effect=[page, ok]), \
+         patch("TrailPrint3D.utils.osm.fetch_utils.time.sleep"):
+        result = _overpass_request("query", OVERPASS_URL, max_retries=3, log_callback=messages.append)
+    assert result == {"elements": []}, result
+    assert any("runtime error: open64" in m for m in messages), messages
+
+
 def test_overpass_request_get_method():
     """method='GET' uses requests.get, not requests.post."""
     from unittest.mock import patch
@@ -1544,6 +1566,7 @@ if __name__ == "__main__":
     _run("overpass request: runtime-error remark retried", test_overpass_request_runtime_error_remark_is_retried)
     _run("overpass request: overload exponential backoff", test_overpass_request_overload_backs_off_exponentially)
     _run("overpass request: busy main server falls back", test_overpass_request_busy_main_server_falls_back)
+    _run("overpass request: HTML error page reported", test_overpass_request_html_error_page_is_reported)
     _run("overpass request: GET method uses requests.get",test_overpass_request_get_method)
 
     # Per-tile parallel fetcher

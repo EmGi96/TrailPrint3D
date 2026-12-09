@@ -305,8 +305,8 @@ class TP3D_CustomOsmItem(bpy.types.PropertyGroup):
     geometry: EnumProperty(
         name=_("Type"),
         items=[
-            ("AREA", _("Area"), _("Closed ways and multipolygons, colored as areas")),
-            ("LINE", _("Line"), _("Ways drawn as lines of a fixed printed width")),
+            ("AREA", _("Area"), _("Closed ways and multipolygons, colored as areas; thin open ways (lifts, fences) are built as lines like roads")),
+            ("LINE", _("Line"), _("Ways built like roads: strips of a fixed printed width standing on the map")),
         ],
         default="AREA",
     )  # type: ignore

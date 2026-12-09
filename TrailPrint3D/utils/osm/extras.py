@@ -296,14 +296,6 @@ def is_line_kind(kind):
     return definition is not None and definition.geometry == "LINE"
 
 
-def open_ways_are_lines(kind):
-    """Whether open ways of *kind* become ribbons at all. A custom Area slot
-    ignores them (an open way has no area); every other kind keeps the usual
-    open-way-is-a-line rule."""
-    definition = _custom_defs.get(kind)
-    return definition is None or definition.geometry == "LINE"
-
-
 def area_threshold(tp3d, kind):
     """Area threshold (mm2) of an extra kind: 0 for lines."""
     if is_line_kind(kind):
@@ -426,7 +418,7 @@ def is_line_way(kind, tags, closed):
         return False
     if is_line_kind(kind):
         return not (closed and closed_way_is_area(kind, tags))
-    return not closed and open_ways_are_lines(kind)
+    return not closed
 
 
 def _parse_width_m(value):

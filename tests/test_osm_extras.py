@@ -422,7 +422,9 @@ def test_custom_slot_activation_and_registry():
     assert not extras.kind_active(tp3d, "CUSTOM4")  # slot not in use
     assert extras.display_label("CUSTOM1") == "Parking"
     assert not extras.is_line_kind("CUSTOM1") and extras.is_line_kind("CUSTOM2")
-    assert not extras.open_ways_are_lines("CUSTOM1") and extras.open_ways_are_lines("CUSTOM2")
+    # An Area slot keeps open ways as Width lines (a lift matched by its tags).
+    assert extras.is_line_way("CUSTOM1", {}, closed=False)
+    assert not extras.is_line_way("CUSTOM1", {}, closed=True)
     assert extras.area_threshold(tp3d, "CUSTOM1") == 2.5
     assert extras.area_threshold(tp3d, "CUSTOM2") == 0.0
     assert math.isclose(extras.line_width(tp3d, "CUSTOM2"), 0.9, rel_tol=1e-6)
@@ -542,6 +544,9 @@ def _fake_overpass(query, *_args, **_kwargs):
     square(205, {"landuse": "vineyard"}, 2.0, 2.5, 0.4)
     square(206, {"amenity": "parking"}, -2.5, 2.5, 0.4)  # custom area slot
     line(107, {"barrier": "fence"}, 3.5, -1.5, 1.5)  # custom line slot
+    # An open way the custom AREA slot's tags match (a lift-like thin
+    # feature): built as a raised Width strip like roads, not dropped.
+    line(108, {"amenity": "parking"}, -3.5, -1.5, 1.5)
     return {"elements": elements}
 
 
@@ -618,27 +623,116 @@ def _cleanup(objects):
             pass
 
 
+# Every line of the fixture (_fake_overpass) and its printed width (mm);
+# the runway's is its real 60 m, scaled (see _check_line_strips).
+_LINE_WIDTHS = {
+    "SKISLOPE": 0.6, "SKILIFT": 0.6, "SKINORDIC": 0.6, "RAILWAY": 0.8,
+    "RUNWAY": None, "CUSTOM1": 0.6, "CUSTOM2": 0.7,
+}
+# Kinds left with a colored area once their lines are strips.
+_AREA_KINDS = {"SKIAREA", "BEACH", "GOLF", "SPORTS", "CUSTOM1", "GREENSPACE"}
+
+
+def _line_strips(new):
+    """The extras' line strips, built like roads: {kind: object}."""
+    return {o["LineKind"]: o for o in new if o.type == "MESH" and o.get("LineKind")}
+
+
+def _check_line_strips(mode, new):
+    """Every line extra -- ski lifts, pistes, railways, runways, custom
+    lines -- stands on the map as its own road-like object: in its
+    element's color, its width wide and taller than flat."""
+    strips = _line_strips(new)
+    assert set(strips) == set(_LINE_WIDTHS), (mode, sorted(strips))
+    for kind, line_w in _LINE_WIDTHS.items():
+        strip = strips[kind]
+        assert strip.get("Object type") == "ROADS", (mode, kind)
+        assert strip.data.materials[0].name == kind, (mode, kind)
+        co = [strip.matrix_world @ v.co for v in strip.data.vertices]
+        assert co, (mode, kind)
+        width = max(c.x for c in co) - min(c.x for c in co)
+        if line_w is None:
+            line_w = max(0.6, 0.060 * _tp3d().sScaleHor)
+        assert 0.6 * line_w < width < 1.5 * line_w, (mode, kind, width, line_w)
+        # Its top sits el_sHeight above its bottom (on the terrain, or
+        # deeper for Single Extruder's full-depth piece).
+        assert max(c.z for c in co) - min(c.z for c in co) >= 0.9 * _tp3d().el_sHeight, (mode, kind)
+
+
 def _check_solid_mode(mode):
     new, errors = _generate(mode)
     try:
         assert not errors, errors
-        by_type = {o.get("Object type"): o for o in new if o.type == "MESH"}
-        expected = (set(extras.EXTRA_KIND_NAMES) - {"CUSTOM3", "CUSTOM4", "CUSTOM5"}) | {"GREENSPACE"}
-        missing = expected - set(by_type)
+        by_type = {o.get("Object type"): o for o in new if o.type == "MESH" and not o.get("LineKind")}
+        missing = _AREA_KINDS - set(by_type)
         assert not missing, f"{mode}: no object for {sorted(missing)}"
-        scale = _tp3d().sScaleHor
-        for kind in expected:
+        # Lines are strips only -- no flush colored piece of their own.
+        flush_lines = (set(_LINE_WIDTHS) - _AREA_KINDS) & set(by_type)
+        assert not flush_lines, (mode, sorted(flush_lines))
+        for kind in _AREA_KINDS:
             obj = by_type[kind]
             assert obj.data.vertices, kind
             assert obj.data.materials[0].name == kind, (kind, obj.data.materials[0].name)
-        for kind, line_w in (("SKILIFT", 0.6), ("SKINORDIC", 0.6), ("RAILWAY", 0.8), ("CUSTOM2", 0.7)):
-            xs = [(by_type[kind].matrix_world @ v.co).x for v in by_type[kind].data.vertices]
-            width = max(xs) - min(xs)
-            assert 0.6 * line_w < width < 1.4 * line_w, (mode, kind, width)
-        runway = by_type["RUNWAY"]
-        xs = [(runway.matrix_world @ v.co).x for v in runway.data.vertices]
-        expected_w = max(0.6, 0.060 * scale)
-        assert 0.6 * expected_w < max(xs) - min(xs) < 1.5 * expected_w, (max(xs) - min(xs), expected_w)
+        # CUSTOM1 (Area) keeps only its square; its open way is a strip.
+        def x_extent(obj):
+            xs = [(obj.matrix_world @ v.co).x for v in obj.data.vertices]
+            return max(xs) - min(xs)
+        square_w = x_extent(by_type["GREENSPACE"])
+        assert x_extent(by_type["CUSTOM1"]) < 1.3 * square_w, (
+            mode, x_extent(by_type["CUSTOM1"]), square_w)
+        _check_line_strips(mode, new)
+    finally:
+        _cleanup(new)
+
+
+def _generate_textured(include_roads):
+    """PAINT with the paint texture on (needs 3MF export, faked here; the
+    auto export itself stays off)."""
+    from TrailPrint3D import temp
+
+    saved = temp.has3mf
+    tp3d = _tp3d()
+    temp.has3mf = True
+    try:
+        _reset_generation_scene("PAINT")
+        tp3d.disable_3mf_export = False
+        tp3d.tex_use_texture = True
+        tp3d.tex_include_roads = include_roads
+        assert tp3d.tex_use_texture
+        from unittest.mock import patch
+
+        from TrailPrint3D.utils.generation.orchestrator import runGeneration
+
+        before = set(bpy.data.objects)
+        _elevation_module.get_tile_elevation = _fake_get_tile_elevation
+        try:
+            with patch.object(fetch_group, "_overpass_request", side_effect=_fake_overpass):
+                runGeneration(0)
+        finally:
+            _elevation_module.get_tile_elevation = _original_get_tile_elevation
+        new = [o for o in bpy.data.objects if o not in before]
+        errors = [m for m, icon in WarningsOverlay._messages if icon == "error"
+                  or m == "There was an error, see console for details."]
+        return new, errors
+    finally:
+        temp.has3mf = saved
+        tp3d.disable_3mf_export = True
+        tp3d.tex_include_roads = False
+
+
+def test_generation_texture_lines_follow_roads():
+    """With a paint texture, lines stand on the map like roads unless roads
+    go into the texture (Roads in texture) -- then they go in with them."""
+    new, errors = _generate_textured(include_roads=False)
+    try:
+        assert not errors, errors
+        _check_line_strips("PAINT+texture", new)
+    finally:
+        _cleanup(new)
+    new, errors = _generate_textured(include_roads=True)
+    try:
+        assert not errors, errors
+        assert not _line_strips(new), sorted(_line_strips(new))
     finally:
         _cleanup(new)
 
@@ -660,8 +754,12 @@ def test_generation_paint():
         mesh = maps[0].data
         used = {mesh.materials[p.material_index].name for p in mesh.polygons
                 if mesh.materials[p.material_index] is not None}
-        for kind in (extras.EXTRA_KIND_NAMES - {"CUSTOM3", "CUSTOM4", "CUSTOM5"}) | {"GREENSPACE"}:
+        for kind in _AREA_KINDS:
             assert kind in used, f"PAINT: {kind} not painted ({sorted(used)})"
+        # Lines aren't painted at all -- they stand on the map instead.
+        painted_lines = (set(_LINE_WIDTHS) - _AREA_KINDS) & used
+        assert not painted_lines, sorted(painted_lines)
+        _check_line_strips("PAINT", new)
     finally:
         _cleanup(new)
 
@@ -687,6 +785,7 @@ for _test in (
     test_custom_slot_activation_and_registry,
     test_custom_slot_add_remove_and_state,
     test_generation_paint,
+    test_generation_texture_lines_follow_roads,
     test_generation_single_extruder,
     test_generation_multi_extruder,
 ):

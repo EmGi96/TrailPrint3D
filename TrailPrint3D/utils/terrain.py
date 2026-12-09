@@ -331,6 +331,7 @@ def coloring_main(
     cutter_out=None,
     prebuilt_geom=None,
     min_area=None,
+    lines_out=None,
 ):
     """Build one coloring element (*kind*) from OSM data and paint it onto,
     or build it as solids against, the map.
@@ -653,9 +654,11 @@ def coloring_main(
                     waterCreated += 1
                 else:
                     waterDeleted += 1
-            elif _is_extra and not _extras.open_ways_are_lines(kind):
-                waterDeleted += 1  # a custom Area slot: an open way has no area
             else:
+                # Open way -> ribbon. For a custom Area slot too: tags that
+                # match thin features (lifts, fences) become lines. An
+                # extra's ribbons are built as road-like strips via
+                # lines_out, see below.
                 xy = [(x, y) for x, y, _ in coords]
                 _hw = (
                     _extras.ribbon_half_width(kind, _tags, scaleHor, _extra_line_width)
@@ -790,6 +793,29 @@ def coloring_main(
     print(
         f"  [coloring_main] Shapely union+subtract ({kind}): {time.time() - _t_shapely:.3f}s  pos={len(pos_geoms)}  neg={len(neg_geoms)}"
     )
+
+    # An extra's lines -- its ribbons: ski lifts, pistes, railways,
+    # runways, a custom Line slot, an Area slot's open ways -- are built
+    # like roads: a strip standing on the map in the element's color
+    # (elements._rg_build_line_roads), not painted or flush. They go to
+    # *lines_out*; only the areas (closed ways, area=yes) carry on from
+    # here. Like roads, they go into a texture only when it includes roads
+    # (tex_include_roads); otherwise they stand on the textured map.
+    if (
+        lines_out is not None
+        and _is_extra
+        and not (gen.texture.useTexture and gen.texture.texRoads)
+        and final_geom is not None
+        and not final_geom.is_empty
+        and _river_union is not None
+        and not _river_union.is_empty
+    ):
+        _line_geom = _g2d.validate(final_geom.intersection(_river_union))
+        final_geom = _g2d.validate(final_geom.difference(_river_union))
+        if _line_geom is not None and not _line_geom.is_empty:
+            lines_out["polygon"] = _line_geom
+            if final_geom is None or final_geom.is_empty:
+                return _COLORING_EMPTY  # nothing left to color
 
     # DEBUG: dump the exact Shapely geometry at each stage as stacked wireframes so
     # the raw rings (incl. self-intersections / slivers) can be inspected directly.
