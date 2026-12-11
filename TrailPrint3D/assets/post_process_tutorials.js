@@ -198,13 +198,9 @@ function tp3dPostProcessTutorialWelcome() {
             'trees, snow, a backplate, magnet holes and more.'),
         {
             target: '#viewport',
-            interactive: true,
             placement: 'left',
             title: 'The 3D view',
-            text: 'This is your map in 3D. Try it:<ul class="tp3d-tut-list">' +
-                  '<li><b>Drag</b> to rotate</li>' +
-                  '<li><b>Right-drag</b> to move</li>' +
-                  '<li><b>Scroll</b> to zoom</li></ul>'
+            text: 'This is your map in 3D. Every change the tools make shows up here.'
         },
         {
             target: '#targetSummary',
@@ -232,16 +228,18 @@ function tp3dPostProcessTutorialWelcome() {
             target: '#mapsBox',
             placement: 'left',
             title: 'My Maps',
-            text: '<b>My Maps</b> lists every map you generated; they are saved there automatically. Click one to ' +
-                  'open it here.<br><br>' +
-                  '<b>Save</b> stores the changes you made to the map shown.'
+            text: '<b>My Maps</b> lists the maps you saved. Click one to open it here.<br><br>' +
+                  '<b>Save</b> adds the map shown to My Maps, or stores the changes you made to it since you last ' +
+                  'saved it. A map you don\'t save isn\'t kept there.'
         },
         {
             target: '#exportDock',
             placement: 'left',
             title: 'Export',
             text: 'When you\'re done, <b>Export</b> writes the map and all its parts into your export folder, ' +
-                  'ready for the slicer.'
+                  'ready for the slicer.<br><br>' +
+                  'If you changed the map in this window, <b>export it again</b>: files exported earlier ' +
+                  'don\'t include those changes.'
         },
         {
             target: '#doneBtn',

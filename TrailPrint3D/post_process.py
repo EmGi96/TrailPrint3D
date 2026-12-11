@@ -246,7 +246,12 @@ def find_companions(context, maps) -> list:
     from .utils.scene import GENERATION_COLLECTION_PROP
 
     homes = {home_collection(m) for m in maps}
-    if maps and all(h is not None and h.get(GENERATION_COLLECTION_PROP) for h in homes):
+    if maps and all(m.get("TP3DTutorialSample") for m in maps):
+        # The tutorial's sample map: only its own collection (tool parts
+        # are added there) -- the user's own map usually lies on the same
+        # spot, and must neither show up nor be changed by the tutorial.
+        candidates = {o for h in homes if h is not None for o in h.all_objects}
+    elif maps and all(h is not None and h.get(GENERATION_COLLECTION_PROP) for h in homes):
         candidates = {o for h in homes for o in h.all_objects}
     else:
         candidates = context.scene.objects
@@ -1800,7 +1805,9 @@ def create_post_process_tutorial_sample(context):
     """Replace any previous demo with one real, post-processable mountain map."""
     import bmesh
 
-    old = [obj for obj in list(context.scene.objects)
+    # Also one deleted in Blender (kept, unlinked, until the file is saved),
+    # which would still hold the name.
+    old = [obj for obj in list(bpy.data.objects)
            if obj.get("TP3DTutorialSample")]
     for obj in old:
         bpy.data.objects.remove(obj, do_unlink=True)

@@ -190,7 +190,7 @@ class TP3D_AddonPreferences(bpy.types.AddonPreferences):
 
     library_folder: StringProperty(
         name=_("Map Library Folder"),
-        description=_tip("Where every generated map is saved automatically (\"My Maps\" in the generator pages). Empty: Documents/TrailPrint3D/Maps"),
+        description=_tip("Where the maps you save are stored (\"My Maps\" in the generator pages). Empty: Documents/TrailPrint3D/Maps"),
         default="",
         subtype='DIR_PATH',
     )  # type: ignore

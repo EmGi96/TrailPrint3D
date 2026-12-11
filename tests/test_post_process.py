@@ -3243,6 +3243,32 @@ def test_tutorial_sample_creation():
     session.dispose()
 
 
+def test_tutorial_sample_replaces_users_map_on_page():
+    """A map of the user's already on the page, on the same spot: the
+    tutorial's sample replaces it -- the page shows and changes only the
+    sample, never the user's map or its parts. A sample deleted in Blender
+    (unlinked, still in the file) doesn't keep its name taken."""
+    own = _terrain_map("OwnMap")
+    own_trail = _element("OwnTrail", own)
+    names = post_process.create_post_process_tutorial_sample(bpy.context)
+    sample = bpy.context.scene.objects[names[0]]
+    session = post_process.PostProcessSession(names)
+    maps, parts = session.page_objects(bpy.context)
+    assert [m.name for m in maps] == [sample.name], [m.name for m in maps]
+    assert own not in parts and own_trail not in parts, [o.name for o in parts]
+    session.dispose()
+
+    # Deleted with X in Blender: unlinked, but still in bpy.data.
+    bpy.ops.object.select_all(action="DESELECT")
+    sample.select_set(True)
+    bpy.ops.object.delete()
+    assert "Tutorial - Mountain" in bpy.data.objects
+    assert "Tutorial - Mountain" not in bpy.context.scene.objects
+    names = post_process.create_post_process_tutorial_sample(bpy.context)
+    assert names == ["Tutorial - Mountain"], names
+    assert own.name in bpy.context.scene.objects  # the user's map stays
+
+
 def _accessory(kind):
     """A real Medal Holder / Backplate Generator result, made by the
     operator's own _apply_result in its generation collection. Returns the

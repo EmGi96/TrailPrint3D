@@ -32,18 +32,20 @@ Most of the work happens in browser-based Generator pages that open from the **Q
   - **Single Extruder** — every element becomes its own printable piece, for single-color printers
   - **Multi Extruder** — elements are printed in place as separate shells
 - **Color Styles** — built-in and custom color schemes, and recoloring of existing maps
-- Option to remove existing maps that overlap a new area before generating
+- Each new generation replaces the previous one in the scene; save the maps you want to keep to **My Maps** on the Post-processing page
 
 ### Map Elements
 Fetches geographic data from [OpenStreetMap](https://www.openstreetmap.org/) or uses land-cover data from [ESA WorldCover](https://esa-worldcover.org/):
-- **OSM elements:** water (ponds, small and big rivers, bays), ocean <sup>Experimental</sup>, forests, scree, glaciers, farmland, greenspaces, city boundaries, 3D buildings with roof shapes, and roads with configurable road types
+- **OSM elements:** water (ponds, small and big rivers, bays), ocean <sup>Experimental</sup>, forests, scree, glaciers, farmland, greenspaces, city boundaries, 3D buildings with roof shapes, and roads with configurable road types, plus railways
+- **Extras:** ski slopes & lifts, ski areas, beach / sand, golf courses, airport runways and sports pitches / tracks
+- **Custom elements** — up to 5 elements defined by your own OSM tags, for experienced users
 - **ESA WorldCover** — colors the terrain from a land-cover classification instead of individual OSM elements, with toggles for each category. It has no map size limit.
 - Toggle elements quickly in the Generator pages
 - Prefetch elements while you draw (ALT-click expands junctions, ALT box-drag disables sections)
 - Element smoothing, water flattening and Water Insert
 
 ### Post-Processing
-All tools are on the **Post-processing page**. It has a 3D preview of your maps, an exploded view that lifts the parts apart, and its own undo.
+All tools are on the **Post-processing page**. It has a 3D preview of your maps, an exploded view that lifts the parts apart, its own undo, and a **My Maps** library to save and reopen maps.
 - **Color by Height** — stacked elevation color bands, printed as separate Single Extruder pieces or as Multi Extruder shells in place on the map
 - **Contour Lines** — printable contour line bands, spaced in mm or in real-world meters
 - **Trees** — places printable trees on the map's forests or wherever you put them by hand, in several crown shapes

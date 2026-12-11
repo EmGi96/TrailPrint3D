@@ -1,5 +1,42 @@
-Version 4.0.1
+Version 4.1.0
 Upcoming
+
+Added: Post-processing page — a 3D view of your maps with every post-processing tool, its own undo, an exploded view, a land-cover reference plane, a Model Info panel with generation notes, a "My Maps" library to save and reopen maps, and Text/SVG support for Medal Holder and Backplate plates
+Added: Trees tool — places printable trees on the map's forests or by hand, in several crown shapes, and warns when crowns get too thin to print
+Added: Snow tool — procedural snow cover based on height, slope and hollows, with adjustable coverage and patchiness
+Added: Pin tool on the Post-processing page, with an optional socket cut into the terrain
+Added: Railways, and a new "Extras" element group (Ski Slopes & Lifts, Ski Areas, Beach / Sand, Golf Courses, Airport Runways, Sports Pitches / Tracks), plus up to 5 custom elements defined by your own OSM tags
+Added: IGC file import in the Generator pages
+Added: Option to make the trail a mesh with a flat top instead of a curve object
+Added: Material Design Icons for text fields
+Added: Button to center the drawn area on the trail
+Added: Auto-Export toggle in the Generator pages
+Added: Path scale in the Generator pages' size readout
+Added: Level road tops in Paint and Multi Extruder Mode
+Added: Map Connectors are now part of the 3MF file for Multitile maps (Premium)
+Added: Fallback Overpass server and automatic retries with backoff when the Overpass API is overloaded, with clearer status messages while fetching
+Added: Update notice on the Post-processing page and a Discord invite link in the Generator pages
+Changed: Generating a new map replaces the previous generation in the scene instead of asking about overlapping maps — save a map to "My Maps" to keep it
+Changed: Reworked Color Styles, with a new element paint order and improved default colors
+Changed: ESA WorldCover now works with Single and Multi Extruder Mode, prefetching and element smoothing
+Changed: Reworked Single and Multi Extruder support in the Puzzle Configurator
+Changed: Improved Backplate Generator — uses each map's own trail stats and supports Multitile maps and textured maps
+Changed: Improved buildings — split multipolygon outlines are stitched together, partially covered building parts keep their uncovered areas, and buildings are clipped at the map edge
+Changed: Each scene now uses its own projection origin, improving precision for maps far from 0° latitude/longitude
+Changed: Water Insert now also works without Water flattening
+Changed: Renamed "Elevation API" to "Elevation source"
+Fixed: Buildings disappearing when the shape is rotated
+Fixed: Water Insert going through the map with Plates/Shells enabled
+Fixed: Roads and buildings not getting colored properly when combined with textures
+Fixed: Buildings and roads not following the lowered water surface in Multi Extruder Mode
+Fixed: Non-manifold meshes on Sliding Puzzles, Jigsaw Puzzles and steep road faces
+Fixed: Wrong filaments getting assigned for Multitile maps
+Fixed: Element smoothing not working properly in some cases
+Fixed: Text on the backplate being placed wrong when an offset was entered
+Fixed: Specific road types getting disabled in some modes
+-----------------------------
+Version 4.0.1
+21.11.2026
 
 Readded: Multi Extruder Mode for Color by Height — height bands become shells printed in place on the map, as an alternative to separately printed Single Extruder pieces, and also works on maps generated with Multi Extruder elements
 Added: "Use local Datasets (GeoTiff)" tutorial in the Map Generator, with a bundled sample GeoTIFF file
