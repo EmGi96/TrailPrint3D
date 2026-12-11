@@ -37,7 +37,7 @@ Most of the work happens in browser-based Generator pages that open from the **Q
 ### Map Elements
 Fetches geographic data from [OpenStreetMap](https://www.openstreetmap.org/) or uses land-cover data from [ESA WorldCover](https://esa-worldcover.org/):
 - **OSM elements:** water (ponds, small and big rivers, bays), ocean <sup>Experimental</sup>, forests, scree, glaciers, farmland, greenspaces, city boundaries, 3D buildings with roof shapes, and roads with configurable road types, plus railways
-- **Extras:** ski slopes & lifts, ski areas, beach / sand, golf courses, airport runways and sports pitches / tracks
+- **Extras:** ski slopes & lifts, ski areas, beach / sand, golf courses, airport runways, sports pitches / tracks and city walls
 - **Custom elements** — up to 5 elements defined by your own OSM tags, for experienced users
 - **ESA WorldCover** — colors the terrain from a land-cover classification instead of individual OSM elements, with toggles for each category. It has no map size limit.
 - Toggle elements quickly in the Generator pages

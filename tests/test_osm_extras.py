@@ -229,6 +229,24 @@ def test_classify_exclusions():
     assert extras.classify({"type": "node", "id": 12, "tags": {"natural": "beach"}}, k) == []
 
 
+def test_city_walls():
+    settings = fetch_utils.OsmFetchSettings(0, 1, 10.0, {}, False, False, False)
+    query = fetch_group._build_union_query(46, 7, 46.1, 7.1, ["CITYWALL"], settings)
+    assert 'way["barrier"~"^(wall|city_wall|retaining_wall)$"]' in query
+    assert 'way["historic"~"^(citywalls|wall)$"]' in query
+    k = ["CITYWALL"]
+    for tags in ({"barrier": "wall"}, {"barrier": "city_wall"}, {"barrier": "retaining_wall"},
+                 {"historic": "citywalls"}, {"historic": "wall"}):
+        assert extras.classify(_way(1, tags), k) == ["CITYWALL"], tags
+    assert extras.classify(_way(2, {"barrier": "fence"}), k) == []
+    assert extras.classify(_way(3, {"historic": "castle"}), k) == []
+    # A ring wall around an old town is still a line, not a filled area.
+    assert extras.is_line_way("CITYWALL", {"barrier": "city_wall"}, closed=True)
+    assert extras.ribbon_half_width("CITYWALL", {}, 10.0, 0.6) == 0.3
+    assert extras.chip_key("CITYWALL") == "extras"
+    assert "el_xCityWallActive" in extras.SUB_FLAGS
+
+
 def test_greenspace_classifies_vineyards():
     for landuse in ("vineyard", "orchard"):
         el = _way(1, {"landuse": landuse})
@@ -544,6 +562,7 @@ def _fake_overpass(query, *_args, **_kwargs):
     square(205, {"landuse": "vineyard"}, 2.0, 2.5, 0.4)
     square(206, {"amenity": "parking"}, -2.5, 2.5, 0.4)  # custom area slot
     line(107, {"barrier": "fence"}, 3.5, -1.5, 1.5)  # custom line slot
+    line(109, {"barrier": "city_wall"}, -3.0, -1.5, 1.5)
     # An open way the custom AREA slot's tags match (a lift-like thin
     # feature): built as a raised Width strip like roads, not dropped.
     line(108, {"amenity": "parking"}, -3.5, -1.5, 1.5)
@@ -627,7 +646,7 @@ def _cleanup(objects):
 # the runway's is its real 60 m, scaled (see _check_line_strips).
 _LINE_WIDTHS = {
     "SKISLOPE": 0.6, "SKILIFT": 0.6, "SKINORDIC": 0.6, "RAILWAY": 0.8,
-    "RUNWAY": None, "CUSTOM1": 0.6, "CUSTOM2": 0.7,
+    "RUNWAY": None, "CITYWALL": 0.6, "CUSTOM1": 0.6, "CUSTOM2": 0.7,
 }
 # Kinds left with a colored area once their lines are strips.
 _AREA_KINDS = {"SKIAREA", "BEACH", "GOLF", "SPORTS", "CUSTOM1", "GREENSPACE"}
@@ -773,6 +792,7 @@ for _test in (
     test_union_query_contains_extras_and_vineyards,
     test_classify_extras_on_top_of_classic_kinds,
     test_classify_exclusions,
+    test_city_walls,
     test_greenspace_classifies_vineyards,
     test_greenspace_cache_key_versioned,
     test_combined_fetch_splits_one_way_into_two_kinds,

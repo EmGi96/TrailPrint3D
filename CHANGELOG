@@ -5,7 +5,7 @@ Added: Post-processing page — a 3D view of your maps with every post-processin
 Added: Trees tool — places printable trees on the map's forests or by hand, in several crown shapes, and warns when crowns get too thin to print
 Added: Snow tool — procedural snow cover based on height, slope and hollows, with adjustable coverage and patchiness
 Added: Pin tool on the Post-processing page, with an optional socket cut into the terrain
-Added: Railways, and a new "Extras" element group (Ski Slopes & Lifts, Ski Areas, Beach / Sand, Golf Courses, Airport Runways, Sports Pitches / Tracks), plus up to 5 custom elements defined by your own OSM tags
+Added: Railways, and a new "Extras" element group (Ski Slopes & Lifts, Ski Areas, Beach / Sand, Golf Courses, Airport Runways, Sports Pitches / Tracks, City Walls), plus up to 5 custom elements defined by your own OSM tags
 Added: IGC file import in the Generator pages
 Added: Option to make the trail a mesh with a flat top instead of a curve object
 Added: Material Design Icons for text fields

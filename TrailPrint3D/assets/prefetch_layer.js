@@ -38,6 +38,7 @@ var PREFETCH_KIND_STYLE = {
     SKIAREA:    { label: 'Ski Area',   color: '#f4a6a6' },
     RAILWAY:    { label: 'Railways',   color: '#6b3a1f' },
     RUNWAY:     { label: 'Runways',    color: '#8c8c8c' },
+    CITYWALL:   { label: 'City Walls', color: '#8a7a66' },
     BEACH:      { label: 'Beach / Sand', color: '#f2d98a' },
     GOLF:       { label: 'Golf Course', color: '#7fd34e' },
     SPORTS:     { label: 'Sports Pitches', color: '#c8553d' },

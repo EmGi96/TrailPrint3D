@@ -597,12 +597,13 @@ var COMPOSITE_ELEMENTS = {
             { key: 'elXGolfActive', label: 'Golf Courses' },
             { key: 'elXRunwayActive', label: 'Airport Runways' },
             { key: 'elXSportsActive', label: 'Sports Pitches / Tracks' },
+            { key: 'elXCityWallActive', label: 'City Walls' },
             // Your own OSM tags -- defined in the Custom Elements card next to this one.
             { key: 'elXCustomActive', label: 'Custom' }
         ],
         numberFields: [
             { key: 'elXLineWidth', label: 'Line Width (mm)', step: 0.1, min: 0.1, max: 10,
-              title: 'Printed width of ski slopes, ski lifts and cross-country trails. Runways use their real width, but never less than this' },
+              title: 'Printed width of ski slopes, ski lifts, cross-country trails and city walls. Runways use their real width, but never less than this' },
             { key: 'elXArea', label: 'Area Threshold', step: 0.5, min: 0, preview: ELEMENT_THRESHOLD_PREVIEW, previewCaption: ELEMENT_THRESHOLD_CAPTION }
         ]
     }

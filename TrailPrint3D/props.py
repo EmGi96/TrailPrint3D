@@ -1707,13 +1707,18 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
         default=False,
         description=_tip("Sports pitches, running tracks and stadiums"),
     )  # type: ignore
+    el_xCityWallActive: BoolProperty(
+        name=_("City Walls"),
+        default=False,
+        description=_tip("City walls, historic walls and other walls, including retaining walls"),
+    )  # type: ignore
     el_xLineWidth: FloatProperty(
         name=_("Line Width"),
         default=0.6,
         min=0.1,
         max=10.0,
         description=_tip(
-            "Printed width (mm) of the line extras: ski slopes, ski lifts and cross-country trails. Runways use their real width, but never less than this"
+            "Printed width (mm) of the line extras: ski slopes, ski lifts, cross-country trails and city walls. Runways use their real width, but never less than this"
         ),
     )  # type: ignore
     el_xCustomActive: BoolProperty(
@@ -1932,6 +1937,7 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
     element_color_skiarea: _element_color_prop("SKIAREA")  # type: ignore
     element_color_railway: _element_color_prop("RAILWAY")  # type: ignore
     element_color_runway: _element_color_prop("RUNWAY")  # type: ignore
+    element_color_citywall: _element_color_prop("CITYWALL")  # type: ignore
     element_color_beach: _element_color_prop("BEACH")  # type: ignore
     element_color_golf: _element_color_prop("GOLF")  # type: ignore
     element_color_sports: _element_color_prop("SPORTS")  # type: ignore

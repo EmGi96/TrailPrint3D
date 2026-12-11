@@ -742,6 +742,7 @@ _ADVANCED_SETTINGS_FIELDS = [
     {"key": "elXGolfActive", "attr": "el_xGolfActive", "type": bool, "group": "Extras"},
     {"key": "elXRunwayActive", "attr": "el_xRunwayActive", "type": bool, "group": "Extras"},
     {"key": "elXSportsActive", "attr": "el_xSportsActive", "type": bool, "group": "Extras"},
+    {"key": "elXCityWallActive", "attr": "el_xCityWallActive", "type": bool, "group": "Extras"},
     {"key": "elXCustomActive", "attr": "el_xCustomActive", "type": bool, "group": "Extras"},
     {"key": "elXLineWidth", "attr": "el_xLineWidth", "type": float, "group": "Extras"},
     {"key": "elXArea", "attr": "el_xArea", "type": float, "group": "Extras"},

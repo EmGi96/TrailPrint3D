@@ -43,6 +43,8 @@ _RAILWAY_TYPES = {"rail", "narrow_gauge", "light_rail", "funicular", "monorail"}
 _RAILWAY_SKIP_SERVICE = {"yard", "siding", "spur", "crossover"}
 _RAILWAY_SKIP_TUNNEL = {"yes", "building_passage", "culvert"}
 _SPORTS_TYPES = {"pitch", "track", "stadium"}
+_CITYWALL_BARRIERS = {"wall", "city_wall", "retaining_wall"}
+_CITYWALL_HISTORIC = {"citywalls", "wall"}
 
 # Runways without a width=* tag -- a typical airliner runway is 45 m.
 _DEFAULT_RUNWAY_WIDTH_M = 45.0
@@ -114,6 +116,19 @@ EXTRA_KINDS = (
         True,
         ('way["aeroway"="runway"]',),
         lambda t, e: t.get("aeroway") == "runway",
+    ),
+    ExtraKind(
+        "CITYWALL",
+        "el_xCityWallActive",
+        "City Walls",
+        True,
+        (
+            'way["barrier"~"^(wall|city_wall|retaining_wall)$"]',
+            'way["historic"~"^(citywalls|wall)$"]',
+        ),
+        lambda t, e: (
+            t.get("barrier") in _CITYWALL_BARRIERS or t.get("historic") in _CITYWALL_HISTORIC
+        ),
     ),
     ExtraKind(
         "RAILWAY",
@@ -201,6 +216,7 @@ SUB_FLAGS = (
     "el_xGolfActive",
     "el_xRunwayActive",
     "el_xSportsActive",
+    "el_xCityWallActive",
     "el_xCustomActive",
 )
 assert set(SUB_FLAGS) == {x.flag for x in EXTRA_KINDS if x.master == MASTER_FLAG}
@@ -214,7 +230,7 @@ BOOTSTRAP_FLAGS = ("el_xSkiActive",)
 # subtracts every kind before it): lines sit on top of every area, small
 # areas on top of the big ones; Ski Area -- which contains the forests,
 # scree and glaciers of a whole resort -- lies under all of them.
-PRIORITY_HIGH = ("SKILIFT", "SKISLOPE", "SKINORDIC", "RAILWAY", "RUNWAY")
+PRIORITY_HIGH = ("SKILIFT", "SKISLOPE", "SKINORDIC", "RAILWAY", "CITYWALL", "RUNWAY")
 PRIORITY_MID = ("SPORTS", "GOLF", "BEACH")
 PRIORITY_LOW = ("SKIAREA",)
 

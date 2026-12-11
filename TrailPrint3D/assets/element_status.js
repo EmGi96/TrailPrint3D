@@ -74,7 +74,7 @@ var TP3D_COMPOSITE_FLAGS = {
     water: { subflags: ['colWPondsActive', 'colWSmallRiversActive', 'colWBigRiversActive', 'elOActive'], bootstrap: ['colWPondsActive'] },
     roads: { subflags: ['elSHighwaysActive', 'elSMajorActive', 'elSMinorActive', 'elSResidentialActive', 'elSServiceActive', 'elSFootwayActive', 'elSPedestrianActive', 'elSCycleBridleActive', 'elSTrackActive', 'elSPathActive', 'elSRacewayActive', 'elSRailwayActive'], bootstrap: ['elSMajorActive', 'elSMinorActive'] },
     // utils/osm/extras.py's SUB_FLAGS / BOOTSTRAP_FLAGS.
-    extras: { subflags: ['elXSkiActive', 'elXSkiAreaActive', 'elXBeachActive', 'elXGolfActive', 'elXRunwayActive', 'elXSportsActive', 'elXCustomActive'], bootstrap: ['elXSkiActive'] }
+    extras: { subflags: ['elXSkiActive', 'elXSkiAreaActive', 'elXBeachActive', 'elXGolfActive', 'elXRunwayActive', 'elXSportsActive', 'elXCityWallActive', 'elXCustomActive'], bootstrap: ['elXSkiActive'] }
 };
 
 // TP3D_COMPOSITE_FLAGS is an OSM-only concept -- under WorldCover, 'water'
