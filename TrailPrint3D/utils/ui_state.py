@@ -710,6 +710,7 @@ _ADVANCED_SETTINGS_FIELDS = [
     {"key": "elSRacewayActive", "road_id": "raceway", "type": bool, "group": "Roads"},
     {"key": "elSRailwayActive", "attr": "el_sRailwayActive", "type": bool, "group": "Roads"},
     {"key": "elSRailwayWidth", "attr": "el_sRailwayWidth", "type": float, "group": "Roads"},
+    {"key": "elSRailwayHeight", "attr": "el_sRailwayHeight", "type": float, "group": "Roads"},
     {"key": "elSMultiplier", "attr": "el_sMultiplier", "type": float, "group": "Roads"},
     {
         "key": "elSEnforceMinWidth",
@@ -737,6 +738,8 @@ _ADVANCED_SETTINGS_FIELDS = [
         "group": "Roads",
     },
     {"key": "elXSkiActive", "attr": "el_xSkiActive", "type": bool, "group": "Extras"},
+    {"key": "elXSkiDifficulty", "attr": "el_xSkiDifficulty", "type": bool, "group": "Extras"},
+    {"key": "elXSingleExtruder", "attr": "el_xSingleExtruder", "type": bool, "group": "Extras"},
     {"key": "elXSkiAreaActive", "attr": "el_xSkiAreaActive", "type": bool, "group": "Extras"},
     {"key": "elXBeachActive", "attr": "el_xBeachActive", "type": bool, "group": "Extras"},
     {"key": "elXGolfActive", "attr": "el_xGolfActive", "type": bool, "group": "Extras"},
@@ -745,6 +748,7 @@ _ADVANCED_SETTINGS_FIELDS = [
     {"key": "elXCityWallActive", "attr": "el_xCityWallActive", "type": bool, "group": "Extras"},
     {"key": "elXCustomActive", "attr": "el_xCustomActive", "type": bool, "group": "Extras"},
     {"key": "elXLineWidth", "attr": "el_xLineWidth", "type": float, "group": "Extras"},
+    {"key": "elXLineHeight", "attr": "el_xLineHeight", "type": float, "group": "Extras"},
     {"key": "elXArea", "attr": "el_xArea", "type": float, "group": "Extras"},
 ]
 _ADVANCED_SETTINGS_BY_KEY = {f["key"]: f for f in _ADVANCED_SETTINGS_FIELDS}

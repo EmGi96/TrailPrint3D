@@ -73,6 +73,8 @@ def _all_extras_off(tp3d):
     tp3d.show_extras = False
     for flag in extras.SUB_FLAGS:
         setattr(tp3d, flag, False)
+    tp3d.el_xSkiDifficulty = False
+    extras.kind_active(tp3d, "SKISLOPE")  # re-sync Color by Difficulty
     tp3d.show_roads = False
     tp3d.el_sRailwayActive = False
     _clear_custom(tp3d)
@@ -151,7 +153,8 @@ def test_sub_flags_and_ui_state_composite():
     assert ui_state._COMPOSITE_MASTER_FLAGS["extras"] == extras.MASTER_FLAG
     for flag in extras.SUB_FLAGS:
         assert flag in ui_state._ATTR_TO_ADVANCED_KEY, flag
-    for attr in ("el_xLineWidth", "el_xArea", "el_sRailwayWidth"):
+    for attr in ("el_xLineWidth", "el_xLineHeight", "el_xArea", "el_sRailwayWidth",
+                 "el_sRailwayHeight"):
         assert attr in ui_state._ATTR_TO_ADVANCED_KEY, attr
 
 
@@ -227,6 +230,72 @@ def test_classify_exclusions():
     assert extras.classify(_way(10, {"leisure": "track"}), k) == ["SPORTS"]
     assert extras.classify(_way(11, {"natural": "sand"}), k) == ["BEACH"]
     assert extras.classify({"type": "node", "id": 12, "tags": {"natural": "beach"}}, k) == []
+
+
+def test_ski_slopes_by_difficulty():
+    """Color by Difficulty: novice / intermediate / advanced+expert /
+    freeride+extreme pistes become their own kinds; SKISLOPE keeps easy
+    and untagged ones. Off, SKISLOPE takes every piste."""
+    tp3d = _tp3d()
+    tp3d.show_extras = True
+    tp3d.el_xSkiActive = True
+
+    def piste(wid, difficulty=None):
+        tags = {"piste:type": "downhill"}
+        if difficulty:
+            tags["piste:difficulty"] = difficulty
+        return _way(wid, tags)
+
+    def active():
+        return [x.kind for x in extras.EXTRA_KINDS if extras.kind_active(tp3d, x.kind)]
+
+    try:
+        tp3d.el_xSkiDifficulty = False
+        kinds = active()
+        assert "SKISLOPE" in kinds
+        assert not set(extras.DIFFICULTY_KINDS) & set(kinds), kinds
+        assert extras.classify(piste(1, "intermediate"), kinds) == ["SKISLOPE"]
+        assert extras.cache_signature("SKISLOPE") == ""
+        assert extras.overpass_filters(["SKISLOPE"]) == list(extras.EXTRAS_BY_KIND["SKISLOPE"].filters)
+
+        tp3d.el_xSkiDifficulty = True
+        kinds = active()
+        assert set(extras.DIFFICULTY_KINDS) <= set(kinds), kinds
+        expected = {
+            None: "SKISLOPE",
+            "easy": "SKISLOPE",
+            "novice": "SKINOVICE",
+            "intermediate": "SKIINTERMEDIATE",
+            "advanced": "SKIADVANCED",
+            "expert": "SKIADVANCED",
+            "freeride": "SKIFREERIDE",
+            "extreme": "SKIFREERIDE",
+        }
+        for i, (difficulty, kind) in enumerate(expected.items()):
+            assert extras.classify(piste(i, difficulty), kinds) == [kind], (difficulty, kind)
+        # Multipolygon areas split too; route relations stay out.
+        mp = {"type": "relation", "id": 50, "tags": {
+            "type": "multipolygon", "piste:type": "downhill", "piste:difficulty": "advanced"}}
+        assert extras.classify(mp, kinds) == ["SKIADVANCED"]
+        route = {"type": "relation", "id": 51, "tags": {
+            "type": "route", "piste:type": "downhill", "piste:difficulty": "advanced"}}
+        assert extras.classify(route, kinds) == []
+        # Its own cache files, and Overpass filters for exactly its share.
+        assert extras.cache_signature("SKISLOPE") == "bydifficulty"
+        assert fetch_utils.cache_kind_version("SKISLOPE") != "SKISLOPE"
+        slope = " ".join(extras.overpass_filters(["SKISLOPE"]))
+        assert '["piste:difficulty"!~"^(novice|intermediate|advanced|expert|freeride|extreme)$"]' in slope
+        adv = " ".join(extras.overpass_filters(["SKIADVANCED"]))
+        assert '["piste:difficulty"~"^(advanced|expert)$"]' in adv
+        # Lines, in the overlap priority and with a color in every style
+        # (test_every_kind_* cover the rest).
+        for kind in extras.DIFFICULTY_KINDS:
+            assert extras.is_line_kind(kind), kind
+        # Off again with Ski Slopes off: no difficulty kind either.
+        tp3d.el_xSkiActive = False
+        assert not set(extras.DIFFICULTY_KINDS) & set(active())
+    finally:
+        _all_extras_off(tp3d)
 
 
 def test_city_walls():
@@ -526,6 +595,10 @@ def _fake_get_tile_elevation(gen_or_obj, progress_cb=None):
     return elevations, diff
 
 
+# Extra (wid, tags, x) N-S lines a test adds to _fake_overpass.
+_FIXTURE_EXTRA_LINES = []
+
+
 def _fake_overpass(query, *_args, **_kwargs):
     """One feature of every extra kind around the tile's center, plus a
     railway tunnel that must be dropped."""
@@ -566,6 +639,8 @@ def _fake_overpass(query, *_args, **_kwargs):
     # An open way the custom AREA slot's tags match (a lift-like thin
     # feature): built as a raised Width strip like roads, not dropped.
     line(108, {"amenity": "parking"}, -3.5, -1.5, 1.5)
+    for wid, tags, x in _FIXTURE_EXTRA_LINES:
+        line(wid, tags, x, -1.5, 1.5)
     return {"elements": elements}
 
 
@@ -583,6 +658,7 @@ def _reset_generation_scene(mode):
     tp3d.elementChoice = True
     tp3d.elementSource = "OSM"
     tp3d.elementMode = mode
+    tp3d.el_xSingleExtruder = False
     tp3d.disableCache = True
     tp3d.disable_auto_export = True
     tp3d.disable_3mf_export = True
@@ -601,8 +677,13 @@ def _reset_generation_scene(mode):
         setattr(tp3d, flag, True)
     tp3d.show_roads = True  # railways only -- every road tier stays off
     tp3d.el_sRailwayActive = True
+    tp3d.el_xSkiDifficulty = False
     tp3d.el_sRailwayWidth = 0.8
     tp3d.el_xLineWidth = 0.6
+    # Lines have their own heights, all different from the roads'.
+    tp3d.el_sHeight = 0.4
+    tp3d.el_sRailwayHeight = 0.25
+    tp3d.el_xLineHeight = 0.3
     tp3d.el_xArea = 0
     _set_custom(tp3d, [
         {"name": "Parking", "geometry": "AREA", "tags": "amenity=parking", "area": 0},
@@ -615,19 +696,44 @@ def _reset_generation_scene(mode):
     tp3d.export_path = export_dir + os.sep
 
 
-def _generate(mode):
+# LineKind -> the height finalize_roads built that strip with (last run).
+_STRIP_HEIGHTS = {}
+# LineKind -> whether it was built full depth (cut into the map), last run.
+_STRIP_FULL_DEPTH = {}
+
+
+def _run_generation():
+    """runGeneration against the fixtures, recording each line strip's
+    height (_STRIP_HEIGHTS)."""
     from unittest.mock import patch
 
     from TrailPrint3D.utils.generation.orchestrator import runGeneration
+    from TrailPrint3D.utils.osm import roads as _roads
 
-    _reset_generation_scene(mode)
-    before = set(bpy.data.objects)
+    real_finalize = _roads.finalize_roads
+
+    def _spy(roads_obj, terrain_tris, polygon, height, *args, **kwargs):
+        if roads_obj.get("LineKind"):
+            _STRIP_HEIGHTS[roads_obj["LineKind"]] = height
+            _STRIP_FULL_DEPTH[roads_obj["LineKind"]] = bool(
+                args[0] if args else kwargs.get("full_depth"))
+        return real_finalize(roads_obj, terrain_tris, polygon, height, *args, **kwargs)
+
+    _STRIP_HEIGHTS.clear()
+    _STRIP_FULL_DEPTH.clear()
     _elevation_module.get_tile_elevation = _fake_get_tile_elevation
     try:
-        with patch.object(fetch_group, "_overpass_request", side_effect=_fake_overpass):
+        with patch.object(fetch_group, "_overpass_request", side_effect=_fake_overpass), \
+                patch.object(_roads, "finalize_roads", _spy):
             runGeneration(0)
     finally:
         _elevation_module.get_tile_elevation = _original_get_tile_elevation
+
+
+def _generate(mode):
+    _reset_generation_scene(mode)
+    before = set(bpy.data.objects)
+    _run_generation()
     new = [o for o in bpy.data.objects if o not in before]
     errors = [m for m, icon in WarningsOverlay._messages if icon == "error"
               or m == "There was an error, see console for details."]
@@ -657,13 +763,14 @@ def _line_strips(new):
     return {o["LineKind"]: o for o in new if o.type == "MESH" and o.get("LineKind")}
 
 
-def _check_line_strips(mode, new):
+def _check_line_strips(mode, new, widths=None):
     """Every line extra -- ski lifts, pistes, railways, runways, custom
     lines -- stands on the map as its own road-like object: in its
     element's color, its width wide and taller than flat."""
+    widths = widths or _LINE_WIDTHS
     strips = _line_strips(new)
-    assert set(strips) == set(_LINE_WIDTHS), (mode, sorted(strips))
-    for kind, line_w in _LINE_WIDTHS.items():
+    assert set(strips) == set(widths), (mode, sorted(strips))
+    for kind, line_w in widths.items():
         strip = strips[kind]
         assert strip.get("Object type") == "ROADS", (mode, kind)
         assert strip.data.materials[0].name == kind, (mode, kind)
@@ -673,9 +780,15 @@ def _check_line_strips(mode, new):
         if line_w is None:
             line_w = max(0.6, 0.060 * _tp3d().sScaleHor)
         assert 0.6 * line_w < width < 1.5 * line_w, (mode, kind, width, line_w)
-        # Its top sits el_sHeight above its bottom (on the terrain, or
+        # Its own height (Line Height / Railway Height), not the roads':
+        # its top sits that far above its bottom (on the terrain, or
         # deeper for Single Extruder's full-depth piece).
-        assert max(c.z for c in co) - min(c.z for c in co) >= 0.9 * _tp3d().el_sHeight, (mode, kind)
+        height = extras.line_height(_tp3d(), kind)
+        expected = _tp3d().el_sRailwayHeight if kind == "RAILWAY" else _tp3d().el_xLineHeight
+        assert math.isclose(height, expected, rel_tol=1e-6), (mode, kind, height)
+        assert math.isclose(_STRIP_HEIGHTS.get(kind, -1), height, rel_tol=1e-6), (
+            mode, kind, _STRIP_HEIGHTS.get(kind), height)
+        assert max(c.z for c in co) - min(c.z for c in co) >= 0.9 * height, (mode, kind)
 
 
 def _check_solid_mode(mode):
@@ -718,17 +831,8 @@ def _generate_textured(include_roads):
         tp3d.tex_use_texture = True
         tp3d.tex_include_roads = include_roads
         assert tp3d.tex_use_texture
-        from unittest.mock import patch
-
-        from TrailPrint3D.utils.generation.orchestrator import runGeneration
-
         before = set(bpy.data.objects)
-        _elevation_module.get_tile_elevation = _fake_get_tile_elevation
-        try:
-            with patch.object(fetch_group, "_overpass_request", side_effect=_fake_overpass):
-                runGeneration(0)
-        finally:
-            _elevation_module.get_tile_elevation = _original_get_tile_elevation
+        _run_generation()
         new = [o for o in bpy.data.objects if o not in before]
         errors = [m for m, icon in WarningsOverlay._messages if icon == "error"
                   or m == "There was an error, see console for details."]
@@ -739,21 +843,59 @@ def _generate_textured(include_roads):
         tp3d.tex_include_roads = False
 
 
-def test_generation_texture_lines_follow_roads():
-    """With a paint texture, lines stand on the map like roads unless roads
-    go into the texture (Roads in texture) -- then they go in with them."""
-    new, errors = _generate_textured(include_roads=False)
+def test_generation_texture_lines_ignore_paint_roads():
+    """With a paint texture, lines stand on the map as strips -- also when
+    roads go into the texture (Paint Roads): that setting is the roads'
+    alone."""
+    for include_roads in (False, True):
+        new, errors = _generate_textured(include_roads=include_roads)
+        try:
+            assert not errors, (include_roads, errors)
+            _check_line_strips(f"PAINT+texture roads={include_roads}", new)
+        finally:
+            _cleanup(new)
+
+
+def test_generation_ski_difficulty():
+    """Color by Difficulty: each difficulty's piste is its own strip in its
+    own color; off, every piste is part of the Ski Slopes strip."""
+    _FIXTURE_EXTRA_LINES[:] = [
+        (110, {"piste:type": "downhill", "piste:difficulty": "novice"}, 4.2),
+        (111, {"piste:type": "downhill", "piste:difficulty": "intermediate"}, -4.2),
+        (112, {"piste:type": "downhill", "piste:difficulty": "expert"}, 0.5),
+        (113, {"piste:type": "downhill", "piste:difficulty": "freeride"}, -0.5),
+    ]
+    tp3d = _tp3d()
     try:
-        assert not errors, errors
-        _check_line_strips("PAINT+texture", new)
+        _reset_generation_scene("PAINT")
+        tp3d.el_xSkiDifficulty = True
+        before = set(bpy.data.objects)
+        _run_generation()
+        new = [o for o in bpy.data.objects if o not in before]
+        try:
+            widths = dict(_LINE_WIDTHS)
+            widths.update({k: 0.6 for k in extras.DIFFICULTY_KINDS})
+            # Includes SKISLOPE being only the untagged piste's width.
+            _check_line_strips("PAINT by difficulty", new, widths)
+        finally:
+            _cleanup(new)
+
+        _reset_generation_scene("PAINT")  # Color by Difficulty off
+        before = set(bpy.data.objects)
+        _run_generation()
+        new = [o for o in bpy.data.objects if o not in before]
+        try:
+            strips = _line_strips(new)
+            assert "SKISLOPE" in strips, sorted(strips)
+            assert not set(extras.DIFFICULTY_KINDS) & set(strips), sorted(strips)
+            xs = [(strips["SKISLOPE"].matrix_world @ v.co).x
+                  for v in strips["SKISLOPE"].data.vertices]
+            assert max(xs) - min(xs) > 5.0, "every piste in the one Ski Slopes strip"
+        finally:
+            _cleanup(new)
     finally:
-        _cleanup(new)
-    new, errors = _generate_textured(include_roads=True)
-    try:
-        assert not errors, errors
-        assert not _line_strips(new), sorted(_line_strips(new))
-    finally:
-        _cleanup(new)
+        _FIXTURE_EXTRA_LINES.clear()
+        tp3d.el_xSkiDifficulty = False
 
 
 def test_generation_single_extruder():
@@ -762,6 +904,115 @@ def test_generation_single_extruder():
 
 def test_generation_multi_extruder():
     _check_solid_mode("MULTI_EXTRUDER")
+
+
+def test_extras_single_extruder_kinds():
+    """The Extras card's Single Extruder Lines cover its own lines -- not
+    the Roads card's railways -- in Paint and Multi Extruder Mode."""
+    tp3d = _tp3d()
+    saved = (tp3d.elementMode, tp3d.el_xSingleExtruder)
+    try:
+        tp3d.el_xSingleExtruder = True
+        for mode in ("PAINT", "MULTI_EXTRUDER"):
+            tp3d.elementMode = mode
+            for kind in ("SKISLOPE", "SKILIFT", "SKINORDIC", "SKIADVANCED", "RUNWAY", "CITYWALL", "CUSTOM3"):
+                assert extras.single_extruder(tp3d, kind), (mode, kind)
+                assert extras.line_mode(tp3d, kind) == "SINGLECOLORMODE_REMESH", (mode, kind)
+            assert extras.single_extruder(tp3d, "skilift_lines")
+            assert not extras.single_extruder(tp3d, "RAILWAY"), mode
+            assert extras.line_mode(tp3d, "RAILWAY") == mode
+        tp3d.elementMode = "SINGLECOLORMODE_REMESH"
+        assert not extras.single_extruder(tp3d, "SKILIFT")  # every strip is one already
+        tp3d.elementMode = "PAINT"
+        tp3d.el_xSingleExtruder = False
+        assert not extras.single_extruder(tp3d, "SKILIFT")
+        assert extras.line_mode(tp3d, "SKILIFT") == "PAINT"
+    finally:
+        tp3d.elementMode, tp3d.el_xSingleExtruder = saved
+
+
+def _hit_from_above(obj, x, y):
+    """World z where a ray straight down at (x, y) first hits *obj*, or None."""
+    from mathutils import Vector
+    from mathutils.bvhtree import BVHTree
+
+    bvh = BVHTree.FromObject(obj, bpy.context.evaluated_depsgraph_get())
+    top = max((obj.matrix_world @ v.co).z for v in obj.data.vertices) + 5.0
+    hit = bvh.ray_cast(obj.matrix_world.inverted() @ Vector((x, y, top)), Vector((0, 0, -1)))
+    return None if hit[0] is None else (obj.matrix_world @ hit[0]).z
+
+
+def _hit_from_below(obj, x, y):
+    """World z where a ray straight up at (x, y) first hits *obj*, or None."""
+    from mathutils import Vector
+    from mathutils.bvhtree import BVHTree
+
+    bvh = BVHTree.FromObject(obj, bpy.context.evaluated_depsgraph_get())
+    bottom = min((obj.matrix_world @ v.co).z for v in obj.data.vertices) - 5.0
+    hit = bvh.ray_cast(obj.matrix_world.inverted() @ Vector((x, y, bottom)), Vector((0, 0, 1)))
+    return None if hit[0] is None else (obj.matrix_world @ hit[0]).z
+
+
+def test_generation_extras_single_extruder():
+    """Single Extruder Lines on a Paint and a Multi Extruder map: the
+    Extras' lines are separate pieces cut into the map and printed apart;
+    railways and every area (ski areas included) keep the map's mode."""
+    tp3d = _tp3d()
+    try:
+        for mode in ("PAINT", "MULTI_EXTRUDER"):
+            _reset_generation_scene(mode)
+            tp3d.el_xSingleExtruder = True
+            before = set(bpy.data.objects)
+            _run_generation()
+            new = [o for o in bpy.data.objects if o not in before]
+            try:
+                errors = [m for m, icon in WarningsOverlay._messages if icon == "error"
+                          or m == "There was an error, see console for details."]
+                assert not errors, (mode, errors)
+                areas = [o for o in new if o.type == "MESH" and not o.get("LineKind")
+                         and o.get("Object type") in _AREA_KINDS]
+                if mode == "PAINT":
+                    assert not areas, ("areas stay painted", [o.name for o in areas])
+                else:
+                    assert {o.get("Object type") for o in areas} == _AREA_KINDS
+                    for piece in areas:
+                        assert piece.get("elementMode") == mode, piece.name
+                        assert piece.get("ExportGroup") == 1, piece.name
+                strips = _line_strips(new)
+                for kind, strip in strips.items():
+                    single = kind != "RAILWAY"
+                    assert _STRIP_FULL_DEPTH.get(kind) == single, (mode, kind, _STRIP_FULL_DEPTH.get(kind))
+                    assert strip.get("elementMode") == ("SINGLECOLORMODE_REMESH" if single else mode)
+                    assert strip.get("ExportGroup") == (0 if single else 1), (mode, kind)
+                _check_line_strips(mode, new)
+
+                # The lift is cut into what lies under it (the painted map, or
+                # the ski area's shell): there that surface is lower than the
+                # mean of both sides (a slope cancels out), and the lift's
+                # underside rests on it.
+                map_obj = next(o for o in new if o.get("Object type") == "MAP" and o.type == "MESH")
+                lift = strips["SKILIFT"]
+                co = [lift.matrix_world @ v.co for v in lift.data.vertices]
+                lx = (min(c.x for c in co) + max(c.x for c in co)) / 2
+                ly = (min(c.y for c in co) + max(c.y for c in co)) / 2
+
+                def surface(x, y):
+                    hits = [_hit_from_above(o, x, y) for o in [map_obj, *areas]]
+                    return max(z for z in hits if z is not None)
+
+                at_lift = surface(lx, ly)
+                sides = (surface(lx - 1.2, ly) + surface(lx + 1.2, ly)) / 2
+                assert sides - at_lift > 0.5 * tp3d.el_sCutDepth, (mode, sides, at_lift)
+                underside = _hit_from_below(lift, lx, ly)
+                assert underside is not None and abs(underside - at_lift) < 0.02, (mode, underside, at_lift)
+                # Contour lines / snow refuse a map with cutouts in it.
+                from TrailPrint3D.post_process import recess_elements_reason
+
+                assert recess_elements_reason(map_obj), mode
+            finally:
+                _cleanup(new)
+    finally:
+        tp3d.el_xSingleExtruder = False
 
 
 def test_generation_paint():
@@ -792,6 +1043,7 @@ for _test in (
     test_union_query_contains_extras_and_vineyards,
     test_classify_extras_on_top_of_classic_kinds,
     test_classify_exclusions,
+    test_ski_slopes_by_difficulty,
     test_city_walls,
     test_greenspace_classifies_vineyards,
     test_greenspace_cache_key_versioned,
@@ -805,9 +1057,12 @@ for _test in (
     test_custom_slot_activation_and_registry,
     test_custom_slot_add_remove_and_state,
     test_generation_paint,
-    test_generation_texture_lines_follow_roads,
+    test_generation_texture_lines_ignore_paint_roads,
+    test_generation_ski_difficulty,
     test_generation_single_extruder,
     test_generation_multi_extruder,
+    test_extras_single_extruder_kinds,
+    test_generation_extras_single_extruder,
 ):
     _run(_test.__name__, _test)
 

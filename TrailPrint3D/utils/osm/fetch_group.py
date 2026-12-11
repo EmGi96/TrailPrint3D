@@ -71,6 +71,19 @@ def _make_cache_path(bbox, kind, settings=None):
     return os.path.join(cache_dir, f"{key}.json")
 
 
+def is_cached(bbox, kind, settings, max_cache_age_hours=720):
+    """Whether fetch_osm_combined would answer *kind* for *bbox* from its
+    disk cache (fresh file, cache not disabled) -- no network involved."""
+    if settings.disable_cache:
+        return False
+    cache_path = _make_cache_path(bbox, kind, settings)
+    try:
+        age_hours = (time.time() - os.path.getmtime(cache_path)) / 3600
+    except OSError:
+        return False
+    return age_hours < max_cache_age_hours
+
+
 def _build_union_query(south, west, north, east, kinds, settings=None):
     """Build a single Overpass QL union query covering all requested kinds.
 

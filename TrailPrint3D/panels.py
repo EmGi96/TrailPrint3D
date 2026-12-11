@@ -784,9 +784,35 @@ def _draw_element_box(layout, props):
                     flag,
                     icon="CHECKBOX_HLT" if getattr(props, flag) else "CHECKBOX_DEHLT",
                 )
+                if flag == "el_xSkiActive":
+                    # Option of Ski Slopes & Lifts, indented under it.
+                    diff = col.row(align=True)
+                    diff.separator(factor=2.0)
+                    diff.enabled = props.el_xSkiActive
+                    diff.prop(
+                        props,
+                        _osm_extras.DIFFICULTY_FLAG,
+                        icon="CHECKBOX_HLT" if props.el_xSkiDifficulty else "CHECKBOX_DEHLT",
+                    )
             row = sub.row(align=True)
             row.prop(props, "el_xLineWidth")
+            row.prop(props, "el_xLineHeight")
+            row = sub.row(align=True)
             row.prop(props, "el_xArea")
+            # Like the trail's: separate pieces in any Element Mode; locked
+            # on in Single Extruder Mode, where every element already is one.
+            _elem_scm = props.elementMode == "SINGLECOLORMODE_REMESH"
+            sem_row = sub.row(align=True)
+            sem_row.enabled = not _elem_scm
+            sem_row.prop(
+                props,
+                "el_xSingleExtruder",
+                icon="CHECKBOX_HLT"
+                if props.el_xSingleExtruder or _elem_scm
+                else "CHECKBOX_DEHLT",
+            )
+            if _elem_scm:
+                sem_row.label(text=_("SEM Enabled"), icon="LOCKED")
             if props.el_xCustomActive:
                 _draw_custom_osm(sub, props)
             if _osm_extras.any_active(props):
@@ -857,6 +883,7 @@ def _draw_element_box(layout, props):
                 rail_width = rail.row(align=True)
                 rail_width.enabled = props.el_sRailwayActive
                 rail_width.prop(props, "el_sRailwayWidth", text=_("Width"))
+                rail_width.prop(props, "el_sRailwayHeight", text=_("Height"))
                 if (
                     props.elementMode == "PAINT"
                     and _any_road
@@ -884,8 +911,11 @@ def _draw_element_box(layout, props):
                 row.prop(props, "el_sMultiplier")
                 row.prop(props, "el_sHeight")
                 # Only Single Extruder roads are cut into the map; Paint and
-                # Multi Extruder roads sit on it.
-                if props.elementMode not in ("PAINT", "MULTI_EXTRUDER"):
+                # Multi Extruder roads sit on it. The Extras' Single Extruder
+                # lines are cut in with the same tolerance and depth.
+                if props.elementMode not in ("PAINT", "MULTI_EXTRUDER") or (
+                    props.el_xSingleExtruder and props.show_extras
+                ):
                     row2 = sub.row(align=True)
                     row2.prop(props, "el_sCutTolerance")
                     row2.prop(props, "el_sCutDepth")

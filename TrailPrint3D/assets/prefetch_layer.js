@@ -33,9 +33,13 @@ var PREFETCH_KIND_STYLE = {
     COASTLINE:  { label: 'Coastline',  color: '#1e5aa8' },
     // Extras (utils/osm/extras.py)
     SKISLOPE:   { label: 'Ski Slopes', color: '#2f6fe0' },
-    SKILIFT:    { label: 'Ski Lifts',  color: '#222222' },
+    SKINOVICE:  { label: 'Novice Slopes', color: '#1fa84f' },
+    SKIINTERMEDIATE: { label: 'Intermediate Slopes', color: '#d62828' },
+    SKIADVANCED: { label: 'Advanced / Expert Slopes', color: '#1a1a1a' },
+    SKIFREERIDE: { label: 'Freeride / Extreme Slopes', color: '#f08c1e' },
+    SKILIFT:    { label: 'Ski Lifts',  color: '#8c8c8c' },
     SKINORDIC:  { label: 'Cross-Country Trails', color: '#8e5cd6' },
-    SKIAREA:    { label: 'Ski Area',   color: '#f4a6a6' },
+    SKIAREA:    { label: 'Ski Area',   color: '#e2e2dd' },
     RAILWAY:    { label: 'Railways',   color: '#6b3a1f' },
     RUNWAY:     { label: 'Runways',    color: '#8c8c8c' },
     CITYWALL:   { label: 'City Walls', color: '#8a7a66' },
@@ -74,6 +78,7 @@ var prefetchKindsHidden = {};    // legend group key ("STREETS" or "STREETS/mino
 var prefetchLonShift = 0;
 var prefetchPollTimer = null;
 var prefetchWanted = false;      // a prefetch is (or should be) showing -- what gets persisted as "active"
+var prefetchCacheOnly = false;   // the running prefetch only reads the disk cache (page reopened), see tp3dRestorePrefetch
 
 // Above overlayPane (400) so a drawn rectangle's own fill can't swallow the clicks,
 // below markerPane (600) so leaflet-draw's edit handles stay draggable.
@@ -464,6 +469,10 @@ function drawPrefetchResult(result) {
     document.getElementById('status').textContent = features.length
         ? 'Prefetched ' + features.length + ' elements — click one to disable it.' + (notes.length ? ' ' + notes.join('; ') + '.' : '')
         : 'Nothing found for the enabled elements.' + (notes.length ? ' ' + notes.join('; ') + '.' : '');
+    if (result.cacheOnly && result.partial) {
+        document.getElementById('status').textContent += ' Only cached elements are shown — Prefetch Elements fetches the rest.';
+    }
+    prefetchCacheOnly = false;
 }
 
 // While busy the button shows a spinner, the backend's progress message and
@@ -504,9 +513,15 @@ function pollPrefetch(startedAt) {
         .then(function(r) { return r.json(); })
         .then(function(job) {
             if (!prefetchWanted) return;   // cleared while this request was in flight
-            if (job.status === 'done') {
+            var result = job.result || {};
+            if (job.status === 'done' && result.cacheOnly && !(result.features || []).length) {
+                // Reopened, nothing of it cached: quietly show no prefetch.
+                prefetchStopQuietly();
+            } else if (job.status === 'done') {
                 setPrefetchBusy(false);
-                drawPrefetchResult(job.result || {});
+                drawPrefetchResult(result);
+            } else if (job.status === 'error' && prefetchCacheOnly) {
+                prefetchStopQuietly();   // e.g. no elements enabled any more
             } else if (job.status === 'error') {
                 setPrefetchBusy(false);
                 document.getElementById('status').textContent = job.message || 'Prefetch failed.';
@@ -528,15 +543,29 @@ function pollPrefetch(startedAt) {
         });
 }
 
-function startPrefetch() {
+// A cache-only prefetch that has nothing to show: no busy button, no
+// error, no "active" prefetch to restore next time.
+function prefetchStopQuietly() {
+    prefetchWanted = false;
+    prefetchCacheOnly = false;
+    setPrefetchBusy(false);
+    clearPrefetch();
+    prefetchPersist();
+}
+
+// *cacheOnly*: show only what Blender still has in its disk cache, download
+// nothing -- the page reopening with a prefetch showing. The button always
+// does a full prefetch.
+function startPrefetch(cacheOnly) {
     var pb = prefetchBounds();
     if (!pb) {
         document.getElementById('status').textContent = 'Draw an area or import a GeoJSON boundary first, then prefetch its elements.';
         return;
     }
     prefetchWanted = true;
+    prefetchCacheOnly = !!cacheOnly;
     prefetchLonShift = -pb.shift;
-    setPrefetchBusy(true, 'Fetching…');
+    setPrefetchBusy(true, prefetchCacheOnly ? 'Loading cached elements…' : 'Fetching…');
     // Object size: the land-cover preview despeckles in map mm, like the generator.
     var objSizeInput = document.getElementById('objSizeInput');
     fetch('http://127.0.0.1:' + PORT + '/prefetch', {
@@ -548,7 +577,8 @@ function startPrefetch() {
             type: pb.type,
             elevationBoxes: pb.elevationBoxes,
             resolution: parseInt(document.getElementById('resolutionSlider').value, 10),
-            objSize: objSizeInput ? parseFloat(objSizeInput.value) || null : null
+            objSize: objSizeInput ? parseFloat(objSizeInput.value) || null : null,
+            cacheOnly: prefetchCacheOnly
         })
     })
     .then(function() { if (prefetchWanted) pollPrefetch(Date.now()); })
@@ -578,7 +608,7 @@ document.getElementById('prefetchBtn').addEventListener('click', function() {
         prefetchShowToast('No elements are enabled — enable at least one element to prefetch.');
         return;
     }
-    startPrefetch();
+    startPrefetch(false);
 });
 // The prefetch's Clear button, and the map's Delete button (rect_editor.js's
 // tp3dClearImports): remove the prefetched elements, forget which were
@@ -727,8 +757,8 @@ window.addEventListener('blur', function() {
 // The disabled list and "a prefetch is showing" ride along in the page's own
 // saved state (saveState/restoreState, written to a temp file by the server), so
 // they come back when the picker is reopened. The elements themselves are NOT
-// stored: on restore the prefetch simply runs again, and is answered from the
-// Overpass disk cache (no network unless that cache expired or is disabled).
+// stored: on restore the prefetch runs again cache-only -- it shows what is
+// still in the disk cache and never downloads (nothing cached: no prefetch).
 function prefetchPersist() {
     if (typeof saveState === 'function') saveState();
 }
@@ -743,5 +773,5 @@ function tp3dRestorePrefetch(saved) {
     if (!saved) return;
     (saved.excluded || []).forEach(function(id) { prefetchExcluded[id] = true; });
     renderPrefetchInfo();
-    if (saved.active && prefetchBounds()) startPrefetch();
+    if (saved.active && prefetchBounds()) startPrefetch(true);
 }

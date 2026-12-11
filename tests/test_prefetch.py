@@ -31,7 +31,15 @@ if _REPO_ROOT not in sys.path:
 if "TrailPrint3D" not in bpy.context.preferences.addons:
     bpy.ops.preferences.addon_enable(module="TrailPrint3D")
 
+from TrailPrint3D import constants as _constants
 from TrailPrint3D.utils.osm import bbox_snap, exclusions, prefetch
+
+# The snap targets are saved next to the Overpass cache: keep the ones these
+# tests register out of the user's real cache folder.
+import tempfile as _tempfile
+
+_SNAP_DIR = _tempfile.TemporaryDirectory()
+_constants.overpass_cache_dir = _SNAP_DIR.name
 
 _passed = 0
 _failed = 0
@@ -363,6 +371,35 @@ def _build_blank_tile(b, rot, subdivisions):
     return blank
 
 
+def test_snap_targets_survive_a_restart():
+    """A Blender restart / addon reload empties the module's memory; the
+    saved targets must still alias the generator's jittered bbox to the
+    prefetched cache file -- otherwise a regeneration downloads again."""
+    import json
+
+    exact = (47.0, 8.0, 47.1, 8.2)
+    jittered = (47.0 + 1.2e-6, 8.0 - 1.9e-6, 47.1 + 9e-7, 8.2 + 1.4e-6)
+    bbox_snap.clear()
+    bbox_snap.register([exact])
+    path = os.path.join(_constants.overpass_cache_dir, "bbox_snap_targets.json")
+    with open(path, encoding="utf-8") as fh:
+        assert tuple(json.load(fh)[-1]) == exact
+    # "Restart": nothing in memory, not loaded yet.
+    bbox_snap._targets.clear()
+    bbox_snap._loaded_from = None
+    assert bbox_snap.snap(jittered) == exact
+    assert bbox_snap.snap((10.0, 10.0, 10.1, 10.1)) == (10.0, 10.0, 10.1, 10.1)
+    # A corrupt file is ignored, not fatal.
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write("{not json")
+    bbox_snap._loaded_from = None
+    assert bbox_snap.snap(jittered) == jittered
+    bbox_snap.register([exact])  # rewrites it
+    bbox_snap._loaded_from = None
+    assert bbox_snap.snap(jittered) == exact
+    bbox_snap.clear()
+
+
 def test_generator_bbox_resolves_to_prefetch_cache_file():
     """The real thing: check a real blank tile's mesh-derived bounds hit the
     cache file a prefetch of the same selection wrote."""
@@ -560,6 +597,122 @@ def test_run_prefetch_reports_done_only_after_elevation():
     with patch.object(elevation, "prefetch_elevation_tiles", slow_tiles):
         prefetch.run_prefetch(plan, Job())
     assert job["status"] == "done" and job["elevation_was_finished"]
+
+
+class _RecordingJob(dict):
+    def update(self, **fields):
+        super().update(fields)
+
+
+def _cache_only_setup(cached):
+    """A temp Overpass cache holding *cached* [(bbox, kind)], an Overpass
+    request that must never run, and a cache-only plan over two tiles."""
+    import json
+    import tempfile
+    from unittest.mock import patch
+
+    from TrailPrint3D import constants
+    from TrailPrint3D.utils.osm import fetch_group
+    from TrailPrint3D.utils.osm.fetch_utils import OsmFetchSettings
+
+    settings = OsmFetchSettings(0, 1, 10.0, {"highways": True}, False, False, False)
+    tile_a, tile_b = (10.0, 20.0, 12.0, 22.0), (12.0, 20.0, 14.0, 22.0)
+    folder = tempfile.TemporaryDirectory()
+    calls = []
+    patches = [
+        patch.object(constants, "overpass_cache_dir", folder.name),
+        patch.object(fetch_group, "_overpass_request",
+                     side_effect=lambda *a, **k: calls.append(a) or None),
+    ]
+    for p in patches:
+        p.start()
+    for bbox, kind in cached:
+        with open(fetch_group._make_cache_path(bbox, kind, settings), "w", encoding="utf-8") as fh:
+            json.dump(_sample_data(), fh)
+    plan = {
+        "kind_tasks": [("FOREST", [tile_a, tile_b]), ("BUILDINGS", [tile_a, tile_b])],
+        "settings": settings, "skipped": {}, "bbox": [10.0, 20.0, 14.0, 22.0],
+        "elevation": None, "cache_only": True,
+    }
+
+    def cleanup():
+        for p in patches:
+            p.stop()
+        folder.cleanup()
+
+    return plan, calls, (tile_a, tile_b), cleanup
+
+
+def test_cache_only_prefetch_shows_cached_tiles_without_network():
+    bbox_snap.clear()
+    plan, calls, _tiles_, cleanup = _cache_only_setup([((10.0, 20.0, 12.0, 22.0), "FOREST")])
+    try:
+        job = _RecordingJob()
+        prefetch.run_prefetch(plan, job)
+        assert job["status"] == "done", job
+        result = job["result"]
+        assert not calls, "a cache-only prefetch must never ask Overpass"
+        ids = {f["id"] for f in result["features"]}
+        assert "way/100" in ids, ids
+        assert set(result["counts"]) == {"FOREST"}, result["counts"]
+        assert result["cacheOnly"] and result["partial"], result
+        assert not result["failed"], result["failed"]
+    finally:
+        cleanup()
+
+
+def test_cache_only_prefetch_with_nothing_cached_is_quietly_empty():
+    bbox_snap.clear()
+    plan, calls, _tiles_, cleanup = _cache_only_setup([])
+    try:
+        job = _RecordingJob()
+        prefetch.run_prefetch(plan, job)
+        assert job["status"] == "done", job
+        assert not calls
+        assert job["result"]["features"] == [] and job["result"]["cacheOnly"]
+    finally:
+        cleanup()
+
+
+def test_cache_only_prefetch_everything_cached_is_not_partial():
+    bbox_snap.clear()
+    tile_a, tile_b = (10.0, 20.0, 12.0, 22.0), (12.0, 20.0, 14.0, 22.0)
+    plan, calls, _tiles_, cleanup = _cache_only_setup(
+        [(t, k) for t in (tile_a, tile_b) for k in ("FOREST", "BUILDINGS")])
+    try:
+        job = _RecordingJob()
+        prefetch.run_prefetch(plan, job)
+        assert job["status"] == "done" and not calls
+        assert job["result"]["features"] and not job["result"]["partial"]
+    finally:
+        cleanup()
+
+
+def test_cache_only_request_plans_no_elevation():
+    from unittest.mock import patch
+
+    planned = []
+    with patch.object(prefetch, "plan_elevation_prefetch",
+                      side_effect=lambda *a: planned.append(a) or None), \
+            patch.object(prefetch, "plan_prefetch", return_value={"error": "No elements are enabled."}):
+        job = _RecordingJob()
+        prefetch.start_prefetch_job(bpy.context.scene.tp3d, {"cacheOnly": True}, job)
+        assert not planned
+        prefetch.start_prefetch_job(bpy.context.scene.tp3d, {}, job)
+        assert len(planned) == 1
+
+
+def test_cache_only_landcover_chunk_never_downloads():
+    import tempfile
+    from unittest.mock import patch
+
+    from TrailPrint3D import constants
+    from TrailPrint3D.utils import satellite
+
+    with tempfile.TemporaryDirectory() as folder, \
+            patch.object(constants, "satellite_cache_dir", folder), \
+            patch.object(satellite, "_stac_search", side_effect=AssertionError("network")):
+        assert satellite.get_cached_landcover_image(46.0, 46.01, 7.0, 7.01, cache_only=True) is None
 
 
 def test_tile_decode_and_sampling_match_the_pixels():
@@ -898,6 +1051,7 @@ if __name__ == "__main__":
     _run("tile_bbox: octagon centered on drawn center", test_tile_bbox_square_shape_is_centered_on_drawn_center)
 
     _run("snap: within tolerance / outside", test_snap_within_tolerance_and_outside)
+    _run("snap: targets survive a restart", test_snap_targets_survive_a_restart)
     _run("snap: jittered bbox -> same cache file", test_cache_path_of_jittered_bbox_matches_after_register)
     _run("snap: generator's mesh bbox -> prefetch cache file", test_generator_bbox_resolves_to_prefetch_cache_file)
 
@@ -908,6 +1062,11 @@ if __name__ == "__main__":
     _run("elevation: 404 falls back to parent tile", test_elevation_prefetch_falls_back_like_the_generation)
     _run("elevation: gives up after 3 failures", test_elevation_prefetch_gives_up_after_three_failures_in_a_row)
     _run("elevation: done only after elevation", test_run_prefetch_reports_done_only_after_elevation)
+    _run("cache-only: cached tiles, no network", test_cache_only_prefetch_shows_cached_tiles_without_network)
+    _run("cache-only: nothing cached -> quietly empty", test_cache_only_prefetch_with_nothing_cached_is_quietly_empty)
+    _run("cache-only: all cached -> not partial", test_cache_only_prefetch_everything_cached_is_not_partial)
+    _run("cache-only: no elevation download", test_cache_only_request_plans_no_elevation)
+    _run("cache-only: land cover never downloads", test_cache_only_landcover_chunk_never_downloads)
     _run("elevation: numpy decode + sampling match pixels", test_tile_decode_and_sampling_match_the_pixels)
 
     _run("landcover: numpy PNG decoder == Blender's", test_png_decoder_matches_blender)

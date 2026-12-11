@@ -119,6 +119,10 @@ importlib.reload(T.utils.geotiff)
 # from post_process; needs color (reloaded above).
 _imp("utils.snow")
 importlib.reload(T.utils.snow)
+# tree_memory.py (Trees' remembered positions) -- deferred imports only, from
+# post_process; needs constants + geo (reloaded above).
+_imp("utils.tree_memory")
+importlib.reload(T.utils.tree_memory)
 
 # accessories sub-package: accessories/medal_holder.py (Medal Holder
 # Generator) and backplate.py (Backplate Generator) are likewise only

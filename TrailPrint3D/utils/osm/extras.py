@@ -49,6 +49,20 @@ _CITYWALL_HISTORIC = {"citywalls", "wall"}
 # Runways without a width=* tag -- a typical airliner runway is 45 m.
 _DEFAULT_RUNWAY_WIDTH_M = 45.0
 
+# "Color by Difficulty" (a Ski Slopes & Lifts option): downhill pistes of
+# these piste:difficulty values become their own kinds, each in its own
+# color (European scheme: green / red / black / orange); SKISLOPE keeps the
+# easy (blue) and untagged ones. Off, SKISLOPE takes every piste.
+DIFFICULTY_FLAG = "el_xSkiDifficulty"
+_DIFFICULTY_GROUPS = {
+    "SKINOVICE": ("novice",),
+    "SKIINTERMEDIATE": ("intermediate",),
+    "SKIADVANCED": ("advanced", "expert"),
+    "SKIFREERIDE": ("freeride", "extreme"),
+}
+DIFFICULTY_KINDS = tuple(_DIFFICULTY_GROUPS)
+_SPLIT_DIFFICULTIES = tuple(v for values in _DIFFICULTY_GROUPS.values() for v in values)
+
 
 def _area_or_multipolygon(element):
     """Ways, and relations only when they are real multipolygons (piste
@@ -56,6 +70,30 @@ def _area_or_multipolygon(element):
     return element.get("type") != "relation" or (
         (element.get("tags") or {}).get("type") == "multipolygon"
     )
+
+
+def _downhill_filters(difficulty=""):
+    """Downhill piste filters, narrowed by a piste:difficulty condition."""
+    return (
+        f'way["piste:type"="downhill"]{difficulty}',
+        f'relation["piste:type"="downhill"]{difficulty}["type"="multipolygon"]',
+    )
+
+
+def _difficulty_regex(values):
+    return '"^(' + "|".join(values) + ')$"'
+
+
+# Whether Color by Difficulty is on, as last read from the scene. Written on
+# the main thread by _sync_difficulty (every kind_active check of a downhill
+# kind), read by the Overpass worker threads -- like _custom_defs below.
+_by_difficulty = False
+
+
+def _skislope_match(tags, element):
+    if tags.get("piste:type") != "downhill" or not _area_or_multipolygon(element):
+        return False
+    return not _by_difficulty or tags.get("piste:difficulty") not in _SPLIT_DIFFICULTIES
 
 
 @dataclass(frozen=True)
@@ -70,6 +108,8 @@ class ExtraKind:
     # Roads for railways (a Roads sub-category with its own color + width).
     master: str = "show_extras"
     width_attr: str = "el_xLineWidth"  # Line Width (mm) setting for its ribbons
+    height_attr: str = "el_xLineHeight"  # Line Height (mm) of its strips
+    requires: str = ""  # a second flag the kind also needs (Color by Difficulty)
     custom_slot: int = -1  # >= 0: a user-defined slot (filters/match/line live in _custom_defs)
 
 
@@ -147,19 +187,42 @@ EXTRA_KINDS = (
         ),
         master="show_roads",
         width_attr="el_sRailwayWidth",
+        height_attr="el_sRailwayHeight",
     ),
-    # The three ski kinds share one sub-flag ("Ski Slopes & Lifts") but are
-    # separate kinds so each gets its own color.
+    # The ski kinds share one sub-flag ("Ski Slopes & Lifts") but are
+    # separate kinds so each gets its own color. SKISLOPE's filters narrow
+    # to easy + untagged pistes with Color by Difficulty on (overpass_filters).
     ExtraKind(
         "SKISLOPE",
         "el_xSkiActive",
         "Ski Slopes",
         True,
-        (
-            'way["piste:type"="downhill"]',
-            'relation["piste:type"="downhill"]["type"="multipolygon"]',
-        ),
-        lambda t, e: t.get("piste:type") == "downhill" and _area_or_multipolygon(e),
+        _downhill_filters(),
+        _skislope_match,
+    ),
+    *(
+        ExtraKind(
+            kind,
+            "el_xSkiActive",
+            label,
+            True,
+            _downhill_filters(f'["piste:difficulty"~{_difficulty_regex(values)}]'),
+            (
+                lambda t, e, _v=values: t.get("piste:type") == "downhill"
+                and t.get("piste:difficulty") in _v
+                and _area_or_multipolygon(e)
+            ),
+            requires=DIFFICULTY_FLAG,
+        )
+        for (kind, values), label in zip(
+            _DIFFICULTY_GROUPS.items(),
+            (
+                "Novice Slopes",
+                "Intermediate Slopes",
+                "Advanced / Expert Slopes",
+                "Freeride / Extreme Slopes",
+            ),
+        )
     ),
     ExtraKind(
         "SKINORDIC",
@@ -230,7 +293,18 @@ BOOTSTRAP_FLAGS = ("el_xSkiActive",)
 # subtracts every kind before it): lines sit on top of every area, small
 # areas on top of the big ones; Ski Area -- which contains the forests,
 # scree and glaciers of a whole resort -- lies under all of them.
-PRIORITY_HIGH = ("SKILIFT", "SKISLOPE", "SKINORDIC", "RAILWAY", "CITYWALL", "RUNWAY")
+PRIORITY_HIGH = (
+    "SKILIFT",
+    "SKIFREERIDE",
+    "SKIADVANCED",
+    "SKIINTERMEDIATE",
+    "SKISLOPE",
+    "SKINOVICE",
+    "SKINORDIC",
+    "RAILWAY",
+    "CITYWALL",
+    "RUNWAY",
+)
 PRIORITY_MID = ("SPORTS", "GOLF", "BEACH")
 PRIORITY_LOW = ("SKIAREA",)
 
@@ -289,12 +363,22 @@ def _sync_custom(tp3d, kind):
     return definition is not None
 
 
+def _sync_difficulty(tp3d):
+    global _by_difficulty
+    _by_difficulty = bool(getattr(tp3d, DIFFICULTY_FLAG, False))
+    return _by_difficulty
+
+
 def kind_active(tp3d, kind):
     """Its composite's master checkbox + the kind's own sub-flag (map size
     not checked). A custom slot must also be in use, enabled and have valid
-    tags."""
+    tags; a difficulty kind needs Color by Difficulty on."""
     extra = EXTRAS_BY_KIND[kind]
     on = bool(getattr(tp3d, extra.master, False) and getattr(tp3d, extra.flag, False))
+    if kind == "SKISLOPE" or extra.requires == DIFFICULTY_FLAG:
+        by_difficulty = _sync_difficulty(tp3d)
+        if extra.requires:
+            on = on and by_difficulty
     if extra.custom_slot >= 0:
         return _sync_custom(tp3d, kind) and on
     return on
@@ -323,7 +407,10 @@ def area_threshold(tp3d, kind):
 
 
 def cache_signature(kind):
-    """Extra cache-key part for a custom slot's current rules ('' otherwise)."""
+    """Extra cache-key part for a custom slot's current rules, and for
+    SKISLOPE narrowed by Color by Difficulty ('' otherwise)."""
+    if kind == "SKISLOPE":
+        return "bydifficulty" if _by_difficulty else ""
     definition = _custom_defs.get(kind)
     return definition.signature if definition is not None else ""
 
@@ -354,6 +441,48 @@ def line_width(tp3d, kind):
     return getattr(tp3d, EXTRAS_BY_KIND[kind].width_attr)
 
 
+# The Extras card's own "Single Extruder Mode" (like the trail's): its
+# LINES -- ski slopes, lifts, runways, city walls, custom lines -- become
+# separate pieces seated in a cutout, whatever the map's Element Mode. Its
+# areas keep the map's mode; railways sit in the Roads card and keep it too.
+SINGLE_EXTRUDER_FLAG = "el_xSingleExtruder"
+SINGLE_EXTRUDER_MODE = "SINGLECOLORMODE_REMESH"
+
+
+def single_extruder(tp3d, kind, mode=None):
+    """Whether *kind*'s line strip (an extras kind, "<kind>_lines" too) is
+    built as a separate piece because of the Extras card's Single Extruder
+    Mode -- only in Paint and Multi Extruder Mode: in Single Extruder Mode
+    every strip already is. Only asked for line strips: the areas always
+    keep the map's mode. *mode*: the map's Element Mode (default: the
+    scene's)."""
+    if not getattr(tp3d, SINGLE_EXTRUDER_FLAG, False):
+        return False
+    mode = mode or getattr(tp3d, "elementMode", "")
+    if mode not in ("PAINT", "MULTI_EXTRUDER"):
+        return False
+    kind = str(kind).upper()
+    if kind.endswith("_LINES"):
+        kind = kind[: -len("_LINES")]
+    extra = EXTRAS_BY_KIND.get(kind)
+    return extra is not None and extra.master == MASTER_FLAG
+
+
+def line_mode(tp3d, kind, mode=None):
+    """The Element Mode *kind*'s line strip is built in: the map's, or
+    Single Extruder for the Extras card's lines while its Single Extruder
+    Mode is on."""
+    mode = mode or getattr(tp3d, "elementMode", "")
+    return SINGLE_EXTRUDER_MODE if single_extruder(tp3d, kind, mode) else mode
+
+
+def line_height(tp3d, kind):
+    """The height (mm) a kind's line strips stand above the terrain --
+    their own setting, not the road Height. Custom Line slots use Line
+    Height."""
+    return float(getattr(tp3d, EXTRAS_BY_KIND[kind].height_attr))
+
+
 def coloring_entries(max_size):
     """(result_key, active_flag, max_size, phase_label, fetch_message) rows,
     the same layout as ui_state.coloring_elements()."""
@@ -379,6 +508,14 @@ def overpass_filters(kinds):
         definition = _custom_defs.get(kind)
         if definition is not None:
             out.extend(_custom.overpass_filters(definition.rules, definition.geometry))
+        elif kind == "SKISLOPE" and _by_difficulty:
+            # Easy + untagged only. A negated regex also matches ways that
+            # have no piste:difficulty tag at all.
+            out.extend(
+                _downhill_filters(
+                    f'["piste:difficulty"!~{_difficulty_regex(_SPLIT_DIFFICULTIES)}]'
+                )
+            )
         else:
             out.extend(extra.filters)
     return out

@@ -254,10 +254,15 @@ def _rg_export(gen: GenerationContext):
                     elem_obj.select_set(True)
         elif elements and gen.settings.elementMode == "PAINT":
             # Roads, buildings and custom elements' line strips
-            # (elements._rg_build_line_roads) sit on the painted map.
+            # (elements._rg_build_line_roads) sit on the painted map; the
+            # Extras in their own Single Extruder Mode are separate pieces.
             for key, elem_obj in elements.items():
-                if (key in ("roads", "buildings") or key.endswith("_lines")) and _alive_object(
-                    elem_obj
+                if not _alive_object(elem_obj):
+                    continue
+                if (
+                    key in ("roads", "buildings")
+                    or key.endswith("_lines")
+                    or _is_separate_piece(elem_obj)
                 ):
                     elem_obj.select_set(True)
 
@@ -281,6 +286,11 @@ def _rg_export(gen: GenerationContext):
         if elements and gen.settings.elementMode in ("SINGLECOLORMODE", "SINGLECOLORMODE_REMESH", "MULTI_EXTRUDER"):
             for elem_obj in elements.values():
                 if _alive_object(elem_obj):
+                    export_to_STL(elem_obj, exportformat)
+        elif elements:
+            # Paint: the Extras in their own Single Extruder Mode.
+            for elem_obj in elements.values():
+                if _alive_object(elem_obj) and _is_separate_piece(elem_obj):
                     export_to_STL(elem_obj, exportformat)
 
         if textobj:
@@ -311,6 +321,15 @@ def _rg_export(gen: GenerationContext):
 _ELEMENT_OBJECT_TYPES = frozenset(
     {"CITY", "WATER", "FOREST", "GLACIER", "FARMLAND", "SCREE", "GREENSPACE", "ROADS", "BUILDINGS"}
 ) | _extras.EXTRA_KIND_NAMES
+
+
+def _is_separate_piece(obj) -> bool:
+    """A Single Extruder piece printed apart from the map -- on a Paint or
+    Multi Extruder map, the Extras in their own Single Extruder Mode."""
+    try:
+        return obj.get("elementMode") == "SINGLECOLORMODE_REMESH"
+    except ReferenceError:
+        return False
 
 
 def _rg_export_tiles(gen: GenerationContext, objects):
@@ -351,7 +370,7 @@ def _rg_export_tiles(gen: GenerationContext, objects):
         elif obj_type in _ELEMENT_OBJECT_TYPES:
             keep = mode in element_modes or (
                 use_3mf and mode == "PAINT" and obj_type in {"ROADS", "BUILDINGS"}
-            )
+            ) or _is_separate_piece(obj)
         else:
             # CONNECTOR: the dovetail map connectors placed beside the batch
             # (premium operators_pe._place_map_connectors).

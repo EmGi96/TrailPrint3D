@@ -582,7 +582,9 @@ var COMPOSITE_ELEMENTS = {
               preview: 'https://trailprint3d.com/images/howto/RoadCutTolerance.webp',
               previewCaption: 'Tolerance for the roads in Single Extruder Mode.' },
             { key: 'elSRailwayWidth', label: 'Railway Width (mm)', step: 0.1, min: 0.1, max: 10,
-              title: 'Printed width of the railways' }
+              title: 'Printed width of the railways' },
+            { key: 'elSRailwayHeight', label: 'Railway Height (mm)', step: 0.05, min: 0,
+              title: 'Height of the railways above the terrain, independent of the road height' }
         ],
         extraFields: tp3dBuildRoadsPaintField
     },
@@ -604,10 +606,59 @@ var COMPOSITE_ELEMENTS = {
         numberFields: [
             { key: 'elXLineWidth', label: 'Line Width (mm)', step: 0.1, min: 0.1, max: 10,
               title: 'Printed width of ski slopes, ski lifts, cross-country trails and city walls. Runways use their real width, but never less than this' },
+            { key: 'elXLineHeight', label: 'Line Height (mm)', step: 0.05, min: 0,
+              title: 'Height of ski slopes, ski lifts, cross-country trails, runways, city walls and custom lines above the terrain, independent of the road height' },
             { key: 'elXArea', label: 'Area Threshold', step: 0.5, min: 0, preview: ELEMENT_THRESHOLD_PREVIEW, previewCaption: ELEMENT_THRESHOLD_CAPTION }
-        ]
+        ],
+        extraFields: tp3dBuildSkiDifficultyField
     }
 };
+
+// Extras card's "Color by Difficulty" (props.el_xSkiDifficulty) -- an
+// option of Ski Slopes & Lifts (no effect while that is off). Not one of
+// the card's checkboxes: those mirror extras.SUB_FLAGS.
+function tp3dBuildSkiDifficultyField() {
+    var checkbox = tp3dBuildCheckboxField({
+        key: 'elXSkiDifficulty',
+        label: 'Color Ski Slopes by Difficulty',
+        title: 'Green novice, blue easy, red intermediate, black advanced/expert, orange freeride/extreme. Slopes without a difficulty stay blue'
+    });
+    var checklist = document.createElement('div');
+    checklist.className = 'card-checklist';
+    checklist.appendChild(checkbox);
+    checklist.appendChild(tp3dBuildExtrasSingleExtruderField());
+    return checklist;
+}
+
+// Extras card's own "Single Extruder Lines" (props.el_xSingleExtruder), like
+// the trail's Single Extruder Mode: its LINES (ski slopes, lifts, runways,
+// city walls, custom lines) become separate pieces seated in a cutout, also
+// on a Paint or Multi Extruder map; its areas keep the Element Mode. Shown on
+// and locked in Single Extruder Mode, where every element already is one
+// (panels.py does the same).
+function tp3dExtrasLinesSingleExtruder() {
+    return !!ADVANCED_SETTINGS_STATE.elXSingleExtruder && tp3dCompositeIsActive('extras');
+}
+function tp3dBuildExtrasSingleExtruderField() {
+    var wrap = tp3dBuildCheckboxField({
+        key: 'elXSingleExtruder',
+        label: 'Single Extruder Lines',
+        title: 'Print the lines (ski slopes, ski lifts, cross-country trails, runways, city walls, custom lines) as separate pieces inserted into their cutout in the map -- also in Paint and Multi Extruder Mode. Saves filament slots when they bring many colors (e.g. ski slopes by difficulty). Areas keep the Element Print Mode'
+    });
+    var input = wrap.querySelector('input');
+    var label = input.closest('label') || wrap;
+    input.addEventListener('change', function() {
+        tp3dRefreshSingleExtruderFields(); // the Roads card's Cut Tolerance applies to them
+    });
+    MAP_TAB_ROWS.push({ field: { apply: function() {
+        var forced = SETTINGS_STATE.elementMode === 'SINGLECOLORMODE_REMESH';
+        input.disabled = forced;
+        input.checked = forced || !!ADVANCED_SETTINGS_STATE.elXSingleExtruder;
+        label.classList.toggle('locked', forced);
+        label.title = forced ? 'Single Extruder Mode is on for every element' : '';
+    } }, row: wrap });
+    return wrap;
+}
 
 function tp3dSendAdvancedUpdate(key, value) {
     fetch('http://127.0.0.1:' + PORT + '/update_advanced_setting', {
@@ -930,9 +981,10 @@ function tp3dBuildNumberField(field, contextLabel) {
 
 // Fields flagged singleExtruderOnly (e.g. the Roads cut tolerance, which
 // panels.py hides in Paint mode) are greyed out rather than hidden while
-// elementMode is PAINT (Single and Multi Extruder both cut roads in).
+// elementMode is PAINT (Single and Multi Extruder both cut roads in) --
+// unless the Extras' Single Extruder Lines are cut in with it.
 function tp3dApplySingleExtruderLock(wrap) {
-    var locked = SETTINGS_STATE.elementMode === 'PAINT';
+    var locked = SETTINGS_STATE.elementMode === 'PAINT' && !tp3dExtrasLinesSingleExtruder();
     wrap.classList.toggle('locked', locked);
     wrap.querySelector('input').disabled = locked;
 }
@@ -2160,6 +2212,7 @@ function tp3dBuildElementModeSwitch() {
     row.appendChild(wrap);
     return row;
 }
+
 
 // On/off toggle plus strength slider for OSM element smoothing
 // (props.col_osmSmoothing, panels.py's "Element Smoothing" -- a 0-1 FACTOR

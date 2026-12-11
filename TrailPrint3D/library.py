@@ -8,7 +8,8 @@ touched:
 
     <id>.blend  the collection with its objects, meshes, materials and
                 packed paint textures (bpy.data.libraries.write)
-    <id>.json   name, kind, dates, counts -- what the gallery lists
+    <id>.json   name, kind, dates, counts -- what the gallery lists -- and
+                the Post-processing settings, put back on opening it
     <id>.png    a top-down thumbnail
 
 The collection keeps the id (LIBRARY_ID_PROP), so later Post-processing
@@ -119,6 +120,9 @@ def save_collection(collection, thumbnail=True):
         "maps": len(names),
         "puzzle": bool(puzzle),
         "objects": len(collection.all_objects),
+        # The Post-processing settings it was made with (trees, contour
+        # lines, magnets...) -- put back when it's opened again.
+        "settings": _settings_to_save(previous),
     }
     try:
         with open(meta_path, "w", encoding="utf-8") as f:
@@ -131,6 +135,16 @@ def save_collection(collection, thumbnail=True):
     except (OSError, RuntimeError, ValueError) as e:
         print(f"[TP3D library] no thumbnail for {collection.name}: {e}")
     return map_id
+
+
+def _settings_to_save(previous):
+    from .post_process import saved_settings
+
+    try:
+        return saved_settings(bpy.context.scene)
+    except Exception as e:  # never lose the save over its settings
+        print(f"[TP3D library] could not read the Post-processing settings: {e}")
+        return previous.get("settings")
 
 
 def _srgb(linear):
@@ -340,6 +354,12 @@ def load_map(scene, map_id):
     # Renamed in "My Maps" while it wasn't in the scene.
     if meta.get("name") and collection.name != meta["name"]:
         collection.name = meta["name"]
+    # Its Post-processing settings, as they were when it was saved. (A copy
+    # already in the scene keeps the ones in use.)
+    if meta.get("settings"):
+        from .post_process import restore_settings
+
+        restore_settings(scene, meta["settings"])
     return collection
 
 

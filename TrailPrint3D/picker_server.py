@@ -1216,6 +1216,17 @@ _HISTORY_DIR = pathlib.Path(const.generation_history_dir)
 _HISTORY_MAX_ENTRIES = 50
 
 
+def page_state_path(html_path) -> pathlib.Path:
+    """The file a page's /save_state blob lives in. The original name is
+    kept for multitile_generator.html itself (exact backward compatibility);
+    other pages get their own, keyed by filename, so two different picker
+    pages never clobber each other's saved state."""
+    html_path = pathlib.Path(html_path)
+    if html_path == _HTML_PATH:
+        return _STATE_PATH
+    return pathlib.Path(tempfile.gettempdir()) / f'trailprint_picker_state_{html_path.stem}.json'
+
+
 def _history_key(html_path: pathlib.Path) -> str:
     """History-file key for a picker page. Free/premium page pairs (e.g.
     map_generator.html / premium/map_generator_pe.html, puzzleGenerator.html /
@@ -2966,13 +2977,7 @@ def start_picker(result_path: str, existing_maps: list | None = None, existing_t
         pass
 
     html_path = pathlib.Path(html_path) if html_path else _HTML_PATH
-    # Keep the original state filename for multitile_generator.html itself (exact
-    # backward compatibility); other pages get their own, keyed by filename,
-    # so two different picker pages never clobber each other's saved state.
-    state_path = (
-        _STATE_PATH if html_path == _HTML_PATH
-        else pathlib.Path(tempfile.gettempdir()) / f'trailprint_picker_state_{html_path.stem}.json'
-    )
+    state_path = page_state_path(html_path)
     history_path = _HISTORY_DIR / f'{_history_key(html_path)}.json'
 
     print(f"[TP3D picker] starting session: html_path={html_path} state_path={state_path} "

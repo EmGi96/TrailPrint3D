@@ -294,7 +294,10 @@ def start_prefetch_job(tp3d, request, job):
     responsive. Shared by every picker operator that serves a page with the
     Prefetch button; *job* is picker_server.prefetch_job().
     """
-    elevation = plan_elevation_prefetch(tp3d, request)
+    # The page reopening with a prefetch showing asks for "cacheOnly": show
+    # what is still in the disk cache, download nothing (no elevation either).
+    cache_only = bool(request.get('cacheOnly'))
+    elevation = None if cache_only else plan_elevation_prefetch(tp3d, request)
     plan = plan_prefetch(tp3d, request)
     if 'error' in plan:
         # No elements to fetch doesn't stop the elevation from being useful.
@@ -303,7 +306,14 @@ def start_prefetch_job(tp3d, request, job):
         job.update(status='error', message=plan['error'], result=None)
         return
     plan['elevation'] = elevation
-    job.update(status='running', message='Fetching elements…', result=None)
+    plan['cache_only'] = cache_only
+    if cache_only and 'landcover' in plan:
+        plan['landcover']['cache_only'] = True
+    job.update(
+        status='running',
+        message='Loading cached elements…' if cache_only else 'Fetching elements…',
+        result=None,
+    )
     threading.Thread(
         target=run_prefetch, args=(plan, job),
         daemon=True, name='tp3d-prefetch',
@@ -345,9 +355,13 @@ def run_prefetch(plan, job):
         elevation_thread = (
             _start_elevation_thread(elevation, elevation_progress) if elevation else None
         )
+        partial = False
         if "landcover" in plan:
             features, truncated = landcover_features(plan["landcover"], report)
             failed = []
+            if features is None and plan.get("cache_only"):
+                _cache_only_empty(job, plan)
+                return
             if features is None:
                 while elevation_thread and elevation_thread.is_alive():
                     elevation_thread.join(0.25)
@@ -358,9 +372,26 @@ def run_prefetch(plan, job):
                 )
                 return
         else:
+            kind_tasks = plan["kind_tasks"]
+            if plan.get("cache_only"):
+                # Only (kind, tile)s with a fresh cache file: the fetch below
+                # then reads them all from disk and never asks Overpass.
+                from .fetch_group import is_cached
+
+                kind_tasks = [
+                    (kind, cached)
+                    for kind, tiles in kind_tasks
+                    if (cached := [t for t in tiles if is_cached(t, kind, plan["settings"])])
+                ]
+                partial = sum(len(t) for _k, t in kind_tasks) < sum(
+                    len(t) for _k, t in plan["kind_tasks"]
+                )
+                if not kind_tasks:
+                    _cache_only_empty(job, plan)
+                    return
             # Semaphore(1): one live Overpass request at a time, like the generator.
             fetched = _fetch_all_kinds_parallel(
-                plan["kind_tasks"], threading.Semaphore(1), settings=plan["settings"],
+                kind_tasks, threading.Semaphore(1), settings=plan["settings"],
                 progress_callback=report,
             )
             # A kind with no tiles at all is one whose Overpass request failed
@@ -395,6 +426,10 @@ def run_prefetch(plan, job):
                 "failed": failed,
                 "truncated": truncated,
                 "bbox": plan["bbox"],
+                # Restored from the cache only, and some of the area wasn't
+                # cached -- the Prefetch button fetches the rest.
+                "cacheOnly": bool(plan.get("cache_only")),
+                "partial": partial,
             },
         )
     except Exception as exc:  # noqa: BLE001 - reported to the page, must not kill the thread silently
@@ -402,6 +437,18 @@ def run_prefetch(plan, job):
 
         traceback.print_exc()
         job.update(status="error", message=f"Prefetch failed: {exc}")
+
+
+def _cache_only_empty(job, plan):
+    """A cache-only prefetch found nothing cached: done, quietly empty."""
+    job.update(
+        status="done",
+        message="Nothing cached",
+        result={
+            "features": [], "counts": {}, "skipped": plan["skipped"], "failed": [],
+            "truncated": False, "bbox": plan["bbox"], "cacheOnly": True, "partial": True,
+        },
+    )
 
 
 def landcover_features(lc_plan, progress_callback):
@@ -435,6 +482,7 @@ def landcover_features(lc_plan, progress_callback):
             min_lat, max_lat, min_lon, max_lon,
             disable_cache=lc_plan["disable_cache"],
             progress_cb=report,
+            cache_only=lc_plan.get("cache_only", False),
         )
         progress_callback(f"Building preview{label}…")
         pixels = stitch_landcover_pixels(tiled)

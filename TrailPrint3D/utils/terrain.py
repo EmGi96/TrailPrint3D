@@ -799,12 +799,12 @@ def coloring_main(
     # like roads: a strip standing on the map in the element's color
     # (elements._rg_build_line_roads), not painted or flush. They go to
     # *lines_out*; only the areas (closed ways, area=yes) carry on from
-    # here. Like roads, they go into a texture only when it includes roads
-    # (tex_include_roads); otherwise they stand on the textured map.
+    # here. Unlike roads they have their own height (extras.line_height)
+    # and never go into the texture: Paint Roads (tex_include_roads)
+    # leaves them standing on the map.
     if (
         lines_out is not None
         and _is_extra
-        and not (gen.texture.useTexture and gen.texture.texRoads)
         and final_geom is not None
         and not final_geom.is_empty
         and _river_union is not None

@@ -292,8 +292,11 @@ def _get_cached_crop(
     sortby=None,
     colormap_name=None,
     colormap=None,
+    cache_only=False,
 ):
-    """Shared cache-then-fetch logic for one chunk of either the land-cover or photo crop."""
+    """Shared cache-then-fetch logic for one chunk of either the land-cover or
+    photo crop. *cache_only*: a chunk not freshly cached is None, never
+    downloaded."""
     os.makedirs(const.satellite_cache_dir, exist_ok=True)
     variant = json.dumps(colormap, sort_keys=True) if colormap else colormap_name
     cache_path = os.path.join(
@@ -306,6 +309,8 @@ def _get_cached_crop(
         if age_hours < max_cache_age_hours:
             print(f"Cached {prefix} chunk found")
             return cache_path
+    if cache_only:
+        return None
 
     item = _stac_search(collection, min_lat, max_lat, min_lon, max_lon, sortby=sortby)
     if item is None:
@@ -373,6 +378,7 @@ def _fetch_tiled(
     grid_snap_deg=None,
     chunk_km=_CHUNK_KM,
     progress_cb=None,
+    cache_only=False,
 ):
     """Fetch bbox as a grid of chunk_km-sized chunks (1x1 for anything smaller),
     each independently STAC-searched + cropped, in parallel.
@@ -465,6 +471,7 @@ def _fetch_tiled(
             sortby=sortby,
             colormap_name=colormap_name,
             colormap=colormap,
+            cache_only=cache_only,
         )
         return t
 
@@ -508,8 +515,12 @@ def get_cached_landcover_image(
     disable_cache=False,
     max_cache_age_hours=720,
     progress_cb=None,
+    cache_only=False,
 ):
     """Return a TiledCrop for an ESA WorldCover land-cover map of bbox.
+
+    *cache_only*: only chunks already in the disk cache, no download (the
+    map generator's restored prefetch).
 
     Disk-cached per chunk (same convention as the Overpass cache). Safe to
     call from a worker thread -- does no bpy.* work. Returns None if no
@@ -534,6 +545,7 @@ def get_cached_landcover_image(
         grid_snap_deg=_WORLDCOVER_GRID_DEG,
         chunk_km=_LANDCOVER_CHUNK_KM,
         progress_cb=progress_cb,
+        cache_only=cache_only,
     )
 
 

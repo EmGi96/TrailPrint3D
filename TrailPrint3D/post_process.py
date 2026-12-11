@@ -135,6 +135,86 @@ BACKPLATE_SETTING_KEYS = (
 ) + _TEXT_FIELD_KEYS + _ICON_KEYS + tuple(k + "Mdi" for k in _ICON_KEYS)
 
 
+# ── Settings saved with a map in "My Maps" ───────────────────────────────
+
+# Scene values the tools write when applied (and the page starts from):
+# saved with a map and put back when it's opened from "My Maps" again.
+POST_PROCESS_SCENE_ATTRS = (
+    "mountain_treshold", "mountain_color", "mountain_noise", "mountain_noise_amplitude",
+    "mountain_noise_scale", "color_height_SEM", "color_height_MEM",
+    "toleranceElements", "elementShellThickness",
+    "cl_useRealMeters", "cl_thickness", "cl_distance", "cl_offset",
+    "magnetDiameter", "magnetHeight", "magnetMargin", "magnetCount",
+    "bottomMarkCutout", "pinCutout", "pinCutoutClearance",
+    "plateMode", "textLayout",
+)
+
+
+def page_state_path():
+    """The page's own saved state (trees, snow, text, SVG, pin...: what the
+    scene doesn't hold) -- picker_server's /save_state file."""
+    from . import picker_server
+
+    return picker_server.page_state_path(
+        os.path.join(os.path.dirname(__file__), "generators", "postProcessGenerator.html"))
+
+
+def _scene_setting_attrs():
+    from .utils.ui_state import _SETTINGS_ROW_FIELDS
+
+    backplate = tuple(_SETTINGS_ROW_FIELDS[key][0] for key in BACKPLATE_SETTING_KEYS)
+    return tuple(dict.fromkeys(POST_PROCESS_SCENE_ATTRS + backplate))
+
+
+def saved_settings(scene) -> dict:
+    """The Post-processing settings in use -- {"scene": {attr: value},
+    "page": the page's saved state or None}, JSON-ready."""
+    tp3d = scene.tp3d
+    values = {}
+    for attr in _scene_setting_attrs():
+        value = getattr(tp3d, attr, None)
+        if value is None:
+            continue
+        if not isinstance(value, (str, bool, int, float)):
+            try:
+                value = [float(v) for v in value]
+            except TypeError:
+                continue
+        values[attr] = value
+    page = None
+    try:
+        with open(page_state_path(), encoding="utf-8") as f:
+            page = json.load(f)
+    except (OSError, ValueError):
+        pass
+    return {"scene": values, "page": page if isinstance(page, dict) else None}
+
+
+def restore_settings(scene, settings) -> None:
+    """Put a saved_settings dict back: the scene values, and the page's
+    state for when it opens next. Anything this build can't take (a removed
+    property or enum item) is skipped."""
+    if not isinstance(settings, dict):
+        return
+    tp3d = scene.tp3d
+    known = set(_scene_setting_attrs())
+    values = settings.get("scene")
+    for attr, value in (values.items() if isinstance(values, dict) else ()):
+        if attr not in known:
+            continue
+        try:
+            setattr(tp3d, attr, value)
+        except (AttributeError, TypeError, ValueError) as e:
+            print(f"[TP3D library] could not restore {attr}: {e}")
+    page = settings.get("page")
+    if isinstance(page, dict):
+        try:
+            with open(page_state_path(), "w", encoding="utf-8") as f:
+                json.dump(page, f)
+        except OSError as e:
+            print(f"[TP3D library] could not restore the Post-processing page state: {e}")
+
+
 # ── Which maps the page works on ─────────────────────────────────────────
 
 
@@ -1609,7 +1689,8 @@ def generation_notes(map_obj):
     return notes
 
 
-def map_info(context, map_obj, companions, index):
+def map_info(context, map_obj, companions, index, tree_data=None):
+    """*tree_data*: utils/tree_memory.load(), read once for every map."""
     from . import operators
 
     tp3d = context.scene.tp3d
@@ -1698,6 +1779,10 @@ def map_info(context, map_obj, companions, index):
                               and ground_mm_per_meter(map_obj) < TREE_MIN_MM_PER_M),
         # Already planted: Trees then only adds the trees placed by hand.
         "trees": bool(map_obj.get(TREES_PROP)),
+        # Trees placed by hand / switched off on this spot before (any map,
+        # any .blend -- utils/tree_memory.py): the Trees preview starts with
+        # them. Only for a map without trees yet.
+        "treeMemory": None if map_obj.get(TREES_PROP) else _tree_memory_for(map_obj, tree_data),
         "snow": bool(map_obj.get(SNOW_PROP)),
         # The 3D view's Model info panel (generation_notes).
         "notes": generation_notes(map_obj),
@@ -2223,8 +2308,12 @@ class PostProcessSession:
         return picker_server.build_color_styles_state(context.scene.tp3d)
 
     def info(self, context):
+        from .utils import tree_memory
+
         maps, companions = self.page_objects(context)
-        infos = [accessory_info(context, m, i) if self.accessory else map_info(context, m, companions, i)
+        tree_data = None if self.accessory else tree_memory.load()
+        infos = [accessory_info(context, m, i) if self.accessory
+                 else map_info(context, m, companions, i, tree_data)
                  for i, m in enumerate(maps)]
         ranges = [i["colorRange"] for i in infos if i["colorRange"]]
         return {
@@ -3218,9 +3307,18 @@ class PostProcessSession:
                     continue
             thin = thin or size_m * ground_mm_per_meter(map_obj) < TREE_MIN_PRINT_MM
             skip = {str(k) for k in (skip_by_map.get(map_obj.name) or [])}
+            had_trees = bool(map_obj.get(TREES_PROP))
+            memory = {"hand": [], "off": []}
             planted += plant_trees(map_obj, companions, depsgraph, size_m, spacing_m,
                                    shape, messages, skip=skip, seed=seed,
-                                   added=added_by_map.get(map_obj.name) or ())
+                                   added=added_by_map.get(map_obj.name) or (),
+                                   memory_out=memory)
+            from .utils import tree_memory
+
+            # Remembered for a regenerated map (utils/tree_memory.py): a
+            # first planting replaces what this area had, more trees on a
+            # planted map are only added.
+            tree_memory.remember(map_obj, memory["hand"], memory["off"], replace=not had_trees)
         if planted:
             messages.append({"level": "INFO", "text": _rpt("Planted {count} trees.").format(count=planted)})
         else:
@@ -3444,6 +3542,9 @@ class PostProcessSession:
         in the scene changes."""
         size_m, spacing_m, shape, seed = self._tree_params(params)
         added_by_map = params.get("add") or {}
+        # Remembered switched-off spots (the map's "treeMemory"), per map:
+        # the keys of the trees standing there come back as "offKeys".
+        off_at_by_map = params.get("offAt") or {}
         maps, companions = self.enabled_objects(context, disabled)
         result = []
         for map_obj in maps:
@@ -3460,6 +3561,9 @@ class PostProcessSession:
             if added:
                 hand, entry["rejected"] = hand_placed_trees(map_obj, probe, size_m, shape, added, seed=seed)
                 trees += hand
+            off_at = off_at_by_map.get(map_obj.name) or ()
+            if off_at:
+                entry["offKeys"] = trees_at(trees, off_at, spacing_m * ground_mm_per_meter(map_obj))
             entry["count"] = len(trees)
             entry["color"] = forest_hex(forest)
             entry["trees"] = [
@@ -3970,6 +4074,8 @@ def recess_elements_reason(map_obj):
         return _rpt("Not for maps generated in Single Extruder Mode")
     if mode == "MULTI_EXTRUDER":
         return _rpt("Not for maps generated in Multi Extruder Mode")
+    if map_obj.get("el_xSingleExtruder") and map_obj.get("show_extras"):
+        return _rpt("Not for maps with the Extras in Single Extruder Mode")
     return None
 
 
@@ -4060,6 +4166,42 @@ def _bvh(data):
     return BVHTree.FromPolygons([tuple(v) for v in co.tolist()], tris.tolist(), all_triangles=True)
 
 
+def _tree_recess_pieces(map_obj, companions, ground_names=()):
+    """The pieces seated in recesses of *map_obj* no tree may reach into:
+    the shown ones that aren't tree ground (_tree_ground_piece), and every
+    hidden one -- its recess is still cut, and nothing fills it on screen."""
+    pieces = [o for o in companions if o.name not in ground_names and _fills_map_recess(o)]
+    home = home_collection(map_obj)
+    candidates = home.all_objects if home is not None else bpy.context.scene.objects
+    shown = {o.name for o in companions}
+    box = [_world_bounds(map_obj)]
+    for obj in candidates:
+        if obj.name in shown or obj == map_obj or not _fills_map_recess(obj):
+            continue
+        try:
+            if obj.visible_get():
+                continue
+        except RuntimeError:
+            pass
+        if _centre_on(obj, box):
+            pieces.append(obj)
+    return pieces
+
+
+def _tree_recess_clearance(map_obj):
+    """How far (mm) trees stay from a recessed piece's outline: the gap
+    between the piece and its recess wall, plus a little."""
+    tp3d = bpy.context.scene.tp3d
+    gaps = []
+    for key in ("tolerance", "toleranceElements", "el_sCutTolerance"):
+        value = map_obj.get(key, getattr(tp3d, key, 0.0))
+        try:
+            gaps.append(float(value))
+        except (TypeError, ValueError):
+            pass
+    return min(max(gaps + [0.0]), 1.0) + 0.15
+
+
 class _SurfaceProbe:
     """Looks straight down at a world XY point: the ground height there, and
     whether it is open forest a tree can stand in."""
@@ -4089,6 +4231,18 @@ class _SurfaceProbe:
                      and o.type in {"MESH", "CURVE", "FONT"}]
         data = _world_triangles(obstacles, depsgraph) if obstacles else None
         self.obstacle_bvh = _bvh(data) if data is not None else None
+        # The recesses the trail, roads, ski lines, ... are seated in --
+        # also those of pieces hidden in the viewport, whose recess is
+        # still cut. Flat, so one lookup tells whether a point is on (or
+        # within the tolerance gap of) one: a tree there would reach down
+        # to the recess floor.
+        recess = _tree_recess_pieces(map_obj, companions, ground_names | forest_names)
+        flat = _world_triangles(recess, depsgraph) if recess else None
+        self.recess_bvh = None
+        if flat is not None:
+            flat[0][:, 2] = 0.0
+            self.recess_bvh = _bvh(flat)
+        self.recess_clearance = _tree_recess_clearance(map_obj)
         top = float(self.map[0][:, 2].max())
         if data is not None:
             top = max(top, float(data[0][:, 2].max()))
@@ -4101,6 +4255,14 @@ class _SurfaceProbe:
         if loc is None:
             return None, None
         return loc, (normal, index)
+
+    def near_recess(self, x, y, reach=0.0):
+        """Whether a recessed piece's recess lies within *reach* (mm) plus
+        the tolerance gap of (x, y)."""
+        if self.recess_bvh is None:
+            return False
+        return self.recess_bvh.find_nearest(
+            Vector((x, y, 0.0)), reach + self.recess_clearance)[0] is not None
 
     def _texture_forest(self, index, loc):
         co, tris, loops, _mats, uv = self.map
@@ -4127,6 +4289,8 @@ class _SurfaceProbe:
         loc, hit = self._down(self.map_bvh, x, y)
         if loc is None:
             return None  # off the map
+        if self.near_recess(x, y):
+            return None  # in a recess, or at its edge
         normal, index = hit
         z = loc.z
         kind = self.forest["kind"]
@@ -4189,12 +4353,53 @@ def tree_key(tree):
     return f"{_TREE_KEY_PREFIX[tree[9]]}{tree[7]},{tree[8]}"
 
 
+def trees_at(trees, points, spacing_mm):
+    """tree_key of the spread tree (not one placed by hand) nearest each
+    world XY in *points*, if it stands within one spacing -- a remembered
+    switched-off tree, found again on a regenerated map. The tree grid
+    follows the map's place in the scene, so a regenerated map's trees can
+    stand up to ~0.7 spacing from where the old ones did."""
+    spread = [t for t in trees if t[9] != TREE_HAND]
+    if not spread or spacing_mm <= 0:
+        return []
+    xy = np.array([(t[0], t[1]) for t in spread], dtype=np.float64)
+    reach = spacing_mm ** 2
+    keys = []
+    for point in points:
+        try:
+            px, py = float(point[0]), float(point[1])
+        except (TypeError, ValueError, IndexError):
+            continue
+        d2 = (xy[:, 0] - px) ** 2 + (xy[:, 1] - py) ** 2
+        i = int(np.argmin(d2))
+        if d2[i] <= reach:
+            key = tree_key(spread[i])
+            if key not in keys:
+                keys.append(key)
+    return keys
+
+
+def _tree_memory_for(map_obj, data):
+    """utils/tree_memory.recall of *map_obj*, or None when nothing is
+    remembered on its spot."""
+    from .utils import tree_memory
+
+    if data is None or not (data["hand"] or data["off"]):
+        return None
+    found = tree_memory.recall(map_obj, data)
+    return found if (found["add"] or found["off"]) else None
+
+
 def plant_trees(map_obj, companions, depsgraph, size_m, spacing_m, shape, messages,
-                skip=(), seed=0, added=()):
+                skip=(), seed=0, added=(), memory_out=None):
     """Spread trees over *map_obj*'s forest, plus one at each world XY in
     *added* (placed by hand), and add them as one TREES part, leaving out
     the trees whose tree_key is in *skip*; the forest ground takes the
-    map's base color. Returns the number of trees planted."""
+    map's base color. Returns the number of trees planted.
+
+    *memory_out* ({"hand": [], "off": []}) gets the world XY of the trees
+    placed by hand that got room, and of the forest trees left out --
+    what utils/tree_memory.py remembers."""
     forest = tree_source(map_obj, companions)
     spread = _spreads(forest)
     if not spread and not added:
@@ -4211,6 +4416,9 @@ def plant_trees(map_obj, companions, depsgraph, size_m, spacing_m, shape, messag
             "{name}: no forest area is large enough for a tree of this size."
         ).format(name=map_obj.name)})
         return 0
+    if memory_out is not None:
+        memory_out["hand"] = [(t[0], t[1]) for t in trees if t[9] == TREE_HAND and tree_key(t) not in skip]
+        memory_out["off"] = [(t[0], t[1]) for t in trees if t[9] != TREE_HAND and tree_key(t) in skip]
     if skip:
         trees = [t for t in trees if tree_key(t) not in skip]
         if not trees:
@@ -4256,6 +4464,8 @@ def _fit_crown(probe, x, y, radius, forest=True, zc=None):
     min_r = TREE_MIN_PRINT_MM / 2.0
     sizes = [radius] + [max(radius * f, min_r) for f in _TREE_SHRINK if radius > min_r]
     for r in dict.fromkeys(sizes):
+        if probe.near_recess(x, y, r):
+            continue  # the crown would hang over a recess, its foot reach down in
         heights = [zc]
         for dx, dy in ((r, 0.0), (-r, 0.0), (0.0, r), (0.0, -r)):
             z = probe.probe(x + dx, y + dy, forest)

@@ -31,6 +31,15 @@ _TMP = tempfile.TemporaryDirectory()
 # Documents/TrailPrint3D/Maps.
 _LIBRARY = os.path.join(_TMP.name, "library")
 bpy.context.preferences.addons["TrailPrint3D"].preferences.library_folder = _LIBRARY
+# Trees remember their hand-placed / switched-off spots (utils/tree_memory.py)
+# -- keep that out of the user's own file too.
+from TrailPrint3D import constants as _constants  # noqa: E402
+
+_constants.tree_memory_path = os.path.join(_TMP.name, "tree_positions.json")
+# Saving / opening a map in My Maps reads / writes the Post-processing page's
+# saved state -- never the user's own.
+_PAGE_STATE = os.path.join(_TMP.name, "post_process_page_state.json")
+post_process.page_state_path = lambda: _PAGE_STATE
 _passed = 0
 _failed = 0
 
@@ -1958,6 +1967,73 @@ def test_opening_a_saved_map_overwrites_a_collection_of_the_same_name():
         prefs.library_folder = _LIBRARY
 
 
+def test_a_saved_map_keeps_its_post_processing_settings():
+    """Saving a map to My Maps keeps the Post-processing settings in use --
+    the scene's (contour lines, magnets...) and the page's own (trees,
+    snow...) -- and opening it again puts them back."""
+    import json
+
+    from TrailPrint3D import library, post_process
+    from TrailPrint3D.utils import scene as scene_utils
+
+    folder = os.path.join(_TMP.name, "library_settings")
+    prefs = bpy.context.preferences.addons["TrailPrint3D"].preferences
+    prefs.library_folder = folder
+    state = post_process.page_state_path()
+    tp3d = bpy.context.scene.tp3d
+    attrs = ("cl_distance", "cl_offset", "magnetDiameter", "mountain_color", "cl_useRealMeters", "plateMode")
+    before = {a: getattr(tp3d, a) for a in attrs}
+    before["mountain_color"] = tuple(before["mountain_color"])
+    try:
+        trees = {"shape": "round", "size": 6.5, "spacing": 17, "seed": 4}
+        with open(state, "w", encoding="utf-8") as f:
+            json.dump({"trees": trees, "snow": {"height": 1.2}}, f)
+        tp3d.cl_distance = 123.0
+        tp3d.magnetDiameter = 7.5
+        tp3d.mountain_color = (0.1, 0.2, 0.3, 1.0)[:len(tp3d.mountain_color)]
+        tp3d.cl_useRealMeters = not before["cl_useRealMeters"]
+        with scene_utils.generation_collection(bpy.context, "map", "Map") as gen:
+            _terrain_map("SettingsMap")
+        col = gen.collection
+        map_id = library.save_collection(col)
+        assert map_id
+
+        # Other settings in use, and the map gone from the scene.
+        tp3d.cl_distance = 50.0
+        tp3d.magnetDiameter = 3.0
+        tp3d.mountain_color = (0.9, 0.9, 0.9, 1.0)[:len(tp3d.mountain_color)]
+        tp3d.cl_useRealMeters = before["cl_useRealMeters"]
+        with open(state, "w", encoding="utf-8") as f:
+            json.dump({"trees": {"shape": "pine", "size": 9, "spacing": 30, "seed": 0}}, f)
+        for obj in list(col.all_objects):
+            bpy.data.objects.remove(obj, do_unlink=True)
+        bpy.data.collections.remove(col)
+
+        loaded = library.load_map(bpy.context.scene, map_id)
+        assert loaded is not None
+        assert abs(tp3d.cl_distance - 123.0) < 1e-4, tp3d.cl_distance
+        assert abs(tp3d.magnetDiameter - 7.5) < 1e-4, tp3d.magnetDiameter
+        assert abs(tp3d.mountain_color[2] - 0.3) < 1e-4, tuple(tp3d.mountain_color)
+        assert tp3d.cl_useRealMeters is (not before["cl_useRealMeters"])
+        with open(state, encoding="utf-8") as f:
+            page = json.load(f)
+        assert page["trees"] == trees and page["snow"] == {"height": 1.2}, page
+
+        # A copy already in the scene keeps the settings in use.
+        tp3d.cl_distance = 77.0
+        assert library.load_map(bpy.context.scene, map_id) is loaded
+        assert abs(tp3d.cl_distance - 77.0) < 1e-4
+
+        # Unknown or broken values are skipped, not fatal.
+        post_process.restore_settings(bpy.context.scene, {
+            "scene": {"no_such_prop": 1, "magnetDiameter": "x", "cl_offset": 2.0}, "page": None})
+        assert abs(tp3d.magnetDiameter - 7.5) < 1e-4 and abs(tp3d.cl_offset - 2.0) < 1e-4
+    finally:
+        prefs.library_folder = _LIBRARY
+        for a, v in before.items():
+            setattr(tp3d, a, v)
+
+
 def test_new_generation_clears_the_previous_ones():
     """A new generation takes the earlier ones out of the scene -- the saved
     ones come back from My Maps, unsaved ones are gone. Maps that aren't a
@@ -2606,6 +2682,136 @@ def test_trees_placed_by_hand():
     assert any(x > 15.0 for x in xs) and max(xs) < 25.0, max(xs)
 
 
+def _geo_tree_map(name="TreeMap", offset=(0.0, 0.0)):
+    """_tree_map with a geo position: its center at 0 N, 10 E."""
+    m = _tree_map(name)
+    m.location = (offset[0], offset[1], 0.0)
+    m["latitude"], m["longitude"] = 0.0, 10.0
+    m["centerx"], m["centery"] = offset
+    bpy.context.view_layer.update()  # matrix_world follows the new location
+    return m
+
+
+def _forget_trees():
+    from TrailPrint3D.utils import tree_memory
+
+    if os.path.exists(_constants.tree_memory_path):
+        os.remove(_constants.tree_memory_path)
+    assert tree_memory.load() == {"version": 1, "hand": [], "off": []}
+
+
+def test_tree_memory_round_trip_follows_the_map():
+    from TrailPrint3D.utils import tree_memory
+
+    m = _geo_tree_map()
+    points = [(20.0, 10.0), (-31.5, 44.25)]
+    latlons = tree_memory.world_to_latlon(m, points)
+    # 1 mm per meter at the equator: 20 mm east is 20 m east, 10 mm north 10 m.
+    meters_per_degree = math.radians(1.0) * _constants.R * 1000.0
+    assert abs(latlons[0][1] - 10.0 - 20.0 / meters_per_degree) < 1e-9, latlons
+    assert abs(latlons[0][0] - 10.0 / meters_per_degree) < 1e-9, latlons
+    back = tree_memory.latlon_to_world(m, latlons)
+    assert all(abs(a - b) < 1e-6 for p, q in zip(points, back) for a, b in zip(p, q)), back
+    # The map moved (or regenerated elsewhere in the scene): the same spot
+    # on the ground is the same spot on the map.
+    m.location.x += 300.0
+    bpy.context.view_layer.update()
+    moved = tree_memory.latlon_to_world(m, latlons)
+    assert abs(moved[0][0] - 320.0) < 1e-6 and abs(moved[0][1] - 10.0) < 1e-6, moved
+    # No scale or position data: nothing, never a wrong spot.
+    del m["longitude"]
+    assert tree_memory.world_to_latlon(m, points) == []
+
+
+def test_trees_remembered_for_a_regenerated_map():
+    """Apply remembers the trees placed by hand and the forest trees switched
+    off; a new map on the same ground (moved in the scene) gets them in its
+    info and its preview switches the same trees off again."""
+    _forget_trees()
+    m = _geo_tree_map()
+    session = _session([m])
+    params = {"size": 8, "spacing": 12, "shape": "pine", "add": {m.name: [[20.0, 10.0]]}}
+    preview = session.handle(bpy.context, {"kind": "preview", "action": "trees", "params": params})["preview"]
+    entry, stride = preview["trees"][0], preview["stride"]
+    flat = entry["trees"]
+    spread = [flat[i:i + stride] for i in range(0, len(flat), stride) if flat[i + 9] != post_process.TREE_HAND]
+    off_tree = spread[len(spread) // 2]
+    off_key = post_process.tree_key(off_tree)
+    session.handle(bpy.context, {"kind": "apply", "action": "trees",
+                                 "params": dict(params, skip={m.name: [off_key]})})
+    assert _trees_of(m)
+    # A planted map offers nothing to restore.
+    assert session.info(bpy.context)["maps"][0]["treeMemory"] is None
+    session.dispose()
+
+    # "Regenerate": the old map gone, a new one on the same ground, placed
+    # 300 mm further along in the scene.
+    for obj in list(bpy.context.scene.objects):
+        bpy.data.objects.remove(obj, do_unlink=True)
+    new = _geo_tree_map("TreeMap2", offset=(300.0, 0.0))
+    session = _session([new])
+    memory = session.info(bpy.context)["maps"][0]["treeMemory"]
+    assert memory is not None
+    assert len(memory["add"]) == 1 and abs(memory["add"][0][0] - 320.0) < 1e-3 \
+        and abs(memory["add"][0][1] - 10.0) < 1e-3, memory
+    assert len(memory["off"]) == 1 and abs(memory["off"][0][0] - (off_tree[0] + 300.0)) < 1e-3, memory
+    again = session.handle(bpy.context, {"kind": "preview", "action": "trees", "params": {
+        "size": 8, "spacing": 12, "shape": "pine", "add": {new.name: memory["add"]},
+        "offAt": {new.name: memory["off"]}}})["preview"]["trees"][0]
+    # The tree grid follows the map's place in the scene: on the moved map
+    # the tree nearest the remembered spot (within a spacing) goes off.
+    nearest = min(
+        (math.hypot(again["trees"][i] - memory["off"][0][0], again["trees"][i + 1] - memory["off"][0][1]),
+         post_process.tree_key(again["trees"][i:i + stride]))
+        for i in range(0, len(again["trees"]), stride) if again["trees"][i + 9] != post_process.TREE_HAND)
+    assert nearest[0] <= 12.0 and again["offKeys"] == [nearest[1]], (again.get("offKeys"), nearest)
+    hand = [again["trees"][i:i + stride] for i in range(0, len(again["trees"]), stride)
+            if again["trees"][i + 9] == post_process.TREE_HAND]
+    assert len(hand) == 1, hand
+
+    # Regenerated in the very same place: the very same tree.
+    same_place = _geo_tree_map("TreeMap3")
+    session.dispose()
+    bpy.data.objects.remove(new, do_unlink=True)
+    session = _session([same_place])
+    exact = session.handle(bpy.context, {"kind": "preview", "action": "trees", "params": {
+        "size": 8, "spacing": 12, "shape": "pine",
+        "offAt": {same_place.name: session.info(bpy.context)["maps"][0]["treeMemory"]["off"]}}})
+    assert exact["preview"]["trees"][0]["offKeys"] == [off_key], exact["preview"]["trees"][0].get("offKeys")
+    new = same_place
+
+    # Applying without them forgets them for this ground.
+    session.handle(bpy.context, {"kind": "apply", "action": "trees",
+                                 "params": {"size": 8, "spacing": 12, "shape": "pine"}})
+    from TrailPrint3D.utils import tree_memory
+
+    assert tree_memory.load()["hand"] == [] and tree_memory.load()["off"] == []
+    session.dispose()
+
+
+def test_trees_remembered_elsewhere_stay_put():
+    """Spots off a map's ground are neither offered nor forgotten by it."""
+    from TrailPrint3D.utils import tree_memory
+
+    _forget_trees()
+    far = _geo_tree_map("Far")
+    far["longitude"] = 11.0   # ~111 km east
+    session = _session([far])
+    session.handle(bpy.context, {"kind": "apply", "action": "trees", "params": {
+        "size": 8, "spacing": 12, "shape": "pine", "add": {far.name: [[20.0, 10.0]]}}})
+    session.dispose()
+    assert len(tree_memory.load()["hand"]) == 1
+    for obj in list(bpy.context.scene.objects):
+        bpy.data.objects.remove(obj, do_unlink=True)
+    here = _geo_tree_map("Here")
+    session = _session([here])
+    assert session.info(bpy.context)["maps"][0]["treeMemory"] is None
+    session.handle(bpy.context, {"kind": "apply", "action": "trees",
+                                 "params": {"size": 8, "spacing": 12, "shape": "pine"}})
+    session.dispose()
+    assert len(tree_memory.load()["hand"]) == 1
+
+
 def test_trees_planted_with_thin_crown_warning():
     m = _tree_map("TreeMapThin", scale_mm_per_km=20.0)  # 1:50,000; 8 m crowns are under 0.8 mm
     session = _session([m])
@@ -2785,6 +2991,57 @@ def test_trees_placed_by_hand_on_single_extruder_pieces():
     tree = _trees_of(m)[0]
     zs = [(tree.matrix_world @ v.co).z for v in tree.data.vertices]
     assert min(zs) > 7.0, min(zs)  # standing on the city piece's top (8)
+
+
+def test_trees_keep_out_of_recesses_of_seated_pieces():
+    """No tree reaches into the recess a Single Extruder trail / ski line
+    is seated in: not on the piece, not in the tolerance gap around it, and
+    not when the piece is hidden in the viewport (its recess is still cut,
+    and the page doesn't list hidden pieces)."""
+    m = _tree_map("RecessMap")
+    bpy.ops.mesh.primitive_cube_add(size=1, location=(-20, 0, 16))
+    line = bpy.context.object
+    line.scale = (6, 2, 1)
+    bpy.ops.object.transform_apply(scale=True)
+    line.name = "RecessMap_SKISLOPE_LINES"
+    line["Object type"] = "ROADS"
+    line["elementMode"] = "SINGLECOLORMODE_REMESH"
+    bpy.context.view_layer.update()
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    forest = {"kind": "faces", "slots": {1}, "material": None, "base_slot": 0}
+
+    probe = post_process._SurfaceProbe(m, [line], forest, depsgraph)
+    assert probe.probe(-20, 0) is None                      # on the piece
+    assert probe.probe(-20, 1.15) is None                   # in the gap round it
+    assert probe.probe(-20, 6) is not None                  # open forest
+    # Off the piece's corner, diagonally: the crown's four probe points
+    # clear it, its edge between them doesn't -- a smaller crown it is.
+    reach = 2.0 + probe.recess_clearance - 0.1
+    d = reach / math.sqrt(2.0)
+    fit = post_process._fit_crown(probe, -17 + d, 1 + d, 2.0)
+    assert fit is not None and fit[2] < 2.0, fit
+
+    line.hide_set(True)
+    try:
+        companions = post_process.find_companions(bpy.context, [m])
+        assert line not in companions
+        probe = post_process._SurfaceProbe(m, companions, forest, depsgraph)
+        assert probe.probe(-20, 0) is None, "a hidden piece's recess is open"
+        assert probe.probe(-20, 6) is not None
+        trees = post_process.place_trees(m, probe, 4, 6, "pine", [])
+        assert trees
+        # Whole crowns clear of it -- a crown edge in the gap reached
+        # down to the recess floor -- and some right beside it.
+        gaps = []
+        for t in trees:
+            near_x = max(-23 - t[0], 0, t[0] + 17)
+            near_y = max(-1 - t[1], 0, t[1] - 1)
+            gaps.append(math.hypot(near_x, near_y) - t[4])
+        assert min(gaps) > 0.1, min(gaps)
+        assert min(gaps) < 3.0, min(gaps)
+    finally:
+        line.hide_set(False)
+        bpy.data.objects.remove(line, do_unlink=True)
 
 
 # ── Procedural Snow ──────────────────────────────────────────────────────

@@ -1612,6 +1612,9 @@ def _mountain_split_ineligible_reason(
         return _("The map's paint texture is incomplete")
 
     element_mode = obj.get("elementMode", tp3d.elementMode)
+    # Extras in their own Single Extruder Mode: separate pieces on any map.
+    if obj.get("el_xSingleExtruder") and obj.get("show_extras"):
+        element_mode = "SINGLECOLORMODE_REMESH"
     if element_mode == "SINGLECOLORMODE_REMESH":
         return _("Maps generated with Single Extruder elements cannot be split")
     if element_mode == "MULTI_EXTRUDER" and mode != SPLIT_MULTI_EXTRUDER:
@@ -4418,7 +4421,13 @@ class TP3D_OT_puzzle_configurator(bpy.types.Operator):
         from .props import single_extruder_active  # deferred
 
         single_extruder = single_extruder_active(props)
-        slice_elements = single_extruder or props.elementMode == "MULTI_EXTRUDER"
+        # Extras in their own Single Extruder Mode are separate pieces in
+        # recesses of `blank` too, on a Paint map as well.
+        slice_elements = (
+            single_extruder
+            or props.elementMode == "MULTI_EXTRUDER"
+            or (props.el_xSingleExtruder and props.show_extras)
+        )
 
         bbox = data.get("bbox")
         scale_bbox = data.get("scale_bbox") or bbox

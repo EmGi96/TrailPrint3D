@@ -1673,6 +1673,12 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
         max=10.0,
         description=_tip("Printed width (mm) of the railways"),
     )  # type: ignore
+    el_sRailwayHeight: FloatProperty(
+        name=_("Railway Height"),
+        default=0.2,
+        min=0.0,
+        description=_tip("Height (mm) of the railways above the terrain, independent of the road height"),
+    )  # type: ignore
     # "Extras" composite (utils/osm/extras.py): master + one sub-flag per entry.
     show_extras: BoolProperty(name=_("Extras"), default=False)  # type: ignore
     el_xSkiActive: BoolProperty(
@@ -1680,6 +1686,20 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
         default=False,
         description=_tip(
             "Downhill ski slopes, ski lifts and cross-country ski trails, each in its own color"
+        ),
+    )  # type: ignore
+    el_xSkiDifficulty: BoolProperty(
+        name=_("Color by Difficulty"),
+        default=False,
+        description=_tip(
+            "Give downhill ski slopes a color per difficulty: green novice, blue easy, red intermediate, black advanced/expert, orange freeride/extreme. Slopes without a difficulty stay blue"
+        ),
+    )  # type: ignore
+    el_xSingleExtruder: BoolProperty(
+        name=_("Single Extruder Lines"),
+        default=False,
+        description=_tip(
+            "Build the Extras' lines (ski slopes, ski lifts, cross-country trails, runways, city walls, custom lines) as separate pieces, printed apart and inserted into their cutout in the map -- also in Paint and Multi Extruder Mode. Areas keep the Element Mode"
         ),
     )  # type: ignore
     el_xSkiAreaActive: BoolProperty(
@@ -1719,6 +1739,14 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
         max=10.0,
         description=_tip(
             "Printed width (mm) of the line extras: ski slopes, ski lifts, cross-country trails and city walls. Runways use their real width, but never less than this"
+        ),
+    )  # type: ignore
+    el_xLineHeight: FloatProperty(
+        name=_("Line Height"),
+        default=0.2,
+        min=0.0,
+        description=_tip(
+            "Height (mm) of the line extras above the terrain: ski slopes, ski lifts, cross-country trails, runways, city walls and custom lines. Independent of the road height"
         ),
     )  # type: ignore
     el_xCustomActive: BoolProperty(
@@ -1932,6 +1960,10 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
     element_color_farmland: _element_color_prop("FARMLAND")  # type: ignore
     element_color_glacier: _element_color_prop("GLACIER")  # type: ignore
     element_color_skislope: _element_color_prop("SKISLOPE")  # type: ignore
+    element_color_skinovice: _element_color_prop("SKINOVICE")  # type: ignore
+    element_color_skiintermediate: _element_color_prop("SKIINTERMEDIATE")  # type: ignore
+    element_color_skiadvanced: _element_color_prop("SKIADVANCED")  # type: ignore
+    element_color_skifreeride: _element_color_prop("SKIFREERIDE")  # type: ignore
     element_color_skilift: _element_color_prop("SKILIFT")  # type: ignore
     element_color_skinordic: _element_color_prop("SKINORDIC")  # type: ignore
     element_color_skiarea: _element_color_prop("SKIAREA")  # type: ignore

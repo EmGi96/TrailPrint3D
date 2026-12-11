@@ -923,7 +923,7 @@ def _rg_build_line_roads(gen, terrain, obj, surface):
         recalculateNormals(surface)
         terrain_tris = _triangulated_terrain_faces(surface)
         terrain["_terrain_tris_cache"] = terrain_tris
-    full_depth = roads_cut_into_map(gen.settings.elementMode)
+    tp3d = bpy.context.scene.tp3d
     taken = terrain.get("roads_polygon")
     _order = _terrain_priority_order()
     for kind in sorted(line_polys, key=lambda k: _order.index(k.lower())):
@@ -943,20 +943,28 @@ def _rg_build_line_roads(gen, terrain, obj, surface):
         # Built, cut and exported as a road; LineKind names its element.
         writeMetadata(line_obj, type="ROADS")
         line_obj["LineKind"] = kind
+        # A separate piece cut into the map when the Extras card's Single
+        # Extruder Mode is on, else the map's mode (railways: always).
+        line_mode = _extras.line_mode(tp3d, kind, gen.settings.elementMode)
+        full_depth = roads_cut_into_map(line_mode)
+        line_obj["elementMode"] = line_mode
+        line_obj["ExportGroup"] = 0 if "SINGLECOLORMODE" in line_mode else 1
         terrain[f"{kind.lower()}_lines"] = line_obj
+        # Its own height (Line Height / Railway Height), not the roads'.
+        height = _extras.line_height(tp3d, kind)
         terrain["_line_roads"].append(
             {
                 "obj": line_obj,
                 "polygon": polygon,
+                "height": height,
+                "full_depth": full_depth,
                 "bottom_z": (
-                    compute_full_depth_bottom_z(
-                        terrain_tris, polygon, gen.elevation.el_sHeight
-                    )
+                    compute_full_depth_bottom_z(terrain_tris, polygon, height)
                     if full_depth
                     else None
                 ),
                 # level_road_tops reaches across the strip's width.
-                "radius": float(_extras.line_width(bpy.context.scene.tp3d, kind)),
+                "radius": float(_extras.line_width(tp3d, kind)),
             }
         )
 
@@ -1664,8 +1672,13 @@ def _rg_apply_single_color_mode(
 
             from ..osm.roads import road_level_radius, roads_cut_into_map
 
-            el_sHeight = gen.elevation.el_sHeight
-            full_depth = roads_cut_into_map(gen.settings.elementMode)
+            el_sHeight = (
+                line_road["height"] if line_road is not None else gen.elevation.el_sHeight
+            )
+            if line_road is not None:
+                full_depth = bool(line_road.get("full_depth"))
+            else:
+                full_depth = roads_cut_into_map(gen.settings.elementMode)
             _roads_poly = (
                 line_road["polygon"] if line_road is not None else gen.runtime.roadUnion
             )
@@ -1776,6 +1789,8 @@ def _rg_apply_single_color_mode(
         # Step 1: Process curve projections (only for SINGLECOLORMODE_REMESH with curves)
         if gen.settings.singleColorMode and gen.runtime.curveObjs:
             trail_thick_ribbons = _process_curve_projections(gen, obj, thickerCurves)
+        # The trail groove alone -- what separate (full-depth) roads lose.
+        _groove_ribbons = list(trail_thick_ribbons)
 
         # Step 1b: Extruded trail -- strips on the map instead of round tubes.
         # Runs here, after the terrain and its elements are final (water
@@ -1807,10 +1822,13 @@ def _rg_apply_single_color_mode(
             _apply_multi_extruder_booleans(gen, obj, terrain, thickerCurves)
 
         # Step 5: Cut roads out of terrain and elements (Single Extruder
-        # only -- Multi Extruder roads sit on the map like Paint roads).
+        # only -- Multi Extruder roads sit on the map like Paint roads), and
+        # every line strip built as a separate piece (the Extras card's
+        # Single Extruder Mode puts its lines in one on any map).
         if gen.settings.elementMode == "SINGLECOLORMODE_REMESH":
             _cut_roads_from_terrain_and_elements(gen, obj, terrain)
-            for _line_road in terrain.get("_line_roads") or ():
+        for _line_road in terrain.get("_line_roads") or ():
+            if _line_road.get("full_depth"):
                 _cut_roads_from_terrain_and_elements(gen, obj, terrain, _line_road)
 
         # Step 6: Subtract trail grooves from buildings
@@ -1819,11 +1837,18 @@ def _rg_apply_single_color_mode(
         if extruded_ribbons:
             _subtract_extruded_trails_from_buildings(gen, terrain, extruded_ribbons)
 
-        # Step 7: Finalise roads
+        # Step 7: Finalise roads. A separate (full-depth) strip loses only
+        # the trail groove, like Single Extruder roads -- not the extruded
+        # or painted trail lying on the map.
         if gen.runtime.roadObj is not None:
             _finalise_roads(gen, terrain, trail_thick_ribbons)
         for _line_road in terrain.get("_line_roads") or ():
-            _finalise_roads(gen, terrain, trail_thick_ribbons, _line_road)
+            _finalise_roads(
+                gen,
+                terrain,
+                _groove_ribbons if _line_road.get("full_depth") else trail_thick_ribbons,
+                _line_road,
+            )
     finally:
         # Step 8: Clean up temporary thicker curves even when a phase fails.
         _cleanup_thicker_curves(thickerCurves, bpy.app.debug, gen.settings.size)

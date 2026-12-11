@@ -112,6 +112,10 @@ _KIND_MATERIAL_NAME = {
     "RAILWAY": "RAILWAY",
     "SKINORDIC": "SKINORDIC",
     "SKISLOPE": "SKISLOPE",
+    "SKINOVICE": "SKINOVICE",
+    "SKIINTERMEDIATE": "SKIINTERMEDIATE",
+    "SKIADVANCED": "SKIADVANCED",
+    "SKIFREERIDE": "SKIFREERIDE",
     "SKILIFT": "SKILIFT",
     "CUSTOM1": "CUSTOM1",
     "CUSTOM2": "CUSTOM2",
@@ -143,7 +147,11 @@ _RASTER_ORDER = [
     "CITYWALL",
     "RAILWAY",
     "SKINORDIC",
+    "SKINOVICE",
     "SKISLOPE",
+    "SKIINTERMEDIATE",
+    "SKIADVANCED",
+    "SKIFREERIDE",
     "SKILIFT",
     "CUSTOM1",
     "CUSTOM2",
@@ -228,6 +236,12 @@ generator_defaults_dir = os.path.join(preset_dir, "generator_defaults")
 
 # User-wide color styles, one JSON file per style. Created on first save.
 color_style_dir = os.path.join(bpy.utils.user_resource("CONFIG"), "TrailPrint3D", "color_styles")
+
+# Trees placed by hand / switched off on the Post-processing page, as
+# latitude/longitude, so a regenerated map gets them back (utils/tree_memory.py).
+tree_memory_path = os.path.join(
+    bpy.utils.user_resource("CONFIG"), "TrailPrint3D", "tree_positions.json"
+)
 
 # Last-used settings per generator, carried over into the next Blender session --
 # one JSON file each, see utils.ui_state.save_generator_settings. Created on first save.

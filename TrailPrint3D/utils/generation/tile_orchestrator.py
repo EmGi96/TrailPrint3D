@@ -551,14 +551,20 @@ def _rtg_process_tile(
     # land-cover sampler doesn't confidently classify keeps that as its
     # fallback, same as an unpainted single-flow terrain) and before OSM
     # elements below, so roads/buildings can still take priority over it.
-    overlay.update(
-        base_pct + step * 0.65, "Land Cover", f"{tile_label} — sampling WorldCover…"
-    )
+    # Only WorldCover samples anything here -- with OSM the call just clears
+    # leftovers, so don't claim it (the join below can take a while).
+    if gen.settings.elementSource == "WORLDCOVER":
+        overlay.update(
+            base_pct + step * 0.65, "Land Cover", f"{tile_label} — sampling WorldCover…"
+        )
     _rg_create_satellite_plane(gen)
 
     # Match runGeneration: consume the OSM data after elevation and other
     # tile preparation have had a chance to overlap the background request.
     if prefetched_osm is None and gen.fetch.fetchThread is not None:
+        overlay.update(
+            base_pct + step * 0.65, "Terrain Elements", f"{tile_label} — waiting for OSM data…"
+        )
         gen.fetch.fetchThread.join()
         prefetched_osm = gen.fetch.fetchResult
         gen.fetch.fetchThread = None
