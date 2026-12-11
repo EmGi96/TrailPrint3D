@@ -2,78 +2,131 @@
 
 A Blender addon that turns GPS trails and geographic data into 3D-printable miniature maps.
 
-[TrailPrint3D.com](https://www.trailprint3d.com/)
+**Current version: 4.1.0** · Blender 5.1+
 
-[Video Tutorial](https://www.youtube.com/watch?v=2NzwC3188HY) <sub>Slightly outdated</sub>
+[TrailPrint3D.com](https://www.trailprint3d.com/) · [Discord](https://discord.gg/C67H9EJFbz) · [Patreon (Premium)](https://www.patreon.com/c/EmGi3D)
+
+[Video Tutorial](https://www.youtube.com/watch?v=2NzwC3188HY) <sub>Outdated — it still shows the old sidebar workflow. An updated video tutorial will follow soon; until then, use the step-by-step tutorials built into the Generator pages.</sub>
 
 ## Features
 
+### Generator Pages
+Most of the work happens in browser-based Generator pages that open from the **Quick Access** buttons in Blender's top bar. You draw the map area on a 2D map, adjust the settings and click **Generate**.
+- **Map Generator** — a single map around one GPX/IGC trail, or around several trails <sup>_Premium_</sup>
+- **Multi Tile Generator** <sup>_Premium_</sup> — arrange several map tiles side by side; import a GeoJSON border to build multi-tile maps with custom outlines, such as a country
+- **Puzzle Configurator** — turn a map into an interlocking jigsaw puzzle with configurable rows and columns; hexagonal and concentric-ring pieces <sup>_Premium_</sup>
+- **Sliding Puzzle Generator** <sup>_Premium_</sup> — square tiles with optional text and terrain on the frame
+- **Medal Holder Generator** and **Backplate Generator** — accessories built to fit your maps
+- **Post-processing page** — a 3D view of your existing maps with every post-processing tool (see below)
+- Location search (city or lat/lon), several map backgrounds, a generation history, built-in tutorials and a Settings menu on every page
+
 ### Map Generation
-- Import a GPX file and generate a 3D map around your trail
-- Three generation modes: **Single Trail**, **Multi-Trail chain** <sup>_Premium_</sup>, **Terrain** <sup>_Premium_</sup>
-- Terrain generation from custom map bounds (center + radius, two corner points, or a blank tile)
-- Multi Tile Generator — visually arrange multiple map tiles before generating
-- Configurable shape: circle, square (with independent width/height), ellipse (with aspect ratio), hexagon, octagon, heart
-- Shape extras: inner/outer/front text overlays, a medal handle, and a protective shell around the map
-- Elevation scaling, path thickness, and single-color-mode for clean single-material prints
+- Import trails from **GPX** and **IGC** files
+- Map shapes: Hexagon, Rectangle (independent width/height), Circle, Octagon <sup>_Premium_</sup>, Ellipse <sup>_Premium_</sup>, Heart <sup>_Premium_</sup>, plus custom outlines from **GeoJSON** or **SVG** files
+- Shape rotation
+- Shape extras: inner/outer/front text with icons, a medal handle, and a protective shell around the map
+- Elevation scaling, trail thickness and height, and trails as curves or flat-topped meshes
+- Elevation from online sources or your own **local GeoTIFF DEM** files, with optional terrain smoothing where the data hits its resolution limit
+- Three **Element Modes**:
+  - **Paint on Map** — elements are painted onto the map for multi-color printers, optionally baked into a texture (requires the 3MF addon)
+  - **Single Extruder** — every element becomes its own printable piece, for single-color printers
+  - **Multi Extruder** — elements are printed in place as separate shells
+- **Color Styles** — built-in and custom color schemes, and recoloring of existing maps
+- Option to remove existing maps that overlap a new area before generating
 
 ### Map Elements
-Automatically fetches and renders geographic data from [OpenStreetMap](https://www.openstreetmap.org/):
-- Water (ponds, small rivers, big rivers)
-- Ocean <sup>Experimental</sup>
-- Forests, Scree, Glaciers
-- Farmland, Greenspaces
-- City boundaries
-- Buildings (3D) <sup>Experimental</sup>
-- Roads (major, primary, and small streets)
+Fetches geographic data from [OpenStreetMap](https://www.openstreetmap.org/) or uses land-cover data from [ESA WorldCover](https://esa-worldcover.org/):
+- **OSM elements:** water (ponds, small and big rivers, bays), ocean <sup>Experimental</sup>, forests, scree, glaciers, farmland, greenspaces, city boundaries, 3D buildings with roof shapes, and roads with configurable road types
+- **ESA WorldCover** — colors the terrain from a land-cover classification instead of individual OSM elements, with toggles for each category. It has no map size limit.
+- Toggle elements quickly in the Generator pages
+- Prefetch elements while you draw (ALT-click expands junctions, ALT box-drag disables sections)
+- Element smoothing, water flattening and Water Insert
 
 ### Post-Processing
-- **Color by Height** — stacks multiple elevation colors in material and texture modes; on a single-colored map or previously created height piece, Single Extruder Mode turns the next region into a recessed, one-millimeter-deep element that can be selected and split again
-- **Contour Lines** — adds printable contour line geometry
-- **Magnet Holes** — drills holes for magnets (configurable diameter/depth)
-- **Dovetail Cutouts** — adds dovetail joints for tiling maps
+All tools are on the **Post-processing page**. It has a 3D preview of your maps, an exploded view that lifts the parts apart, and its own undo.
+- **Color by Height** — stacked elevation color bands, printed as separate Single Extruder pieces or as Multi Extruder shells in place on the map
+- **Contour Lines** — printable contour line bands, spaced in mm or in real-world meters
+- **Trees** — places printable trees on the map's forests or wherever you put them by hand, in several crown shapes
+- **Snow** — procedural snow cover based on height, slope and terrain, with adjustable coverage and patchiness
+- **Magnet Holes** — holes for magnets with configurable diameter and depth
+- **Dovetail Cutouts** — dovetail joints for tiling maps
 - **Bottom Mark** — engraves a mark on the bottom face
-- **SVG / Text Import** — imports SVG outlines or custom text as 3D objects
-- **Pin Placement** — places a pin at GPS coordinates; pin on city name <sup>_Premium_</sup>
-- **Heightmap Import** <sup>_Premium_</sup> — imports a 2D image as a heightmap
-- **Map Holder & Connectors** — appends a decorative stand or connector piece to your map
-- **Jigsaw Puzzle Generator** — draw an area and choose rows/columns to turn a map into an interlocking jigsaw puzzle
+- **Text / SVG Import** — custom text or SVG outlines as 3D objects
+- **Pin** — places a pin at GPS coordinates, with an optional socket cut into the terrain; pin on city name <sup>_Premium_</sup>
+- **Backplate** — a backplate with text, made for your map
+- **2D Heightmap** <sup>_Premium_</sup> — imports a 2D image as a heightmap
 
 ### Export
-- Export to **STL**, **OBJ**, and **3MF** (3mf is using the [3MF Addon by Clonephaze](https://github.com/Clonephaze/3MF-Blender-Add-on---Maintained))
-- Configurable default export folder in addon preferences
+- Export to **STL**, **OBJ** and **3MF** (3MF uses the [3MF Addon by Clonephaze](https://github.com/Clonephaze/3MF-Blender-Add-on---Maintained))
+- 3MF slicer profiles, custom filenames and a default 3MF export profile
+- Configurable default export folder in the addon preferences
 - Optional auto-export after generation
+
+### Languages
+The interface is available in English, German, Spanish, French, Italian, Brazilian Portuguese, Russian and Simplified Chinese.
 
 ## Requirements
 - Blender **5.1** or newer (required for the bundled Python 3.13 geometry wheels)
-- Internet connection for elevation and map data APIs
+- Internet connection for elevation and map data
+- A browser for the Generator pages (a Chromium-based browser such as Chrome or Edge gives the best experience)
 - (Optional) OpenTopography API key — free at [portal.opentopography.org](https://portal.opentopography.org)
-- (Optional) [3MF Addon by Clonephaze](https://github.com/Clonephaze/3MF-Blender-Add-on---Maintained) for 3MF export
+- (Optional) [3MF Addon by Clonephaze](https://github.com/Clonephaze/3MF-Blender-Add-on---Maintained) for 3MF export and textures
 
 ## Installation
-1. Download the latest release zip (or from [TrailPrint3D.com](https://www.trailprint3d.com/) ).
-2. In Blender, go to **Edit → Preferences → Add-ons → Install**.
-3. Select the downloaded zip and enable **TrailPrint3D**.
-4. If not visible, Press "N" on your Keyboard to open the Sidebar.<br/>Navigate to the TrailPrint3D Tab in the Sidebar.
+1. Download the latest release zip (or get it from [TrailPrint3D.com](https://www.trailprint3d.com/)).
+2. In Blender, open **Edit → Preferences → Get Extensions**.
+3. Click the **⌄** menu in the top-right corner, choose **Install from Disk…** and select the downloaded zip.
+4. Open the Generators from the **Quick Access** buttons in Blender's top bar. The TrailPrint3D sidebar tab (press **N** in the 3D Viewport) has the remaining settings.
 
 [Video Tutorial for the Installation](https://www.youtube.com/watch?v=qfpxZbYOvvk)
 
+## Data Sources & Attribution
 
-## Data Sources
+TrailPrint3D downloads data from the following services. Please credit them when you share or sell maps made with their data, as their licenses require.
 
-| Data | Provider | Used for |
+### Elevation
+| Provider | Used for | License / Attribution |
 | --- | --- | --- |
-| Elevation (SRTM & others) | [OpenTopoData](https://www.opentopodata.org) | Terrain height |
-| Elevation tiles | [Terrain Tiles / Mapzen](https://registry.opendata.aws/terrain-tiles/) | Terrain height |
-| Elevation (high-res datasets) | [OpenTopography](https://opentopography.org) | Terrain height (API key required) |
-| Geographic data | [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)<br/><sub>using [Overpass API](https://overpass-api.de/)</sub> | Map Elements |
-| Land-cover classification | [ESA WorldCover](https://esa-worldcover.org/), via [Microsoft Planetary Computer](https://planetarycomputer.microsoft.com/dataset/esa-worldcover) (CC BY 4.0) | WorldCover terrain colors |
+| [Mapterhorn](https://mapterhorn.com/) | Terrain height (default source) | Open terrain tiles built from many open DEM sources; see [mapterhorn.com](https://mapterhorn.com/) for each source's attribution |
+| [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) (Mapzen / Tilezen, hosted on AWS) | Terrain height | See the [Terrain Tiles attribution](https://github.com/tilezen/joerd/blob/master/docs/attribution.md) (SRTM, GMTED, ETOPO1 and others) |
+| [OpenTopoData](https://www.opentopodata.org) | Terrain height | Depends on the selected dataset; see [opentopodata.org](https://www.opentopodata.org) |
+| [OpenTopography](https://opentopography.org) | High-resolution terrain height (API key required) | Depends on the selected dataset; see [opentopography.org](https://opentopography.org) |
+| Your own GeoTIFF files | Terrain height (Local DEM) | Your data's own license |
 
-WorldCover uses Planetary Computer's public `/item/crop/{width}x{height}.png`
-endpoint with a GeoJSON bounding polygon. The `/item/feature/` and `/item/bbox/`
-routes can appear in the API schema but return HTTP 501 on the public service.
-Fetch errors are reported separately from missing coverage; failed downloads
-are not cached or filled as water.
+### Map Elements & Land Cover
+| Provider | Used for | License / Attribution |
+| --- | --- | --- |
+| [OpenStreetMap](https://www.openstreetmap.org/copyright) via the [Overpass API](https://overpass-api.de/) (fallback: [overpass.private.coffee](https://overpass.private.coffee/)) | Map Elements | © OpenStreetMap contributors, [ODbL](https://opendatacommons.org/licenses/odbl/) |
+| [OSM Water Polygons](https://osmdata.openstreetmap.de/data/water-polygons.html) by openstreetmapdata / FOSSGIS | Ocean | © OpenStreetMap contributors, [ODbL](https://opendatacommons.org/licenses/odbl/) |
+| [ESA WorldCover](https://esa-worldcover.org/) via [Microsoft Planetary Computer](https://planetarycomputer.microsoft.com/dataset/esa-worldcover) | WorldCover terrain colors and the land-cover reference plane | © ESA WorldCover project / contains modified Copernicus Sentinel data, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+
+### Generator Page Maps & Search
+| Provider | Used for | License / Attribution |
+| --- | --- | --- |
+| [OpenStreetMap](https://www.openstreetmap.org/copyright) tiles | "OpenStreetMap" background | © OpenStreetMap contributors |
+| [OpenTopoMap](https://opentopomap.org) | "Topographic" background | Map data © OpenStreetMap contributors, SRTM · Style © OpenTopoMap, [CC BY-SA](https://creativecommons.org/licenses/by-sa/3.0/) |
+| [Esri World Imagery](https://www.arcgis.com/home/item.html?id=10df2279f9684e4a9f6a7f08febac2a9) | "Satellite" background | Tiles © Esri — Source: Esri, Maxar, Earthstar Geographics, and the GIS User Community |
+| [Esri World Topo Map](https://www.arcgis.com/home/item.html?id=30e5fe3149c34df1ba922e6f5bbf808f) | "Esri Topo" background | Tiles © Esri — Esri and the GIS User Community |
+| [Nominatim](https://nominatim.org/) | Location search | © OpenStreetMap contributors, [usage policy](https://operations.osmfoundation.org/policies/nominatim/) |
+
+### Libraries & Assets
+| Component | Used for | License |
+| --- | --- | --- |
+| [Shapely](https://github.com/shapely/shapely) (bundled wheel, with GEOS) | 2D geometry for elements and trails | BSD 3-Clause (GEOS: LGPL 2.1) |
+| [shapelysmooth](https://github.com/philipschall/shapelysmooth) (bundled wheel) | Element smoothing | Unlicense |
+| [pyshp](https://github.com/GeospatialPython/pyshp) (bundled wheel) | Reading the ocean water-polygon shapefiles | MIT |
+| [Leaflet](https://leafletjs.com/) and [Leaflet.draw](https://github.com/Leaflet/Leaflet.draw) (loaded from CDN) | 2D maps in the Generator pages | BSD 2-Clause / MIT |
+| [three.js](https://threejs.org/) (loaded from CDN) | 3D previews in the Generator pages | MIT |
+| [Material Design Icons](https://pictogrammers.com/library/mdi/) by Pictogrammers | Text icons | Pictogrammers Free License (Apache 2.0 / SIL OFL) |
+| [Draradech's jigsaw generator](https://github.com/Draradech/jigsaw) | Basis for the puzzle tab-curve algorithm | Ported and adapted |
+| [3MF Addon by Clonephaze](https://github.com/Clonephaze/3MF-Blender-Add-on---Maintained) (optional, installed separately) | 3MF export and textures | GPL |
+
+### Sample Files
+- `BetweenLakes.gpx` — route exported from [komoot](https://www.komoot.com/)
+- `germany.json` — Germany border from [Natural Earth](https://www.naturalearthdata.com/) (public domain)
+
+## Contributors
+Thanks to everyone who contributed features, including [Clonephaze](https://github.com/Clonephaze) (3MF export, textures, roof shapes, smoothing, custom shapes and more) and Louisefeige (GeoJSON boundary import).
 
 ## License
 
