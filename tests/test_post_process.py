@@ -689,6 +689,17 @@ def test_dovetails_and_bottom_mark():
     assert a.get("Dovetail") and len(a.data.vertices) != n_verts
     info = session.info(bpy.context)["maps"][0]
     assert info["dovetail"] and info["dovetailSpots"] == []
+    # One connector per cut edge, beside the map and on its page.
+    connectors = [o for o in bpy.context.scene.objects if o.get("Object type") == "CONNECTOR"]
+    assert len(connectors) == 2, [o.name for o in connectors]
+    assert all(o.name.startswith("MapConnector0mm") for o in connectors)
+    assert all(o.get("PARENT") == a and o.get("ExportGroup") == 0 for o in connectors)
+    map_max_x = max((a.matrix_world @ mathutils.Vector(c)).x for c in a.bound_box)
+    for o in connectors:
+        assert min((o.matrix_world @ mathutils.Vector(c)).x for c in o.bound_box) > map_max_x
+        assert abs(min((o.matrix_world @ mathutils.Vector(c)).z for c in o.bound_box)) < 1e-4
+    page_names = {o.name for o in session.page_objects(bpy.context)[1]}
+    assert {o.name for o in connectors} <= page_names, page_names
 
     nothing = session.apply(bpy.context, "dovetails", {"sides": {"TileA": [1]}})
     assert nothing["messages"][-1]["level"] == "WARNING"
@@ -700,6 +711,24 @@ def test_dovetails_and_bottom_mark():
     session.undo(bpy.context)
     assert not bpy.data.objects["TileA"]["BottomMark"]
     assert bpy.data.objects["TileA"].get("Dovetail")
+    session.undo(bpy.context)
+    assert not bpy.data.objects["TileA"].get("Dovetail")
+    assert not [o for o in bpy.context.scene.objects if o.get("Object type") == "CONNECTOR"]
+    session.dispose()
+
+
+def test_dovetails_small_map_gets_no_connectors():
+    """Maps of 75 mm or less get smaller dovetails, which no connector in
+    connectors.blend fits: the cut still happens, with a warning."""
+    a = _terrain_map("SmallTile", size=60.0)
+    _select([a])
+    session = _session([a])
+    result = session.apply(bpy.context, "dovetails", {"sides": {"SmallTile": [0]}})
+    assert result["messages"][0]["level"] == "INFO", _messages_text(result)
+    assert bpy.data.objects["SmallTile"].get("Dovetail")
+    assert any(m["level"] == "WARNING" and "75 mm" in m["text"] for m in result["messages"]), \
+        _messages_text(result)
+    assert not [o for o in bpy.context.scene.objects if o.get("Object type") == "CONNECTOR"]
     session.dispose()
 
 
@@ -841,6 +870,61 @@ def test_backplate_solid_plate_apply_and_undo():
     assert abs(m.location.z) < 1e-6 and not m.get(post_process.BACKPLATE_PROP)
     assert abs(bpy.data.objects[trail_name].location.z - trail_z) < 1e-6
     assert not [o for o in bpy.context.scene.objects if o.get("Object type") in {"PLATE", "TEXT"}]
+    session.dispose()
+
+
+def test_underside_goes_into_the_backplate_unless_hidden():
+    """Underside Text and Bottom Mark go into the backplate the map stands
+    on -- or into the map itself while the page hides the backplate
+    (plateHidden)."""
+    m = _backplate_map()
+    session = _session([m])
+    result = session.apply(bpy.context, "backplate", {
+        "plateMode": "SOLID_PLATE", "textLayout": "NONE", "settings": _BACKPLATE_SETTINGS})
+    assert result["messages"][0]["level"] == "INFO", _messages_text(result)
+    plate = next(o for o in bpy.context.scene.objects if o.get("Object type") == "PLATE")
+    plate_name = plate.name
+    info = session.info(bpy.context)["maps"][0]
+    assert info["mapBottomZ"] > info["bottomZ"] + 1.0, info  # the map sits up in the plate
+    # The page's Hide Backplate button hides the parts flagged in the 3D view.
+    path = os.path.join(_TMP.name, "backplate.glb")
+    session.write_glb(bpy.context, path)
+    gltf, _binary = _read_glb(path)
+    flags = {n["name"]: n["extras"].get("backplate") for n in gltf["nodes"]}
+    assert flags[plate_name] is True and flags["PlateMap"] is False, flags
+
+    def counts():
+        return (len(bpy.data.objects["PlateMap"].data.vertices),
+                len(bpy.data.objects[plate_name].data.vertices))
+
+    text = {"map": "PlateMap", "text": "Lo", "size": 8, "x": 30, "y": 20, "rotation": 0,
+            "bottom": True, "operation": "negative"}
+    for hidden in (False, True):
+        before_map, before_plate = counts()
+        result = session.apply(bpy.context, "text", dict(text, plateHidden=hidden))
+        assert result["messages"][0]["level"] == "INFO", _messages_text(result)
+        after_map, after_plate = counts()
+        if hidden:
+            assert after_map != before_map and after_plate == before_plate, (hidden, counts())
+        else:
+            assert after_plate != before_plate and after_map == before_map, (hidden, counts())
+        session.undo(bpy.context)
+        assert counts() == (before_map, before_plate)
+
+        result = session.apply(bpy.context, "bottom_mark", {"cutout": False, "plateHidden": hidden})
+        assert result["messages"][0]["level"] == "INFO", _messages_text(result)
+        assert bpy.data.objects["PlateMap"]["BottomMark"]
+        after_map, after_plate = counts()
+        if hidden:
+            assert after_map != before_map and after_plate == before_plate, (hidden, counts())
+        else:
+            assert after_plate != before_plate and after_map == before_map, (hidden, counts())
+            # The mark sits in the plate's underside, not up at the map's.
+            plate = bpy.data.objects[plate_name]
+            assert abs(post_process._world_bounds(plate)[2]) < 1e-3
+        session.undo(bpy.context)
+        assert counts() == (before_map, before_plate)
+        assert not bpy.data.objects["PlateMap"]["BottomMark"]
     session.dispose()
 
 
@@ -3236,9 +3320,17 @@ def test_tutorial_sample_creation():
         ("text", dict(placed, text="Peak", font="", size=8)),
         ("pin", dict(placed, style="cone", height=4, diameter=1.6, cutout=False, clearance=0.2)),
     ):
+        before = set(bpy.context.scene.objects)
         result = session.apply(bpy.context, action, params)
         levels = [m["level"] for m in result["messages"]]
         assert "INFO" in levels and "ERROR" not in levels, (action, _messages_text(result))
+        # Every part the tool made shows on the page (it only looks in the
+        # sample's own collection) -- Contour Lines and Backplate made
+        # theirs outside it, so they vanished from the 3D view.
+        parts = set(session.page_objects(bpy.context)[1])
+        lost = [o.name for o in bpy.context.scene.objects
+                if o not in before and o.type in {"MESH", "CURVE", "FONT"} and o not in parts]
+        assert not lost, (action, lost)
         session.undo(bpy.context)
     session.dispose()
 

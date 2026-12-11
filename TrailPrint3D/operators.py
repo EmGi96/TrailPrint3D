@@ -1029,6 +1029,73 @@ def dovetail_cutout(zobj, sides=None, obj_size=None):
     return True
 
 
+# The connectors in assets/connectors.blend ("MapConnector{N}mm", N = 0-10)
+# bridge two 15 mm dovetails (dovetail_cutout's size for objects over 75 mm)
+# across a gap of exactly N mm between the two pieces.
+CONNECTOR_MIN_OBJ_SIZE = 75
+CONNECTOR_MAX_SPACING_MM = 10
+
+
+def add_map_connectors(beside, count, spacing_mm=0, gap=5.0, margin=10.0):
+    """Append *count* "MapConnector{spacing_mm}mm" pieces from
+    assets/connectors.blend and lay them out in a block beside *beside*'s
+    objects (+X, *margin* mm away, *gap* mm between connectors, about as
+    tall as those objects), standing on Z=0 for printing alongside them.
+    Each is tagged CONNECTOR with ExportGroup 0 (printed on its own); the
+    caller adds what ties it to its map. Returns the new objects, empty
+    when the asset or that size is missing."""
+    if count <= 0:
+        return []
+    name = f"MapConnector{spacing_mm}mm"
+    path = pathlib.Path(__file__).parent / "assets" / "connectors.blend"
+    if not path.is_file():
+        print(f"TrailPrint3D: {path} not found, no map connectors added")
+        return []
+    with bpy.data.libraries.load(str(path), link=False) as (data_from, data_to):
+        if name not in data_from.objects:
+            print(f"TrailPrint3D: '{name}' not found in {path.name}")
+            return []
+        data_to.objects = [name]
+    source = data_to.objects[0] if data_to.objects else None
+    if source is None:
+        return []
+
+    # Footprint of one connector, and the block's area to the right of the
+    # objects: as many rows as fit their own height.
+    width, length = source.dimensions.x, source.dimensions.y
+    local_min = [min(c[i] for c in source.bound_box) for i in range(3)]
+    xs, ys = [], []
+    for obj in beside:
+        for corner in obj.bound_box:
+            world = obj.matrix_world @ Vector(corner)
+            xs.append(world.x)
+            ys.append(world.y)
+    rows = max(1, int((max(ys) - min(ys) + gap) // (length + gap)))
+    rows = min(rows, count)
+    block_h = rows * length + (rows - 1) * gap
+    start_x = max(xs) + margin
+    start_y = (min(ys) + max(ys)) / 2 + block_h / 2
+
+    created = []
+    for i in range(count):
+        obj = source if i == 0 else source.copy()  # copies share the mesh
+        bpy.context.scene.collection.objects.link(obj)
+        obj.name = name
+        col, row = divmod(i, rows)
+        # Placed by its bounding box, so the asset's own origin doesn't matter.
+        obj.location = (
+            start_x + col * (width + gap) - local_min[0],
+            start_y - row * (length + gap) - length - local_min[1],
+            -local_min[2],
+        )
+        obj["Object type"] = "CONNECTOR"
+        obj["ExportGroup"] = 0
+        created.append(obj)
+    # The export reads matrix_world, which only follows .location after an update.
+    bpy.context.view_layer.update()
+    return created
+
+
 class TP3D_PG_dovetail_target(bpy.types.PropertyGroup):
     """One box in the Dovetail popup: every selected object sharing one edge
     layout (same shape and rotation), with a toggle per edge that applies
@@ -1287,11 +1354,22 @@ class TP3D_OT_bottom_mark(bpy.types.Operator):
 
         return {"FINISHED"}
 
-    def _mark_tile(self, context, zobj, bottomMarkCutout):
+    def _mark_tile(self, context, zobj, bottomMarkCutout, target=None):
+        """Mark *zobj*'s underside with its name. *target*: the object the
+        mark goes into instead, below *zobj* (its backplate) -- the mark is
+        still *zobj*'s name and size, moved down to *target*'s bottom."""
         zobj.select_set(True)
         bpy.context.view_layer.objects.active = zobj
 
         mark = utils.BottomText(zobj)
+
+        if target is not None and target is not zobj:
+            def bottom_z(obj):
+                return min((obj.matrix_world @ Vector(c)).z for c in obj.bound_box)
+
+            context.view_layer.update()
+            mark.location.z += bottom_z(target) - bottom_z(zobj)
+            zobj = target
 
         mark.scale.z = 2
 

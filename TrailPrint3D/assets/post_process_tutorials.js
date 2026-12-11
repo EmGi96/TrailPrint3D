@@ -58,19 +58,14 @@ function tp3dPostProcessPrepareSample() {
     return window.tp3dPostProcessTutorialPrepare();
 }
 
-var TP3D_PP_SAMPLE_NOTE =
-    '<div class="tp3d-tut-note">We opened a small <b>sample mountain map</b> for this tutorial, so you can try ' +
-    'everything without changing your own maps. It\'s added to your Blender scene in the collection ' +
-    '<b>TP3D Tutorial - Mountain</b>; delete it there when you\'re done. To get back to your own map, ' +
-    'open it from <b>My Maps</b> (top right).</div>';
-
-// First step of every tutorial: what it covers, plus the sample-map note.
+// First step of every sample-map tutorial: what it covers in one sentence,
+// plus that it works on the sample map.
 function tp3dPpIntroStep(title, text) {
     return {
         target: '#viewport',
         placement: 'left',
         title: title,
-        text: text + '<br><br>You can exit this tutorial at any time with <b>✕</b> or <b>Esc</b>.' + TP3D_PP_SAMPLE_NOTE
+        text: text + '<br><br>You\'re working on a <b>sample map</b>, so your own maps stay untouched.'
     };
 }
 
@@ -194,8 +189,7 @@ function tp3dPpResultStep(title, text) {
 function tp3dPostProcessTutorialWelcome() {
     return [
         tp3dPpIntroStep('Post-processing basics',
-            'Post-processing adds finishing touches to a map you already generated: colors, contour lines, ' +
-            'trees, snow, a backplate, magnet holes and more.'),
+            'Add finishing touches to a generated map: colors, trees, snow, a backplate and more.'),
         {
             target: '#viewport',
             placement: 'left',
@@ -225,7 +219,9 @@ function tp3dPostProcessTutorialWelcome() {
             text: '<b>Undo</b> takes the last applied step back, one at a time.'
         },
         {
-            target: '#mapsBox',
+            // The buttons, not #mapsBox: that box is always as wide as the
+            // open browser. The browser itself counts only while it's open.
+            target: ['#mapsBox .maps-bar', '#mapsPanel'],
             placement: 'left',
             title: 'My Maps',
             text: '<b>My Maps</b> lists the maps you saved. Click one to open it here.<br><br>' +
@@ -250,42 +246,55 @@ function tp3dPostProcessTutorialWelcome() {
     ];
 }
 
-// ---- "Recolor and Color by Height" ----
+// ---- "Color by Height" ----
 
 function tp3dPostProcessTutorialColor() {
     return [
-        tp3dPpIntroStep('Recolor your map',
-            'Change the colors of the whole map at once, and color the terrain by height, like snowy peaks.'),
+        tp3dPpIntroStep('Color by Height',
+            'Color the terrain by its height, like green valleys and snowy peaks.'),
+        tp3dPpOpenStep('color_height', 'Open Color by Height',
+            'Click <b>Color by Height</b>.'),
         {
-            target: '#paletteSelect',
-            interactive: true,
-            placement: 'right',
-            title: 'Choose a palette',
-            text: 'A palette sets the colors of every part of the map: terrain, forest, water, roads and so on.' +
-                  '<br><br>Pick another palette from the list and watch the map change. Then click <b>Next</b>.'
-        },
-        tp3dPpOpenStep('palette', 'Edit the colors',
-            'To change single colors, click the <b>pencil</b> next to the palette.'),
-        {
-            target: '#toolPanel',
-            interactive: true,
+            // Starts from an empty panel: no colors, natural edge off.
+            target: ['#ch_addBand', '#ch_ramp'],
             placement: 'right',
             width: 340,
-            title: 'Change single colors',
-            text: 'Click a color to change it on the map.<br><br>' +
-                  'To keep your colors, type a name and click <b>Save</b>. Your palette then also shows up in ' +
-                  'the Map Generator.'
+            title: 'Add two colors',
+            text: 'The bar is the terrain, from the lowest point (bottom) to the highest (top). Each pin is where ' +
+                  'a color starts.<br><br>Click <b>+ Add color</b> twice, or double-click the bar.',
+            onEnter: function() { if (window.tp3dPpColorHeight) window.tp3dPpColorHeight.reset(); },
+            waitFor: tp3dTutorial.waitUntil(function() {
+                return window.tp3dPpColorHeight && window.tp3dPpColorHeight.state().pins >= 2;
+            }),
+            waitText: 'Add two colors'
         },
-        tp3dPpOpenStep('color_height', 'Open Color by Height',
-            '<b>Color by Height</b> colors the terrain by its height, for example green valleys and white peaks. ' +
-            'Click it.'),
-        tp3dPpApplyStep('color_height', 'Set the height colors',
-            'The bar shows the terrain from the lowest point (bottom) to the highest (top). Each pin is where a ' +
-            'color starts.<ul class="tp3d-tut-list">' +
-            '<li><b>Drag a pin</b> to move where that color starts</li>' +
-            '<li><b>Double-click</b> the bar, or <b>+ Add color</b>, for another color</li>' +
-            '<li><b>Natural edge</b> makes the border wavy instead of a straight cut</li></ul>' +
-            'The 3D view shows a preview. Click <b>Apply Color by Height</b> when you like it.'),
+        {
+            target: ['#ch_ramp', '#ch_rampLabels'],
+            placement: 'right',
+            width: 340,
+            title: 'Pick the colors',
+            text: 'Click the <b>color square</b> next to each pin and pick a color, like grey for rock and white ' +
+                  'for snow.<br><br><b>Drag a pin</b> to move where its color starts.',
+            waitFor: tp3dTutorial.waitUntil(function() {
+                var s = window.tp3dPpColorHeight && window.tp3dPpColorHeight.state();
+                return s && s.pins >= 2 && s.picked >= 2;
+            }),
+            waitText: 'Pick both colors'
+        },
+        {
+            target: function() { var n = document.getElementById('ch_noise'); return n ? n.closest('.ch-heading') : null; },
+            placement: 'right',
+            width: 340,
+            title: 'Natural edge',
+            text: 'Turn on <b>Natural edge</b> for a wavy border between the colors instead of a straight cut.',
+            waitFor: tp3dTutorial.waitUntil(function() {
+                return window.tp3dPpColorHeight && window.tp3dPpColorHeight.state().edge;
+            }),
+            waitText: 'Turn on Natural edge'
+        },
+        tp3dPpApplyStep('color_height', 'Apply',
+            '<b>Amplitude</b> sets how far the edge waves, <b>Scale</b> how wide its waves are. The 3D view ' +
+            'shows a preview.<br><br>Click <b>Apply</b> when you like it.'),
         tp3dPpResultStep('Your colored map', 'The colors are now on the map. Rotate the view to see them from all sides.')
     ];
 }
@@ -295,8 +304,7 @@ function tp3dPostProcessTutorialColor() {
 function tp3dPostProcessTutorialContour() {
     return [
         tp3dPpIntroStep('Add contour lines',
-            'Contour lines connect points of equal height, like on a hiking map. They are cut into the terrain ' +
-            'and become their own part, ready for a second color.'),
+            'Cut contour lines into the Terrain'),
         tp3dPpOpenStep('contour_lines', 'Open Contour Lines', 'Click <b>Contour Lines</b>.'),
         tp3dPpApplyStep('contour_lines', 'Set the lines',
             '<ul class="tp3d-tut-list">' +
@@ -315,17 +323,35 @@ function tp3dPostProcessTutorialContour() {
 function tp3dPostProcessTutorialNature() {
     return [
         tp3dPpIntroStep('Trees and snow',
-            'Plant miniature trees on the forest and let snow settle on the mountain.'),
+            'Plant trees on the forest and let snow settle on the peaks.'),
         tp3dPpOpenStep('trees', 'Open Trees',
             '<b>Trees</b> spreads small 3D trees over the forest (the dark green area), at their real size for ' +
             'the map\'s scale. Click it.'),
-        tp3dPpApplyStep('trees', 'Plant the trees',
+        tp3dPpSettingsStep('Plant the trees',
+            'Forest Texture gets populated with Trees, but you can manually Add trees by clicking on the Map.' +
             '<ul class="tp3d-tut-list">' +
             '<li><b>Shape:</b> pine, round or mixed trees</li>' +
             '<li><b>Crown width</b> and <b>Spacing:</b> in real meters</li>' +
-            '<li><b>Seed:</b> shuffles where each tree stands</li></ul>' +
-            'In the 3D view, click open ground to <b>add a tree</b> by hand, or click a tree to leave it out.' +
-            '<br><br>Click <b>Apply Trees</b> to plant them.', true),
+            '<li><b>Seed:</b> shuffles where each tree stands</li></ul>'),
+        (function() {
+            var before = 0;
+            function added() {
+                return typeof window.tp3dPpTreesAddedCount === 'function' ? window.tp3dPpTreesAddedCount() : 0;
+            }
+            return {
+                target: ['#viewport', '#toolPanel'],
+                placement: 'left',
+                title: 'Add a tree by hand',
+                text: 'Click on <b>open ground</b> in the 3D view, outside the forest, to place a tree there.' +
+                      '<br><br>Clicking a tree switches it off.',
+                onEnter: function() { before = added(); },
+                waitFor: tp3dTutorial.waitUntil(function() { return added() > before; }),
+                waitText: 'Click on the map',
+                skippable: true
+            };
+        })(),
+        tp3dPpApplyStep('trees', 'Apply the trees',
+            'Click <b>Apply Trees</b> to plant them.', true),
         tp3dPpOpenStep('snow', 'Open Procedural Snow',
             '<b>Procedural Snow</b> paints snow where it would settle in nature: higher up, on gentler ground ' +
             'and in hollows. Click it.'),
@@ -334,58 +360,116 @@ function tp3dPostProcessTutorialNature() {
             '<li><b>Coverage:</b> how much of the possible ground gets snow</li>' +
             '<li><b>Snow threshold:</b> where snow starts. A blue plane in the 3D view shows the height while you ' +
             'change it</li>' +
-            '<li><b>Patchiness</b> and <b>Patch size:</b> one even blanket or broken patches</li></ul>' +
-            'Hover over a setting for more details. Click <b>Apply Snow</b>.', true),
+            '<li><b>Threshold softness:</b> a hard snow line, or snow that fades in gradually</li>' +
+            '<li><b>Max slope:</b> snow never lies on ground steeper than this</li>' +
+            '<li><b>Patchiness</b> and <b>Patch size:</b> one even blanket or broken patches</li>' +
+            '<li><b>Seed:</b> shuffles the patches, keeping the same settings</li></ul>' +
+            'Click <b>Apply Snow</b>.', true),
         tp3dPpResultStep('Your nature map', 'Rotate and zoom in to see the trees and the snow.')
     ];
 }
 
-// ---- "Backplate, magnets and dovetails" ----
+// ---- "Backplate" ----
 
 function tp3dPpBackplateOpen() { return tp3dPpToolOpen('backplate'); }
 
-function tp3dPostProcessTutorialHardware() {
+function tp3dPpBackplateBox() {
+    var modal = document.getElementById('backplateModal');
+    return modal ? modal.querySelector('.tp3d-modal-box') : null;
+}
+
+// One step inside the Backplate popup, done once *done(state)* is true for
+// shape_extras.js's tp3dBackplateTextState(). *onEnter* runs as it starts;
+// *extraTarget*: another element to keep usable (the icon picker).
+function tp3dPpBackplateStep(title, text, done, waitText, onEnter, extraTarget) {
+    return {
+        // A list may hold elements and selectors, not functions: resolve here.
+        target: function() { return extraTarget ? [tp3dPpBackplateBox(), extraTarget] : tp3dPpBackplateBox(); },
+        placement: 'right',
+        title: title,
+        text: text,
+        onEnter: onEnter || undefined,
+        waitFor: tp3dTutorial.waitUntil(function() {
+            return typeof tp3dBackplateTextState === 'function' && done(tp3dBackplateTextState());
+        }),
+        waitText: waitText,
+        skippable: true
+    };
+}
+
+function tp3dPostProcessTutorialBackplate() {
     return [
-        tp3dPpIntroStep('Backplate and underside',
-            'Add a plate under your map, magnet holes to hang it on a fridge or board, and dovetails to join ' +
-            'map tiles.'),
-        tp3dPpOpenStep('backplate', 'Open Backplate',
-            'A <b>backplate</b> is a plate or shell under the map, optionally with text around it. Click ' +
-            '<b>Backplate</b>.'),
+        tp3dPpIntroStep('Backplate',
+            'Add a plate or shell under your map, with text around it if you like.'),
+        tp3dPpOpenStep('backplate', 'Open Backplate', 'Click <b>Backplate</b>.'),
+        tp3dPpBackplateStep('Choose a plate',
+            'Under <b>Plate / Shell</b>, pick <b>Solid Plate</b>. The top and side views show what you get.',
+            function(s) { return s.plate === 'SOLID_PLATE'; }, 'Pick Solid Plate'),
+        tp3dPpBackplateStep('Choose a text layout',
+            'Under <b>Text Layout</b>, pick <b>Outer Edge</b> (text on the plate around the map) or ' +
+            '<b>Front Face</b> (text on the plate\'s front side).',
+            function(s) { return s.layout !== 'NONE'; }, 'Pick a text layout',
+            // Starts with no layout and empty text fields, so the user picks
+            // one and fills in blank inputs.
+            function() { if (typeof tp3dResetBackplateText === 'function') tp3dResetBackplateText('NONE'); }),
+        tp3dPpBackplateStep('Write your text',
+            'Type into the <b>Title</b> field. The other fields follow counter-clockwise around the map.' +
+            '<br><br>Codes like <b>{name}</b>, <b>{length}</b> or <b>{elevation}</b> are filled in with your ' +
+            'track\'s data. The top view shows where each text goes.',
+            function(s) { return s.text; }, 'Type some text'),
+        tp3dPpBackplateStep('Add an icon',
+            'Click the <b>icon button</b> in front of a text field. Pick one of the icons at the top, or search ' +
+            'more than 7000 icons by name (bike, mountain, flag…).',
+            function(s) { return s.icon; }, 'Pick an icon', null, '#tp3dIconPicker .tp3d-modal-box'),
         {
-            target: function() {
-                var modal = document.getElementById('backplateModal');
-                return modal ? modal.querySelector('.tp3d-modal-box') : null;
-            },
+            target: tp3dPpBackplateBox,
             placement: 'right',
-            title: 'Choose a backplate',
-            text: 'Under <b>Plate / Shell</b> on the left, pick <b>Solid Plate</b>. The top and side views show ' +
-                  'what you get. <b>Text Layout</b> on the right adds text around the map.<br><br>' +
-                  'Then click <b>Apply Backplate</b>.',
+            title: 'Apply the backplate',
+            text: 'Change the <b>Font</b> and <b>Text Size</b> if you like, then click <b>Apply Backplate</b>.',
             // Apply closes the popup, and so does Close / ✕.
             waitFor: tp3dTutorial.waitUntil(function() { return !tp3dPpBackplateOpen(); }),
             waitText: 'Click Apply Backplate',
             skippable: true,
             skipIf: function() { return !tp3dPpBackplateOpen(); }
         },
-        tp3dPpOpenStep('magnets', 'Open Magnet Holes',
-            '<b>Magnet Holes</b> cuts round pockets into the underside, for magnets. Click it.'),
+        tp3dPpResultStep('Your backplate', 'Rotate the view to see the plate from all sides.<br><br>' +
+            'On a map made of several tiles with a Solid Plate, a <b>Backplate Text</b> tool shows up below ' +
+            'Backplate, for text on the plate\'s outer border.')
+    ];
+}
+
+// ---- "Magnet holes" ----
+
+function tp3dPostProcessTutorialMagnets() {
+    return [
+        tp3dPpIntroStep('Magnet holes',
+            'Cut pockets for magnets into the underside, to hang your map on a fridge or board.'),
+        tp3dPpOpenStep('magnets', 'Open Magnet Holes', 'Click <b>Magnet Holes</b>.'),
         tp3dPpApplyStep('magnets', 'Place the magnet holes',
-            'Set the <b>Diameter</b> and <b>Depth</b> to your magnets, with a little extra room.<br><br>' +
-            'The red discs show where the holes go: <b>drag the 3D view</b> to look at the underside.<br><br>' +
-            'Click <b>Apply Magnet Holes</b>.', true),
-        tp3dPpOpenStep('dovetails', 'Open Dovetail Connections',
-            '<b>Dovetails</b> cut recesses into the bottom edges, so neighboring tiles can be joined with a ' +
-            'connector piece. Click it.'),
+            'Set <b>Diameter</b> and <b>Depth</b> to your magnets, with a little extra room. <b>Count per map</b> ' +
+            'and <b>Edge margin</b> set how many holes there are and how far from the edge.<br><br>' +
+            'The red discs show where the holes go. Click <b>Bottom</b> (top left) to look at the ' +
+            'underside.<br><br>Click <b>Apply Magnet Holes</b>.', ['#viewTools']),
+        tp3dPpResultStep('Your magnet holes', 'Look at the underside to see the holes. Glue the magnets in ' +
+            'after printing.')
+    ];
+}
+
+// ---- "Dovetail connections" ----
+
+function tp3dPostProcessTutorialDovetails() {
+    return [
+        tp3dPpIntroStep('Dovetail connections',
+            'Cut dovetail recesses into the bottom edges, to join map tiles with a connector piece.'),
+        tp3dPpOpenStep('dovetails', 'Open Dovetail Connections', 'Click <b>Dovetail Connections</b>.'),
         tp3dPpApplyStep('dovetails', 'Choose the sides',
             'Click the <b>balls</b> on the map\'s edges in the 3D view to choose which sides get a dovetail: ' +
             'orange = cut, grey = skip. Or click <b>All sides</b>.<br><br>' +
             'On a map made of tiles, <b>Between tiles</b> picks only the edges where two tiles meet.<br><br>' +
             'Click <b>Apply Dovetails</b>.', true),
-        tp3dPpResultStep('Check the underside', 'Turn the map over in the 3D view to see the plate, the magnet ' +
-            'holes and the dovetails.<br><br>' +
-            'On a map made of several tiles with a Solid Plate, a <b>Backplate Text</b> tool shows up below ' +
-            'Backplate, for text on the plate\'s outer border.')
+        tp3dPpResultStep('Your dovetails', 'Click <b>Bottom</b> (top left) to see the recesses on the ' +
+            'underside.<br><br>One <b>connector</b> per cut side now lies beside the map. Print them ' +
+            'with it to join it to another map.')
     ];
 }
 
@@ -407,7 +491,7 @@ function tp3dPpSvgChosen() {
 function tp3dPostProcessTutorialPlace() {
     return [
         tp3dPpIntroStep('Text, SVG and Pins',
-            'Put words, your own shapes and small pins on the map, on top or underneath.'),
+            'Put text, your own shapes and pins on the map.'),
         tp3dPpOpenStep('text', 'Open Text',
             '<b>Text</b> puts words on your map, like the name of a peak or the date of your tour. Click it.'),
         tp3dPpSettingsStep('Write your text',
@@ -461,7 +545,7 @@ function tp3dPpHeightmapReady() {
 function tp3dPostProcessTutorialUnderside() {
     return [
         tp3dPpIntroStep('Bottom Mark and 2D Heightmap',
-            'Write the map\'s name onto its underside, and add the elevation profile of your track there.'),
+            'Put the map\'s name and your track\'s elevation profile on its underside.'),
         tp3dPpOpenStep('bottom_mark', 'Open Bottom Mark',
             '<b>Bottom Mark</b> writes each map\'s name onto its underside. Handy for telling tiles apart. ' +
             'Click it.'),
@@ -513,71 +597,6 @@ function tp3dPostProcessTutorialUnderside() {
     ];
 }
 
-// ---- "Export for printing" ----
-
-function tp3dPpExportTarget() {
-    var btn = document.getElementById('exportBtn');
-    if (btn && btn.offsetParent) return btn;
-    return document.querySelector('#exportDock .export-folder-pick');
-}
-
-// Works on the map that is open -- nothing is applied, and nothing is
-// exported unless the user clicks Export themselves.
-function tp3dPostProcessTutorialExport() {
-    return [
-        {
-            target: '#exportDock',
-            placement: 'left',
-            title: 'Export for printing',
-            text: 'When your map is finished, export it as files for your slicer.<br><br>' +
-                  'This tutorial uses the map that is open right now. Nothing is exported until you click ' +
-                  '<b>Export</b> yourself.<br><br>' +
-                  'You can exit this tutorial at any time with <b>✕</b> or <b>Esc</b>.'
-        },
-        {
-            target: function() { var n = document.getElementById('exportName'); return n ? n.closest('label') : null; },
-            interactive: true,
-            placement: 'left',
-            title: 'File name',
-            text: 'The name of the exported file. <b>Save</b> (top right) uses it as the name in My Maps too.'
-        },
-        {
-            target: '#profileRow',
-            interactive: true,
-            placement: 'left',
-            title: 'Print profile',
-            text: 'A colored map is exported as a <b>3MF</b> file, which keeps the colors.<br><br>' +
-                  'Pick a <b>print profile</b> to put your printer, filament and print settings into the file, so ' +
-                  'your slicer opens it ready to print. <b>✎</b> manages the profiles.',
-            skipIf: function() { var r = document.getElementById('profileRow'); return !r || r.hidden; }
-        },
-        {
-            target: '#exportFolderSlot',
-            placement: 'left',
-            title: 'Export folder',
-            text: 'Where the files go. Until you chose a folder, this shows <b>Select Export Folder</b>.<br><br>' +
-                  'Once one is set, <b>Edit</b> picks another folder and <b>Open</b> shows it on your computer.'
-        },
-        {
-            target: '.export-auto',
-            interactive: true,
-            placement: 'left',
-            title: 'Auto-export',
-            text: 'On: every map you generate is exported right away, without coming here.'
-        },
-        {
-            target: tp3dPpExportTarget,
-            placement: 'left',
-            title: 'Export',
-            text: '<b>Export</b> writes the map and all its parts into the export folder.<ul class="tp3d-tut-list">' +
-                  '<li><b>Colored map:</b> one 3MF file with every color. Without the free 3MF add-on, you\'re ' +
-                  'offered to install it first</li>' +
-                  '<li><b>One-color map:</b> you choose STL or OBJ</li></ul>' +
-                  'Then open the file in your slicer and print.'
-        }
-    ];
-}
-
 window.TP3D_POST_PROCESS_TUTORIAL_MENU = {
     button: '#tutorialBtn',
     title: 'Post-processing Tutorials',
@@ -597,8 +616,8 @@ window.TP3D_POST_PROCESS_TUTORIAL_MENU = {
         },
         {
             id: 'post-process-color',
-            title: 'Recolor and Color by Height',
-            description: 'Change the palette and color the terrain by its height.',
+            title: 'Color by Height',
+            description: 'Color the terrain by its height.',
             prepare: tp3dPostProcessPrepareSample,
             steps: tp3dPostProcessTutorialColor
         },
@@ -617,11 +636,25 @@ window.TP3D_POST_PROCESS_TUTORIAL_MENU = {
             steps: tp3dPostProcessTutorialNature
         },
         {
-            id: 'post-process-hardware',
-            title: 'Backplate, magnets and dovetails',
-            description: 'Add a plate under the map, magnet holes and dovetail connections.',
+            id: 'post-process-backplate',
+            title: 'Backplate',
+            description: 'Add a plate or shell under the map, with text around it.',
             prepare: tp3dPostProcessPrepareSample,
-            steps: tp3dPostProcessTutorialHardware
+            steps: tp3dPostProcessTutorialBackplate
+        },
+        {
+            id: 'post-process-magnets',
+            title: 'Magnet holes',
+            description: 'Cut pockets for magnets into the underside.',
+            prepare: tp3dPostProcessPrepareSample,
+            steps: tp3dPostProcessTutorialMagnets
+        },
+        {
+            id: 'post-process-dovetails',
+            title: 'Dovetail connections',
+            description: 'Cut recesses into the edges to join map tiles.',
+            prepare: tp3dPostProcessPrepareSample,
+            steps: tp3dPostProcessTutorialDovetails
         },
         {
             id: 'post-process-place',
@@ -636,13 +669,6 @@ window.TP3D_POST_PROCESS_TUTORIAL_MENU = {
             description: 'Write the map\'s name and your track\'s elevation profile on the underside.',
             prepare: tp3dPostProcessPrepareSample,
             steps: tp3dPostProcessTutorialUnderside
-        },
-        {
-            id: 'post-process-export',
-            title: 'Export for printing',
-            description: 'File name, print profile, export folder and the Export button.',
-            prepare: tp3dPpCloseAll,
-            steps: tp3dPostProcessTutorialExport
         }
     ]
 };

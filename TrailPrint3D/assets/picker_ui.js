@@ -1004,10 +1004,12 @@ var TP3D_GENERATOR_ICONS = (function() {
     // whose map is in Blender goes to it in Post-processing ("Model"), and
     // Post-processing goes back to the map's generator with the settings it
     // was made with ("Configuration" -- the page's own window.tp3dModeSwitch).
+    // A generator page shows it even before it made a map: "Model" then
+    // opens Post-processing on what's selected, or empty (load from My Maps).
     function buildModeSwitch(heading, menu) {
         var onModel = menu.current === 'post_process_generator';
         var page = window.tp3dModeSwitch || {};
-        if (onModel ? !page.available : !menu.hasModel) return;
+        if (onModel && !page.available) return;
         var wrap = document.createElement('div');
         wrap.className = 'tp3d-mode-switch';
         wrap.setAttribute('role', 'group');
@@ -1035,7 +1037,8 @@ var TP3D_GENERATOR_ICONS = (function() {
             segment('Configuration', !onModel, 'The generator settings this map was made with', function(done) {
                 if (typeof page.toConfiguration === 'function') page.toConfiguration(done); else done();
             }),
-            segment('Model', onModel, 'This map in Post-processing', function(done) {
+            segment('Model', onModel, onModel || menu.hasModel ? 'This map in Post-processing'
+                : 'Open Post-processing (no map from this generator yet)', function(done) {
                 switchTo('post_process_generator', done, menu.current);
             })
         );

@@ -162,8 +162,6 @@ __COMMON_CSS__
         .ch-dot { width: 11px; height: 11px; border-radius: 50%; box-shadow: 0 0 0 1px rgba(0,0,0,0.6); flex-shrink: 0; }
         .ch-link { padding: 0; background: none; border: none; color: var(--focus); cursor: pointer; font: inherit; font-size: 11.5px; }
         .ch-link:hover { text-decoration: underline; }
-        .ch-mode-fixed { font-size: 12px; color: var(--text-muted); line-height: 1.45; }
-        .ch-mode-fixed b { color: var(--text-primary); font-weight: 600; }
         /* Color palette row + its edit panel (above the tool cards). */
         .palette-row { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-secondary); margin-bottom: 6px; }
         .palette-row select { flex: 1; min-width: 0; }
@@ -242,6 +240,14 @@ __COMMON_CSS__
         .note.warn { color: var(--warning); }
         .note.error { color: var(--danger); }
         .note:empty { display: none; }
+        /* Trees: what the preview plants, as label / value pairs. */
+        .tr-stats { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; margin: 0; padding: 8px 10px;
+            background: var(--surface-raised); border: 1px solid var(--border); border-radius: 4px; font-size: 12px; }
+        .tr-stats[hidden] { display: none; }
+        .tr-stats dt { color: var(--text-muted); }
+        .tr-stats dd { margin: 0; color: var(--text-primary); text-align: right; font-variant-numeric: tabular-nums; }
+        .tr-stats dd small { color: var(--text-muted); font-size: 11px; }
+        .tr-hint { font-style: italic; }
         /* A read-only size summary (Pin): equal cells, small label over value. */
         .size-strip { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr);
             border: 1px solid var(--border); border-radius: 6px; background: var(--surface-field); overflow: hidden; }
@@ -364,13 +370,21 @@ __COMMON_CSS__
         #viewTools button:hover { background: var(--border); border-color: var(--accent); }
         #viewTools button[hidden] { display: none; }
         #viewTools button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
-        #hint { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 10; background: rgba(26,26,26,0.88);
+        /* Tutorials (+ Upgrade in the free version), top centre of the 3D
+           view -- styled like the 2D map pages' #map .map-tutorial-btn. */
+        .view-top-actions { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 10;
+            display: flex; gap: 8px; }
+        .view-tutorial-btn { padding: 6px 18px; background: rgba(26,26,26,0.88); border: 1px solid var(--accent); color: var(--text-primary);
+            font-size: 13px; font-weight: 600; box-shadow: 0 2px 8px rgba(0,0,0,0.35); }
+        .view-tutorial-btn:hover { background: var(--accent); border-color: var(--accent); color: #fff; }
+        /* The hint and the update notice sit below that row. */
+        #hint { position: absolute; top: 52px; left: 50%; transform: translateX(-50%); z-index: 10; background: rgba(26,26,26,0.88);
             border: 1px solid var(--accent); border-radius: 16px; padding: 6px 14px; font-size: 12px; color: var(--text-primary);
             pointer-events: none; white-space: nowrap; }
         #hint:empty { display: none; }
         /* Update notice, top centre of the 3D view (same as the sidebar's;
            picker_server.refresh_update_state). The hint moves below it. */
-        #updateBanner { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 10; display: flex;
+        #updateBanner { position: absolute; top: 52px; left: 50%; transform: translateX(-50%); z-index: 10; display: flex;
             align-items: center; gap: 10px; background: rgba(26,26,26,0.94); border: 1px solid var(--accent); border-radius: 8px;
             padding: 6px 8px 6px 14px; font-size: 12.5px; color: var(--text-primary); white-space: nowrap;
             box-shadow: 0 4px 18px rgba(0,0,0,0.45); }
@@ -384,7 +398,7 @@ __COMMON_CSS__
         #updateClose { width: 24px; height: 24px; padding: 0; background: none; border: 1px solid transparent; border-radius: 4px;
             color: var(--text-secondary); cursor: pointer; font-size: 16px; line-height: 1; }
         #updateClose:hover { border-color: var(--accent); color: var(--text-primary); }
-        body:has(#updateBanner:not([hidden])) #hint { top: 52px; }
+        body:has(#updateBanner:not([hidden])) #hint { top: 94px; }
         #dimsLabel { position: absolute; bottom: 10px; left: 10px; z-index: 10; background: rgba(26,26,26,0.85);
             border: 1px solid var(--border); border-radius: 4px; padding: 6px 10px; font-size: 12px; color: var(--text-secondary);
             font-variant-numeric: tabular-nums; pointer-events: none; }
@@ -443,7 +457,7 @@ __COMMON_CSS__
     <a class="skip-link" href="#viewportColumn">Skip to workspace</a>
     <div id="sidebar" role="complementary" aria-label="Post-processing tools">
         <div class="sidebar-heading"><a class="brand-link" href="https://trailprint3d.com" target="_blank" rel="noopener" title="Open trailprint3d.com">TrailPrint3D</a>
-            <button type="button" id="tutorialBtn" class="tutorial-btn map-tutorial-btn" title="Interactive step-by-step tutorials">Tutorials</button><br>
+<br>
             <span class="sidebar-subtitle">Post-processing</span></div>
 
         <div id="targetSummary" class="target-summary">Loading the map…</div>
@@ -515,10 +529,9 @@ __COMMON_CSS__
                                 <input type="number" id="ch_ownScale" min="0" max="5" step="0.01" value="0.5" aria-label="Own scale"></div>
                         </div>
                     </div>
-                    <div class="note" id="ch_noiseNote"></div>
 
-                    <div class="ch-heading"><span>Print as</span></div>
-                    <div class="ch-mode-fixed" id="ch_modeFixed" hidden><b>Paint</b> · Single / Multi Extruder need an uncolored map</div>
+                    <!-- Only on uncolored maps: an already colored one can only be painted. -->
+                    <div class="ch-heading" id="ch_modeHeading"><span>Print as</span></div>
                     <div class="seg" id="ch_mode">
                         <button type="button" class="element-mode-btn active" data-mode="paint" title="Recolors the faces above the threshold">Paint</button>
                         <button type="button" class="element-mode-btn" data-mode="SEM" title="Builds the colored part as its own piece with a tolerance gap (Single Extruder)">Single Extr.</button>
@@ -564,7 +577,6 @@ __COMMON_CSS__
                     <span class="tool-title">Trees</span><span class="tool-badge" id="badge_trees"></span>
                 </button>
                 <div class="tool-body">
-                    <p class="tool-intro">Spreads miniature trees evenly over the forest, at their real size for the map's scale, printed in the forest color. Click open ground in the preview to add a tree by hand, or a tree to switch it off — on maps without forest, that's how trees go on, and on a map that already has trees it adds more. Only for maps at 1:50,000 or closer — on anything smaller they'd be too tiny to print. On smaller-scale maps, widen the crowns so the trees are thick enough to print.</p>
                     <div class="field-row"><span>Shape</span>
                         <div class="seg" id="tr_shape">
                             <button type="button" class="element-mode-btn" data-shape="pine" title="Conifers: pointed cones">Pine</button>
@@ -583,9 +595,13 @@ __COMMON_CSS__
                     <div class="field-row" title="Another seed shuffles where each tree stands, its size and shape. Drag left/right to change it (Shift: slower), or click to type.">
                         <label for="tr_seed">Seed</label>
                         <input type="number" id="tr_seed" min="0" max="9999" step="1" value="0" aria-label="Random seed"></div>
-                    <ul class="map-list" id="tr_list"></ul>
+                    <!-- What the preview plants: scale, tree size, spacing, count
+                         (updateTreeStats), then warnings, the per-map list only
+                         when it says more than "will get trees", and the hint. -->
+                    <dl class="tr-stats" id="tr_stats" hidden></dl>
                     <div class="note" id="tr_info"></div>
-                    <div class="note" id="tr_count"></div>
+                    <ul class="map-list" id="tr_list"></ul>
+                    <div class="note tr-hint" id="tr_hint">Click a tree to switch it off, or open ground to add one.</div>
                     <div class="btn-row"><button type="button" class="small-btn" id="tr_allOn" hidden>Switch every tree back on</button>
                         <button type="button" class="small-btn" id="tr_noneAdded" hidden>Remove the trees placed by hand</button></div>
                     <button type="button" class="apply-btn" data-apply="trees">Apply Trees</button>
@@ -799,6 +815,12 @@ __COMMON_CSS__
 
     <div id="viewportColumn" role="main" tabindex="-1" aria-label="3D view">
         <div id="viewport"></div>
+        <!-- Top centre of the 3D view, like the 2D map's .map-top-actions on
+             the other generators. Upgrade is removed again in Premium (below). -->
+        <div class="view-top-actions">
+            <button type="button" id="tutorialBtn" class="tutorial-btn view-tutorial-btn" title="Interactive step-by-step tutorials">Tutorials</button>
+            <button type="button" id="upgradeBtn" class="upgrade-btn" data-upgrade-panel title="Compare Free and Premium">★ Upgrade</button>
+        </div>
         <!-- The open tool's settings (its .tool-body, moved here from its
              sidebar card while open). -->
         <div id="toolPanel" class="tool-panel" role="region" aria-labelledby="toolPanelTitle" hidden>
@@ -839,6 +861,7 @@ __COMMON_CSS__
             <button type="button" id="viewRotate" aria-pressed="false" title="Slowly turn the map around its center">Rotate</button>
             <button type="button" id="viewExplode" aria-pressed="false" title="Lift the parts apart to see each piece -- the lower a part starts, the lower it stays" hidden>Explode</button>
             <button type="button" id="frameToggle" title="Show or hide the puzzle frame" hidden>Hide frame</button>
+            <button type="button" id="backplateToggle" title="Show or hide the backplate. While it's hidden, Text, SVG and Bottom Mark on the underside go into the map instead of the backplate" hidden>Hide Backplate</button>
             <button type="button" id="dimToggle" title="Show or hide the map's width dimension and scale" hidden>Hide label</button>
         </div>
         <div id="hint"></div>
@@ -978,6 +1001,12 @@ __COMMON_CSS__
         __SETTINGS_STATE_JS__
         var PORT = __PORT__;
         var TP3D_SHAPE_EXTRAS_PREMIUM = !!SETTINGS_STATE.premium;
+        // This page is shared by both versions: the Upgrade button is only
+        // for the free one (removed, so picker_ui.js finds no [data-upgrade-panel]).
+        if (TP3D_SHAPE_EXTRAS_PREMIUM) {
+            var tp3dUpgradeBtn = document.getElementById('upgradeBtn');
+            if (tp3dUpgradeBtn) tp3dUpgradeBtn.remove();
+        }
         __SHAPE_EXTRAS_JS__
     </script>
     <script type="module">
@@ -1118,6 +1147,29 @@ __COMMON_CSS__
             $('frameToggle').textContent = showFrame ? 'Hide frame' : 'Show frame';
         }
         $('frameToggle').addEventListener('click', function() { showFrame = !showFrame; updateFrameLook(); });
+        // The backplate (plate / shell and its text) can be hidden too: then
+        // underside Text, SVG and Bottom Mark go into the map itself instead
+        // of the backplate (plateHidden in their Apply). Nothing in Blender
+        // is hidden.
+        let showBackplate = true;
+        function updateBackplateLook() {
+            let has = false;
+            modelRoot.traverse(function(o) {
+                if (o.isMesh && o.userData.backplate) { has = true; o.visible = showBackplate; }
+            });
+            // Nothing to hide (it was removed): back to normal.
+            if (!has) showBackplate = true;
+            $('backplateToggle').hidden = !has;
+            $('backplateToggle').textContent = showBackplate ? 'Hide Backplate' : 'Show Backplate';
+            $('backplateToggle').setAttribute('aria-pressed', showBackplate ? 'false' : 'true');
+        }
+        function backplateHidden() { return !showBackplate; }
+        $('backplateToggle').addEventListener('click', function() {
+            showBackplate = !showBackplate;
+            updateBackplateLook();
+            updatePlacementPreview();
+            refreshPreviews();
+        });
         function viewingBottom() { return camera.position.y < controls.target.y; }
 
         function updateGrid(box) {
@@ -1489,6 +1541,7 @@ __COMMON_CSS__
                     modelRoot.add(gltf.scene);
                     updateTileLook();
                     updateFrameLook();
+                    updateBackplateLook();
                     updateExplodeLayout();
                     const box = modelBox();   // parts still together here
                     const empty = box.isEmpty();
@@ -2330,7 +2383,8 @@ __COMMON_CSS__
                 color.type = 'color'; color.className = 'ch-swatch';
                 color.title = 'Change this color'; color.setAttribute('aria-label', 'Color');
                 color.addEventListener('input', function() {
-                    band.color = color.value; chSel = band;
+                    // picked: chosen by hand (the Color by Height tutorial waits for it).
+                    band.color = color.value; band.picked = true; chSel = band;
                     layoutRamp(); updateColorHeightUI(); saveState();
                 });
                 const pct = document.createElement('input');
@@ -2436,7 +2490,7 @@ __COMMON_CSS__
 
         function updateApplyLabel() {
             const n = chBands.length;
-            $('ch_apply').textContent = 'Apply ' + n + (n === 1 ? ' color' : ' colors');
+            $('ch_apply').textContent = !n ? 'Apply Color by Height' : 'Apply ' + n + (n === 1 ? ' color' : ' colors');
         }
 
         // Natural edge: the shared switch + sliders, and below them the
@@ -2480,6 +2534,27 @@ __COMMON_CSS__
         $('ch_ownOff').addEventListener('click', function() { if (chSel) setOwnEdge(chSel, false); });
         renderBands();
 
+        // For the Color by Height tutorial (post_process_tutorials.js): an
+        // empty panel to start from -- no colors, Paint mode, natural edge
+        // off at its defaults -- and what the user has done in it since.
+        window.tp3dPpColorHeight = {
+            reset: function() {
+                chBands = [];
+                chSel = null;
+                setSharedEdge({ noise: false, noiseAmp: 1, noiseScale: 0.5 });
+                chMode = 'paint';
+                setSeg($('ch_mode'), 'mode', chMode);
+                bandsChanged();
+            },
+            state: function() {
+                return {
+                    pins: chBands.length,
+                    picked: chBands.filter(function(b) { return b.picked; }).length,
+                    edge: chEdge.noise || chBands.some(function(b) { return b.own; }),
+                };
+            },
+        };
+
         $('ch_mode').querySelectorAll('.element-mode-btn').forEach(function(b) {
             b.addEventListener('click', function() {
                 if (b.disabled) return;
@@ -2520,12 +2595,6 @@ __COMMON_CSS__
                         hasOrigin ? m.originY : (m.bounds[1] + m.bounds[4]) / 2);
                 });
             });
-            // Textured maps in Paint mode bake with the very noise the
-            // preview draws; everything else uses Blender's own noise.
-            const anyEdge = chBands.some(function(b) { return bandEdge(b).noise; });
-            const exact = chMode === 'paint' && info.maps.length > 0 && info.maps.every(function(m) { return m.textured; });
-            $('ch_noiseNote').textContent = !anyEdge || exact ? ''
-                : 'Preview is close: Blender draws the same kind of edge here, the exact wiggles can differ.';
             // Single / Multi Extruder only where Blender says the maps can be split.
             const reasons = { SEM: null, MEM: null };
             info.maps.forEach(function(m) {
@@ -2538,10 +2607,10 @@ __COMMON_CSS__
                 if (r) b.title = r;
             });
             if (reasons[chMode]) { chMode = 'paint'; setSeg($('ch_mode'), 'mode', 'paint'); }
-            // Already colored maps can only be painted: one line instead of
-            // a switch with two greyed-out choices.
+            // Already colored maps can only be painted: no switch with two
+            // greyed-out choices, and no heading over it.
             const colored = info.maps.some(function(m) { return m.hasColors; }) && !!(reasons.SEM && reasons.MEM);
-            $('ch_modeFixed').hidden = !colored;
+            $('ch_modeHeading').style.display = colored ? 'none' : '';
             $('ch_mode').hidden = colored;
             $('ch_sem_fields').hidden = chMode !== 'SEM';
             $('ch_mem_fields').hidden = chMode !== 'MEM';
@@ -3465,6 +3534,8 @@ __COMMON_CSS__
         let trColor = {};     // map name -> the trees' print color (last preview)
         let trShown = {};     // map name -> keys of the trees the preview shows
         let trNotes = [];
+        // The Trees summary's parts (renderTreeStats).
+        let trSize = null, trCounts = null, trWarn = '', trError = '', trPlain = '';
         const TREE_OFF = new THREE.Color(0x9aa3ad);
         function treeIsOff(map, key) { return !!(trDisabled[map] && trDisabled[map].has(key)); }
         function paintTreeMesh(mesh) {
@@ -3542,23 +3613,56 @@ __COMMON_CSS__
         function addedCount() {
             return Object.keys(trAdded).reduce(function(n, map) { return n + trAdded[map].length; }, 0);
         }
+        // For the Trees tutorial's "place a tree by hand" step.
+        window.tp3dPpTreesAddedCount = addedCount;
         function updateTreeCount() {
             let total = 0, off = 0;
             Object.keys(trShown).forEach(function(map) {
                 trShown[map].forEach(function(key) { total++; if (treeIsOff(map, key)) off++; });
             });
             const added = addedCount();
-            const el = $('tr_count');
             $('tr_noneAdded').hidden = !added;
-            if (!total) { el.textContent = ''; $('tr_allOn').hidden = true; return; }
-            el.textContent = 'Preview: ' + (total - off).toLocaleString('en-US') + ' trees' +
-                (off || added ? ' (' + [off ? off.toLocaleString('en-US') + ' switched off' : '',
-                                       added ? added.toLocaleString('en-US') + ' placed by hand' : '']
-                    .filter(Boolean).join(', ') + ')' : '') +
-                '. Click a tree to switch it off or on, or open ground to add one there. Nothing changes until you press Apply.' +
-                (trNotes.length ? ' ' + trNotes.join(' ') : '');
-            el.className = 'note' + (trNotes.length ? ' warn' : '');
-            $('tr_allOn').hidden = !off;
+            $('tr_allOn').hidden = !(total && off);
+            trCounts = total ? { total: total, off: off, added: added } : null;
+            renderTreeStats();
+        }
+
+        // The panel's summary below Seed: label / value rows (updateTreesUI
+        // sets trSize / trWarn / trError, updateTreeCount trCounts), then one
+        // line for warnings -- the thin-crown one and the preview's trNotes.
+        function renderTreeStats() {
+            const dl = $('tr_stats');
+            dl.innerHTML = '';
+            const rows = [];
+            if (!trError && trSize) {
+                rows.push(['Scale', '1:' + trSize.scale]);
+                rows.push(['Tree size', trSize.w + ' mm wide · ' + trSize.h + ' mm tall']);
+                rows.push(['Spacing', trSize.spacing + ' mm']);
+            }
+            if (!trError && trCounts) {
+                const c = trCounts;
+                const extra = [c.off ? c.off.toLocaleString('en-US') + ' off' : '',
+                               c.added ? c.added.toLocaleString('en-US') + ' by hand' : ''].filter(Boolean).join(', ');
+                rows.push(['Trees', (c.total - c.off).toLocaleString('en-US'), extra]);
+            }
+            rows.forEach(function(r) {
+                const dt = document.createElement('dt');
+                dt.textContent = r[0];
+                const dd = document.createElement('dd');
+                dd.textContent = r[1];
+                if (r[2]) {
+                    const small = document.createElement('small');
+                    small.textContent = ' (' + r[2] + ')';
+                    dd.appendChild(small);
+                }
+                dl.append(dt, dd);
+            });
+            dl.hidden = !rows.length;
+            const note = $('tr_info');
+            const warns = trError ? [] : [trWarn].concat(trNotes).filter(Boolean);
+            note.textContent = trError || (warns.length ? warns.join(' ') : trPlain);
+            note.className = 'note' + (trError ? ' error' : warns.length ? ' warn' : '');
+            $('tr_hint').hidden = !!trError || !info.maps.length;
         }
         $('tr_allOn').addEventListener('click', clearTreeChoices);
         $('tr_noneAdded').addEventListener('click', function() { trAdded = {}; updateTreesUI(); requestTreePreview(); });
@@ -3566,17 +3670,16 @@ __COMMON_CSS__
         function updateTreesUI() {
             const list = $('tr_list');
             list.innerHTML = '';
-            const el = $('tr_info');
+            trSize = null; trWarn = ''; trError = ''; trPlain = '';
             // A map too big for trees (they'd be too small to see): one red
             // note for the whole map, not a line per tile.
             const tooBig = info.maps.find(function(m) { return m.treesTooSmall && tileEnabled(m.name); });
             if (tooBig) {
-                el.textContent = 'This map is too big for trees. ' + (tooBig.treesReason || '');
-                el.className = 'note error';
+                trError = 'This map is too big for trees. ' + (tooBig.treesReason || '');
+                renderTreeStats();
                 document.querySelector('[data-apply="trees"]').disabled = true;
                 return;
             }
-            el.className = 'note';
             const size = num('tr_size', 8);
             let todo = 0, thin = false;
             const ratios = [];
@@ -3613,22 +3716,26 @@ __COMMON_CSS__
                     ratios.push(m.groundMmPerMeter);
                 }
                 li.append(a, b);
-                list.appendChild(li);
+                // One map that just gets trees: the summary above says it all.
+                if (info.maps.length > 1 || !/^(will get trees|may be too thin)$/.test(b.textContent)) {
+                    list.appendChild(li);
+                }
             });
             if (ratios.length) {
                 const mmpm = Math.min.apply(null, ratios);
                 const w = size * mmpm;
                 const heights = trShape === 'mixed' ? [TREE_HEIGHT.round, TREE_HEIGHT.pine] : [TREE_HEIGHT[trShape]];
-                const h = heights.map(function(f) { return fmtMm(f * w); }).join('–');
-                el.textContent = (thin ? 'Trees may be too thin for printing. ' : '') +
-                    'Scale 1:' + (Math.round(1000 / mmpm / 10) * 10).toLocaleString('en-US') +
-                    ' — each tree prints about ' + fmtMm(w) + ' mm wide and ' + h + ' mm tall, ' +
-                    fmtMm(num('tr_spacing', 12) * mmpm) + ' mm apart.';
-                el.className = 'note' + (thin ? ' warn' : '');
-            } else {
-                el.textContent = info.maps.length ? 'Nothing to plant on.' : '';
-                el.className = 'note';
+                trSize = {
+                    scale: (Math.round(1000 / mmpm / 10) * 10).toLocaleString('en-US'),
+                    w: fmtMm(w),
+                    h: heights.map(function(f) { return fmtMm(f * w); }).join('–'),
+                    spacing: fmtMm(num('tr_spacing', 12) * mmpm),
+                };
+                if (thin) trWarn = 'Trees may be too thin to print. Widen the crowns.';
+            } else if (info.maps.length) {
+                trPlain = 'Nothing to plant on.';
             }
+            renderTreeStats();
             document.querySelector('[data-apply="trees"]').disabled = !todo;
         }
 
@@ -3890,7 +3997,11 @@ __COMMON_CSS__
             const pl = placements[key];
             const m = mapByName(pl.map);
             if (!m) return 0;
-            return pl.bottom ? m.bottomZ - 0.25 : m.bounds[5] + 0.3;
+            if (!pl.bottom) return m.bounds[5] + 0.3;
+            // The 2D Heightmap always goes into the map itself; Text / SVG
+            // into the backplate unless it's hidden.
+            const own = key === 'hm' || backplateHidden();
+            return (own && m.mapBottomZ != null ? m.mapBottomZ : m.bottomZ) - 0.25;
         }
 
         function clearPlacement() {
@@ -4270,7 +4381,7 @@ __COMMON_CSS__
         // ══ Apply / Undo / Done ═══════════════════════════════════════════
         function placementParams(key) {
             const pl = placements[key];
-            return { map: pl.map, x: pl.x, y: pl.y, rotation: pl.rotation, bottom: pl.bottom, operation: pl.op, color: hexToRgb01(pl.color) };
+            return { map: pl.map, x: pl.x, y: pl.y, rotation: pl.rotation, bottom: pl.bottom, operation: pl.op, color: hexToRgb01(pl.color), plateHidden: backplateHidden() };
         }
 
         const APPLY_PARAMS = {
@@ -4284,7 +4395,7 @@ __COMMON_CSS__
                 Object.keys(dovetailSides).forEach(function(k) { sides[k] = Array.from(dovetailSides[k]); });
                 return { sides: sides };
             },
-            bottom_mark: function() { return { cutout: $('bm_cutout').checked }; },
+            bottom_mark: function() { return { cutout: $('bm_cutout').checked, plateHidden: backplateHidden() }; },
             backplate_text: backplateTextParams,
             backplate: function() { return tp3dBackplateParams(); },
             snow: function() { return snowParams(); },
@@ -4307,6 +4418,8 @@ __COMMON_CSS__
         };
 
         function checkBeforeApply(action) {
+            // Without any band the backend would fall back to the scene's old threshold.
+            if (action === 'color_height' && !chBands.length) return 'Add a color first.';
             if (action === 'backplate' && !tp3dBackplateSummaryText()
                 && !(backplateMaps() || []).some(function(m) { return m.backplate; })) {
                 return 'Choose a plate, a shell or a text layout first.';

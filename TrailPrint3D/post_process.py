@@ -1183,6 +1183,18 @@ def backplate_parts(map_obj, companions):
             and tile_of(o, [map_obj], companions) == map_obj.name]
 
 
+def underside_target(map_obj, companions, plate_hidden=False):
+    """What an underside Text / SVG / Bottom Mark of *map_obj* goes into:
+    its backplate's plate or shell (whose floor the map sits on) -- the
+    underside the print stands on -- unless the page hides the backplate
+    (*plate_hidden*), then the map's own."""
+    if not plate_hidden:
+        for part in backplate_parts(map_obj, companions):
+            if _is_base_part(part):
+                return part
+    return map_obj
+
+
 def _backplate_lift(map_obj, parts):
     """How far the backplate raised the map: recorded by the Backplate tool,
     else (built during generation) what that plate / shell raises a map by
@@ -1643,6 +1655,9 @@ def map_info(context, map_obj, companions, index):
         "shape": shape,
         "bounds": [minx, miny, minz, maxx, maxy, maxz],
         "bottomZ": min(minz, bminz),
+        # The map's own underside, above its backplate's -- where an
+        # underside placement goes while the page hides the backplate.
+        "mapBottomZ": minz,
         "originZ": offset,
         # The page's Color by Height noise preview works in the map's local
         # X/Y, like the texture bake (utils/texture._value_noise_field).
@@ -1801,6 +1816,98 @@ def is_multicolor(objects) -> bool:
 # ── Session ──────────────────────────────────────────────────────────────
 
 
+def _tutorial_value_noise(x, y):
+    """Smooth value noise in [0, 1]: a fixed hash per lattice point, so the
+    tutorial map looks the same every time."""
+
+    def lattice(ix, iy):
+        value = math.sin(ix * 127.1 + iy * 311.7) * 43758.5453
+        return value - math.floor(value)
+
+    x0, y0 = math.floor(x), math.floor(y)
+    fx, fy = x - x0, y - y0
+    sx, sy = fx * fx * (3.0 - 2.0 * fx), fy * fy * (3.0 - 2.0 * fy)
+    top = lattice(x0, y0) + (lattice(x0 + 1, y0) - lattice(x0, y0)) * sx
+    bottom = lattice(x0, y0 + 1) + (lattice(x0 + 1, y0 + 1) - lattice(x0, y0 + 1)) * sx
+    return top + (bottom - top) * sy
+
+
+def _tutorial_fbm(x, y, octaves, ridged=False):
+    """Fractal noise in about [0, 1]; *ridged* folds every octave into sharp
+    crests, like rocky mountain ridges."""
+    total, amplitude, norm = 0.0, 1.0, 0.0
+    for octave in range(octaves):
+        n = _tutorial_value_noise(x + octave * 17.3, y - octave * 9.1)
+        if ridged:
+            n = (1.0 - abs(2.0 * n - 1.0)) ** 2
+        total += amplitude * n
+        norm += amplitude
+        amplitude *= 0.5
+        x, y = x * 2.03, y * 2.03
+    return total / norm
+
+
+# The tutorial map's lake (north-east basin): centre and mean radius (mm).
+_TUTORIAL_LAKE = (28.0, 28.0, 9.0)
+
+
+def _tutorial_lake_depth(x, y):
+    """How far (x, y) lies inside the tutorial lake's wavy shoreline (mm;
+    negative outside)."""
+    cx, cy, radius = _TUTORIAL_LAKE
+    angle = math.atan2(y - cy, x - cx)
+    shoreline = radius + 1.6 * math.sin(3.0 * angle + 0.7) + 1.0 * math.sin(5.0 * angle - 1.3)
+    return shoreline - math.hypot(x - cx, y - cy)
+
+
+def _tutorial_terrain_height(x, y, base_z):
+    """Height (mm) of the tutorial's sample map at (x, y), map spanning
+    -40..40 mm: a range of six peaks joined by ridges, rocky noise that
+    grows with height, rolling foothills in the south-west (the forest) and
+    a basin with a flat-floored lake in the north-east."""
+
+    def bump(cx, cy, radius):
+        return math.exp(-((x - cx) ** 2 + (y - cy) ** 2) / radius ** 2)
+
+    def ridge(a, b, width):
+        # Distance to the segment a-b, as a bump along its whole length.
+        (ax, ay), (bx, by) = a, b
+        dx, dy = bx - ax, by - ay
+        t = max(0.0, min(1.0, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy)))
+        return math.exp(-((x - ax - t * dx) ** 2 + (y - ay - t * dy) ** 2) / width ** 2)
+
+    main, south, west, east, foothill, north = (
+        (-4.0, 6.0), (14.0, -14.0), (-24.0, 24.0), (24.0, 4.0), (-14.0, -24.0), (4.0, 27.0))
+    shapes = (
+        16.0 * bump(*main, 8.5),
+        13.0 * bump(*south, 7.5),
+        11.0 * bump(*west, 7.0),
+        10.0 * bump(*east, 6.5),
+        6.0 * bump(*foothill, 8.0),
+        9.0 * bump(*north, 6.5),
+        8.0 * ridge(main, south, 4.5),
+        7.0 * ridge(main, west, 4.0),
+        6.0 * ridge(main, north, 4.0),
+        6.0 * ridge(south, east, 4.0),
+    )
+    # Mostly the highest shape: ridges meeting at a summit don't stack up
+    # into a needle.
+    highest = max(shapes)
+    mountains = highest + 0.25 * (sum(shapes) - highest)
+    hills = 3.0 * _tutorial_fbm(x / 16.0 + 3.7, y / 16.0 + 1.1, 4)
+    roughness = min(1.0, 0.25 + mountains / 9.0)
+    rock = 9.0 * (_tutorial_fbm(x / 8.0, y / 8.0, 5, ridged=True) - 0.3) * roughness
+    cx, cy, radius = _TUTORIAL_LAKE
+    basin = 8.0 * math.exp(-((x - cx) ** 2 + (y - cy) ** 2) / (radius * 1.9) ** 2)
+    z = base_z + max(0.0, mountains + hills + rock - basin)
+
+    # The lake: flat at the base inside its shoreline, the shore rising out
+    # of it over 5 mm.
+    t = max(0.0, min(1.0, 1.0 + _tutorial_lake_depth(x, y) / 5.0))
+    lake = t * t * (3.0 - 2.0 * t)
+    return z + (base_z - z) * lake
+
+
 def create_post_process_tutorial_sample(context):
     """Replace any previous demo with one real, post-processable mountain map."""
     import bmesh
@@ -1839,11 +1946,13 @@ def create_post_process_tutorial_sample(context):
     water = make_material("WATER", (0.12, 0.44, 0.76))
 
     half = 40.0
+    base_z = 3.0
     bm = bmesh.new()
-    bmesh.ops.create_grid(bm, x_segments=20, y_segments=20, size=half)
+    bmesh.ops.create_grid(bm, x_segments=72, y_segments=72, size=half)
     for vert in bm.verts:
-        r2 = (vert.co.x ** 2 + vert.co.y ** 2) / (half * 0.72) ** 2
-        vert.co.z = 3.0 + 11.0 * math.exp(-r2)
+        vert.co.z = _tutorial_terrain_height(vert.co.x, vert.co.y, base_z)
+    lowest_z = min(vert.co.z for vert in bm.verts)
+    highest_z = max(vert.co.z for vert in bm.verts)
     extruded = bmesh.ops.extrude_face_region(bm, geom=list(bm.faces))
     new_verts = [item for item in extruded["geom"] if isinstance(item, bmesh.types.BMVert)]
     for vert in new_verts:
@@ -1871,11 +1980,11 @@ def create_post_process_tutorial_sample(context):
     # Trees' default crowns to print (TREE_MIN_MM_PER_M).
     map_obj["latitude"] = 47.0
     map_obj["Horizontal Scale"] = 100.0 * math.cos(math.radians(47.0))
-    # 600 m of relief over the terrain's 3..14 mm (terrain._elevation_mm_per_meter):
-    # Contour Lines' default 100 m then comes out ~1.8 mm apart.
-    map_obj["Elevation Range (m)"] = 600.0
-    map_obj["lowestZ"] = 3.0
-    map_obj["highestZ"] = 14.0
+    # 600 m per 11 mm of relief (terrain._elevation_mm_per_meter): Contour
+    # Lines' default 100 m then comes out ~1.8 mm apart.
+    map_obj["Elevation Range (m)"] = round((highest_z - lowest_z) * 600.0 / 11.0)
+    map_obj["lowestZ"] = lowest_z
+    map_obj["highestZ"] = highest_z
     # The outline a generated map stores (primitives.py) -- without it the
     # Backplate tool refuses the map ("no stored outline").
     map_obj["map_polygon_wkt"] = (f"POLYGON (({-half} {-half}, {half} {-half}, "
@@ -1888,15 +1997,17 @@ def create_post_process_tutorial_sample(context):
     map_obj["TP3DTutorialSample"] = True
 
     # Painted on the map like Paint mode does (forest_source's "faces"):
-    # forest on the lower south-west slope for Trees, a lake in the low
-    # north-east corner.
+    # forest on the south-west foothills below the tree line for Trees, a
+    # lake on the flat floor of the north-east basin.
+    tree_line = lowest_z + 0.45 * (highest_z - lowest_z)
     for polygon in mesh.polygons:
         if polygon.normal.z > 0.5:
             cx = sum(mesh.vertices[index].co.x for index in polygon.vertices) / len(polygon.vertices)
             cy = sum(mesh.vertices[index].co.y for index in polygon.vertices) / len(polygon.vertices)
-            if cx > 22.0 and cy > 22.0:
+            cz = sum(mesh.vertices[index].co.z for index in polygon.vertices) / len(polygon.vertices)
+            if _tutorial_lake_depth(cx, cy) > 0.0 and cz < base_z + 0.05:
                 polygon.material_index = 2
-            elif cx < -8.0 and cy < 8.0:
+            elif cx < -8.0 and cy < 8.0 and cz < tree_line:
                 polygon.material_index = 1
             else:
                 polygon.material_index = 0
@@ -2249,6 +2360,8 @@ class PostProcessSession:
     def write_glb(self, context, path):
         maps, companions = self.page_objects(context)
         map_names = {m.name for m in maps}
+        # The page's Hide Backplate button hides these.
+        backplate = {p.name for m in maps for p in backplate_parts(m, companions)}
         parts = []
         for obj in maps + companions:
             owner = obj.name if obj.name in map_names else None
@@ -2262,6 +2375,7 @@ class PostProcessSession:
                 # 0 on its own -- the exploded view lifts only what is
                 # printed apart. None: not recorded.
                 "exportGroup": _export_group(obj),
+                "backplate": obj.name in backplate,
             }))
         parts.extend(_satellite_preview_parts(context, maps, bool(bpy.app.debug)))
         return write_scene_glb(path, parts, context.evaluated_depsgraph_get())
@@ -2367,8 +2481,12 @@ class PostProcessSession:
         # ... and keep them in the map's own generation collection.
         from .utils.scene import GENERATION_COLLECTION_PROP, move_to_collection
 
+        # The tutorial's sample map too: find_companions only looks in its
+        # own collection, so a part left elsewhere (Contour Lines, Backplate)
+        # wouldn't show on the page.
         home = home_collection(maps[0]) if maps else None
-        keep_together = home is not None and bool(home.get(GENERATION_COLLECTION_PROP))
+        keep_together = home is not None and (
+            bool(home.get(GENERATION_COLLECTION_PROP)) or all(m.get("TP3DTutorialSample") for m in maps))
         for obj in context.scene.objects:
             if snapshot.created.get(obj.session_uid) == obj.name:
                 if not _is_addon_object(obj):
@@ -2488,10 +2606,14 @@ class PostProcessSession:
         return "FINISHED" in result
 
     def _apply_dovetails(self, context, maps, companions, params, messages):
-        from .operators import dovetail_cutout
+        from .operators import CONNECTOR_MIN_OBJ_SIZE, add_map_connectors, dovetail_cutout
 
         sides_by_map = params.get("sides") or {}
         cut = 0
+        # (map, number of connectors) for every map that got its cut: one
+        # connector per cut edge, so the map can be joined to another one.
+        connector_owners = []
+        too_small = False
         for obj in maps:
             base = base_object(obj, companions)
             if base.get("Dovetail") or (base.get("Shape") or obj.get("Shape")) not in DOVETAIL_SHAPES:
@@ -2499,15 +2621,48 @@ class PostProcessSession:
             sides = {int(i) for i in sides_by_map.get(obj.name, [])}
             if not sides:
                 continue
+            obj_size = base.get("objSize")
+            if obj_size is None:
+                obj_size = max(base.dimensions.x, base.dimensions.y)
             _select_only(context, [base])
             if dovetail_cutout(base, sides=sides):
                 cut += 1
+                if obj_size > CONNECTOR_MIN_OBJ_SIZE:
+                    connector_owners.append((obj, len(sides)))
+                else:
+                    too_small = True
             else:
                 messages.append({"level": "WARNING", "text": _rpt(
                     "{name}: the dovetail cut failed.").format(name=base.name)})
         if not cut:
             messages.append({"level": "WARNING", "text": _rpt("No dovetail cutouts were added")})
-        return cut > 0
+            return False
+        if too_small:
+            messages.append({"level": "WARNING", "text": _rpt(
+                "Dovetail connectors only fit maps larger than 75 mm; smaller maps got none.")})
+        self._add_dovetail_connectors(context, maps, companions, connector_owners, add_map_connectors)
+        return True
+
+    @staticmethod
+    def _add_dovetail_connectors(context, maps, companions, owners, add_map_connectors):
+        """Lay the connectors for *owners* ((map, count) pairs) out in one
+        block beside the page's maps and their parts, for pieces placed edge
+        to edge (0 mm apart). Each is tied to its map by PARENT (and the
+        map's MultitileIndex, if any), so it stays on the page with it."""
+        total = sum(count for _obj, count in owners)
+        if not total:
+            return
+        beside = [o for o in (*maps, *companions) if o.type == "MESH"]
+        connectors = iter(add_map_connectors(beside, total, 0))
+        for obj, count in owners:
+            for _i in range(count):
+                connector = next(connectors, None)
+                if connector is None:
+                    return
+                connector["PARENT"] = obj
+                connector["Addon"] = const.ADDON_NAME
+                if "MultitileIndex" in obj:
+                    connector["MultitileIndex"] = obj["MultitileIndex"]
 
     def _apply_bottom_mark(self, context, maps, companions, params, messages):
         from . import operators
@@ -2521,10 +2676,12 @@ class PostProcessSession:
         if not targets:
             messages.append({"level": "WARNING", "text": _rpt("Every map already has a bottom mark.")})
             return False
+        plate_hidden = bool(params.get("plateHidden", False))
         proxy = OperatorProxy(operators.TP3D_OT_bottom_mark)
         for obj in targets:
             _select_only(context, [obj])
-            self._run(proxy, proxy._mark_tile, context, messages, obj, tp3d.bottomMarkCutout)
+            self._run(proxy, proxy._mark_tile, context, messages, obj, tp3d.bottomMarkCutout,
+                      underside_target(obj, companions, plate_hidden))
             # The operator's own filter skips maps with BottomMark set, but
             # nothing sets it -- do it here so a second Apply can't mark twice.
             obj["BottomMark"] = True
@@ -2851,6 +3008,9 @@ class PostProcessSession:
         if not targets:
             messages.append(_off_tiles_only_message())
             return False
+        if bottom:
+            hidden = bool(params.get("plateHidden", False))
+            targets = [underside_target(t, companions, hidden) for t in targets]
         pieces = [obj] + [_duplicate(obj) for _ in targets[1:]]
         for target, piece in zip(targets, pieces):
             context.scene.cursor.location = target.location.copy()
@@ -2890,6 +3050,9 @@ class PostProcessSession:
         if not targets:
             messages.append(_off_tiles_only_message())
             return False
+        if bottom:
+            hidden = bool(params.get("plateHidden", False))
+            targets = [underside_target(t, companions, hidden) for t in targets]
         pieces = [svg] + [_duplicate(svg) for _ in targets[1:]]
         for target, piece in zip(targets, pieces):
             if "highestZ" in target and "minThickness" in target:

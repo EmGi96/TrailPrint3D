@@ -156,6 +156,34 @@ function tp3dBackplateParams() {
     return { plateMode: plateMode, textLayout: textLayout, settings: settings };
 }
 
+// For the Backplate tutorial (post_process_tutorials.js): every text field
+// and its icon emptied, so the user starts from blank inputs. *layout*: also
+// set the text layout ('NONE' -- the user then picks one).
+var BACKPLATE_TEXT_FIELDS = ['titlefield', 'textfield1', 'textfield2', 'textfield3', 'textfield4',
+    'textfield5', 'textfield6', 'textfield7'];
+function tp3dResetBackplateText(layout) {
+    if (typeof layout === 'string') textLayout = layout;
+    BACKPLATE_TEXT_FIELDS.forEach(function(field) {
+        var icon = FIELD_TO_ICON[field];
+        SETTINGS_STATE[field] = '';
+        SETTINGS_STATE[icon] = 'no';
+        SETTINGS_STATE[icon + 'Mdi'] = '';
+    });
+    tp3dRefreshShapeExtras();
+    tp3dBackplateNotify();
+}
+// What the user has chosen in the popup so far: plate, text layout, and
+// whether any text / icon of that layout is filled in.
+function tp3dBackplateTextState() {
+    var fields = ((TEXT_FIELDS_BY_LAYOUT_SHAPE[textLayout] || {})[tp3dShapeExtraBase()]) || [];
+    return {
+        plate: plateMode,
+        layout: textLayout,
+        text: fields.some(function(f) { return String(SETTINGS_STATE[f] || '').trim() !== ''; }),
+        icon: fields.some(function(f) { return tp3dFieldIconId(SETTINGS_STATE, f) !== 'no'; })
+    };
+}
+
 // Puts the popup back to what a map's backplate was built with
 // (post_process.backplate_settings: {plateMode, textLayout, settings}).
 // Call tp3dRefreshShapeExtras() afterwards.
