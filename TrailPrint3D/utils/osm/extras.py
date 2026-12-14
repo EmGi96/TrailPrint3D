@@ -447,6 +447,9 @@ def line_width(tp3d, kind):
 # areas keep the map's mode; railways sit in the Roads card and keep it too.
 SINGLE_EXTRUDER_FLAG = "el_xSingleExtruder"
 SINGLE_EXTRUDER_MODE = "SINGLECOLORMODE_REMESH"
+# Set on a map that got Extras lines as separate pieces through
+# SINGLE_EXTRUDER_FLAG (its own mode being Paint / Multi Extruder).
+SEPARATE_LINES_PROP = "extrasSeparateLines"
 
 
 def single_extruder(tp3d, kind, mode=None):

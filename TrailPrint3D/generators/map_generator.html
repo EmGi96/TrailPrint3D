@@ -680,7 +680,15 @@
 
         function updateSendState() {
             var ready = !!coords || geojsonPaths.length > 0;
-            document.getElementById('send').disabled = !ready;
+            var reason = '';
+            if (!ready) {
+                reason = currentShape === 'svg' && svgShapePath
+                    ? 'Draw an area on the map to place the SVG shape.'
+                    : gpxPaths.length
+                        ? 'Draw an area around the trail, or import a GeoJSON boundary.'
+                        : 'Draw an area on the map, or import a GPX trail or a GeoJSON boundary.';
+            }
+            tp3dSetSendState(ready, reason);
         }
 
         function updateStatus() {

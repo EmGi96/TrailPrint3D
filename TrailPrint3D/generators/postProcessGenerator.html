@@ -370,6 +370,21 @@ __COMMON_CSS__
         #viewTools button:hover { background: var(--border); border-color: var(--accent); }
         #viewTools button[hidden] { display: none; }
         #viewTools button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+        /* Original/now split (Compare): the map as the page opened it left
+           of the line, as it is now right of it. --split is the line's
+           position, set by setCompareSplit(). */
+        #compareSplit { position: absolute; inset: 0; z-index: 9; pointer-events: none; --split: 50%; }
+        #compareSplit[hidden] { display: none; }
+        #compareSplit .compare-line { position: absolute; top: 0; bottom: 0; left: var(--split); width: 2px; margin-left: -1px;
+            background: var(--accent); box-shadow: 0 0 4px rgba(0,0,0,0.6); }
+        #compareSplit .compare-handle { position: absolute; top: 50%; left: var(--split); width: 30px; height: 30px; margin: -15px 0 0 -15px;
+            padding: 0; border-radius: 50%; border: 2px solid #fff; background: var(--accent); color: #fff; font-size: 14px; line-height: 1;
+            cursor: ew-resize; pointer-events: auto; touch-action: none; box-shadow: 0 1px 4px rgba(0,0,0,0.5); }
+        #compareSplit .compare-handle:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+        #compareSplit .compare-label { position: absolute; top: calc(50% + 26px); padding: 3px 10px; background: rgba(26,26,26,0.88);
+            border: 1px solid var(--border); border-radius: 4px; font-size: 12px; color: var(--text-primary); white-space: nowrap; }
+        #compareSplit .compare-before { right: calc(100% - var(--split) + 10px); }
+        #compareSplit .compare-after { left: calc(var(--split) + 10px); }
         /* Tutorials (+ Upgrade in the free version), top centre of the 3D
            view -- styled like the 2D map pages' #map .map-tutorial-btn. */
         .view-top-actions { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 10;
@@ -815,6 +830,13 @@ __COMMON_CSS__
 
     <div id="viewportColumn" role="main" tabindex="-1" aria-label="3D view">
         <div id="viewport"></div>
+        <div id="compareSplit" hidden>
+            <div class="compare-line"></div>
+            <button type="button" class="compare-handle" id="compareHandle" aria-label="Move the original/now split (arrow keys)"
+                    title="Drag to move the split">⇔</button>
+            <span class="compare-label compare-before">Original</span>
+            <span class="compare-label compare-after">Now</span>
+        </div>
         <!-- Top centre of the 3D view, like the 2D map's .map-top-actions on
              the other generators. Upgrade is removed again in Premium (below). -->
         <div class="view-top-actions">
@@ -860,6 +882,7 @@ __COMMON_CSS__
             <button type="button" id="viewFit" title="Fit everything in view">Fit</button>
             <button type="button" id="viewRotate" aria-pressed="false" title="Slowly turn the map around its center">Rotate</button>
             <button type="button" id="viewExplode" aria-pressed="false" title="Lift the parts apart to see each piece -- the lower a part starts, the lower it stays" hidden>Explode</button>
+            <button type="button" id="viewCompare" aria-pressed="false" title="Split view: the original map (as this page opened it, before post-processing) on the left, as it is now on the right" hidden>Compare</button>
             <button type="button" id="frameToggle" title="Show or hide the puzzle frame" hidden>Hide frame</button>
             <button type="button" id="backplateToggle" title="Show or hide the backplate. While it's hidden, Text, SVG and Bottom Mark on the underside go into the map instead of the backplate" hidden>Hide Backplate</button>
             <button type="button" id="dimToggle" title="Show or hide the map's width dimension and scale" hidden>Hide label</button>
@@ -874,6 +897,8 @@ __COMMON_CSS__
             <span class="help-icon" tabindex="0" aria-label="3D view help">?</span>
             <div class="help-tip" role="tooltip">
                 <div><b>Rotate:</b> drag with the left mouse button. <b>Pan:</b> right button. <b>Zoom:</b> mouse wheel.</div>
+                <div><b>Compare:</b> after applying a step, shows the original map (as this page opened it, e.g. right after generating) on the left and as it is now on the right. Drag the round handle to move the split.</div>
+                <div><b>Keyboard:</b> press <b>?</b> for the shortcuts.</div>
                 <div><b>Text, SVG, Heightmap, Pin:</b> click on the map to place, drag the preview to move it. For exact placement, type the X/Y position (mm from the map center, marked by the blue cross).</div>
                 <div><b>Dovetails:</b> click the balls on the tile edges to switch a side on or off.</div>
                 <div><b>Multi-tile:</b> click a tile to switch it off — it turns grey and nothing you apply changes it. Click it again to switch it back on. (Not while Text, SVG, Heightmap or Pin is open: there a click places.)</div>
@@ -1079,6 +1104,12 @@ __COMMON_CSS__
         const guideRoot = new THREE.Group();     // placement origin marker (never hit-tested)
         const thresholdRoot = new THREE.Group(); // snow threshold plane (never hit-tested)
         world.add(modelRoot, overlayRoot, placementRoot, guideRoot, thresholdRoot);
+        // Compare's kept model, only ever drawn by the split render in
+        // animate(): the map as the page first showed it -- straight from
+        // the generation when the page opened after one.
+        const originalRoot = new THREE.Group();
+        originalRoot.visible = false;
+        world.add(originalRoot);
         let grid = null;
         let shadowFloor = null;
         let framedOnce = false;
@@ -1499,19 +1530,22 @@ __COMMON_CSS__
             return best ? new THREE.Color(best[0], best[1], best[2]) : null;
         }
 
-        function disposeModel() {
-            modelRoot.traverse(function(o) {
+        function disposeGroup(group) {
+            group.traverse(function(o) {
                 if (o.geometry) o.geometry.dispose();
                 if (o.material) [].concat(o.material).forEach(function(m) { if (m.map) m.map.dispose(); m.dispose(); });
             });
-            modelRoot.clear();
+            group.clear();
         }
+        function disposeModel() { disposeGroup(modelRoot); }
 
         const loader = new GLTFLoader();
-        function loadModel(version) {
+        // newMap: a different map now (the tutorial sample), so the kept
+        // original goes too (see retireModel).
+        function loadModel(version, newMap) {
             return new Promise(function(resolve) {
                 loader.load(BASE + '/post_process.glb?v=' + version, function(gltf) {
-                    disposeModel();
+                    retireModel(newMap);
                     const meshes = [];
                     gltf.scene.traverse(function(o) { if (o.isMesh) meshes.push(o); });
                     meshes.forEach(function(m) {
@@ -1539,6 +1573,7 @@ __COMMON_CSS__
                         }
                     });
                     modelRoot.add(gltf.scene);
+                    captureOriginal();
                     updateTileLook();
                     updateFrameLook();
                     updateBackplateLook();
@@ -1614,7 +1649,10 @@ __COMMON_CSS__
         // object comes as two nodes with the same name; they move together.
         function explodeUnit(o) {
             const d = o.userData || {};
-            if (d.exportGroup === 1 || d.role === 'map') return '\u0000with-map';
+            // role 'map' alone isn't the map: Color by Height's pieces are
+            // copies of it (same Object type) -- only the page's own map
+            // (userData.map set) is.
+            if (d.exportGroup === 1 || (d.role === 'map' && d.map)) return '\u0000with-map';
             if (d.exportGroup === 2) return '\u0000plate';
             return d.name || o.name;
         }
@@ -1692,10 +1730,100 @@ __COMMON_CSS__
         function setExploded(on) {
             if (explodeLevels < 2) on = false;
             explodeTarget = on ? 1 : 0;
+            if (on) setCompare(false);
             $('viewExplode').setAttribute('aria-pressed', on ? 'true' : 'false');
             if (on) renderer.domElement.style.cursor = '';
         }
         $('viewExplode').addEventListener('click', function() { setExploded(explodeTarget === 0); });
+
+        // ── Compare (original / now) ─────────────────────────────────────
+        let compareOn = false;
+        let compareSplit = 0.5;        // share of the view width left of the line
+        let originalCaptured = false;  // the page's first model is in hand
+        let modelIsOriginal = false;   // modelRoot still shows that first model
+        // The shown model is about to be replaced. The page's first model is
+        // never thrown away: it becomes the Original, moved over as shown,
+        // minus any explode lift.
+        function retireModel(newMap) {
+            if (newMap) {
+                modelIsOriginal = false;
+                originalCaptured = false;
+                disposeGroup(originalRoot);
+            }
+            if (modelIsOriginal && modelRoot.children.length) {
+                modelRoot.children.slice().forEach(function(child) { originalRoot.add(child); });
+                originalRoot.traverse(function(o) { if (o.isMesh) o.position.z = 0; });
+            } else {
+                disposeModel();
+            }
+            modelIsOriginal = false;
+            $('viewCompare').hidden = !originalRoot.children.length;
+            if (!originalRoot.children.length) setCompare(false);
+        }
+        // After a load: the first model with a map in it is the Original.
+        function captureOriginal() {
+            if (originalCaptured || !modelRoot.children.length) return;
+            originalCaptured = true;
+            modelIsOriginal = true;
+        }
+        function setCompareSplit(share) {
+            compareSplit = Math.min(0.95, Math.max(0.05, share));
+            $('compareSplit').style.setProperty('--split', (compareSplit * 100).toFixed(2) + '%');
+        }
+        function setCompare(on) {
+            on = !!on && originalRoot.children.length > 0;
+            if (on === compareOn) return;
+            compareOn = on;
+            if (on) {
+                // Both halves show the parts where they are printed, without
+                // the open tool's previews.
+                setExploded(false);
+                if (openTool) setOpenTool(null);
+            }
+            $('compareSplit').hidden = !on;
+            $('viewCompare').setAttribute('aria-pressed', on ? 'true' : 'false');
+        }
+        $('viewCompare').addEventListener('click', function() { setCompare(!compareOn); });
+        (function() {
+            const handle = $('compareHandle');
+            function moveTo(clientX) {
+                const r = container.getBoundingClientRect();
+                if (r.width > 0) setCompareSplit((clientX - r.left) / r.width);
+            }
+            handle.addEventListener('pointerdown', function(e) {
+                e.preventDefault();
+                handle.setPointerCapture(e.pointerId);
+                moveTo(e.clientX);
+            });
+            handle.addEventListener('pointermove', function(e) {
+                if (handle.hasPointerCapture(e.pointerId)) moveTo(e.clientX);
+            });
+            handle.addEventListener('keydown', function(e) {
+                const step = e.shiftKey ? 0.1 : 0.02;
+                if (e.key === 'ArrowLeft') { e.preventDefault(); setCompareSplit(compareSplit - step); }
+                else if (e.key === 'ArrowRight') { e.preventDefault(); setCompareSplit(compareSplit + step); }
+                else if (e.key === 'Escape') { e.preventDefault(); setCompare(false); $('viewCompare').focus(); }
+            });
+        })();
+        // Two passes clipped to either side of the line: original, then now.
+        function renderCompare() {
+            const before = originalRoot;
+            const w = container.clientWidth, h = container.clientHeight;
+            const split = Math.round(w * compareSplit);
+            const extras = [overlayRoot, placementRoot, guideRoot, thresholdRoot];
+            const shown = extras.map(function(g) { return g.visible; });
+            extras.forEach(function(g) { g.visible = false; });
+            renderer.setScissorTest(true);
+            modelRoot.visible = false; before.visible = true;
+            renderer.setScissor(0, 0, split, h);
+            renderer.setViewport(0, 0, w, h);
+            renderer.render(scene, camera);
+            modelRoot.visible = true; before.visible = false;
+            renderer.setScissor(split, 0, w - split, h);
+            renderer.render(scene, camera);
+            renderer.setScissorTest(false);
+            extras.forEach(function(g, i) { g.visible = shown[i]; });
+        }
 
         const clock = new THREE.Clock();
 
@@ -1712,7 +1840,8 @@ __COMMON_CSS__
             if (shadowFloor) shadowFloor.visible = !fromBelow;
             headLight.position.copy(camera.position);
             headLight.target.position.copy(controls.target);
-            renderer.render(scene, camera);
+            if (compareOn) renderCompare();
+            else renderer.render(scene, camera);
         }
         animate();
 
@@ -1771,7 +1900,7 @@ __COMMON_CSS__
                   if (result.info) applyInfo(result.info);
                   if (job.version > seenVersion && (result.info || request.kind !== 'preview')) {
                       seenVersion = job.version;
-                      load = loadModel(job.version);
+                      load = loadModel(job.version, request.kind === 'tutorial_sample');
                   }
                   return load.then(function() { return result; });
               });
@@ -2143,7 +2272,7 @@ __COMMON_CSS__
         function setOpenTool(name) {
             openTool = name;
             // Tools place things at the parts' real positions.
-            if (name) setExploded(false);
+            if (name) { setExploded(false); setCompare(false); }
             if (name !== 'snow') clearThresholdPlane();
             if (name === 'dovetails') autoSelectDovetailSides();
             // Text / SVG / heightmap show up straight away, on the center of

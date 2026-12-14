@@ -87,6 +87,9 @@ tp3dLayersControl.collapse = function () {
     return L.Control.Layers.prototype.collapse.call(this);
 };
 tp3dLayersControl.addTo(map);
+// Real-world distance bar, metric (the print sizes are mm too). Bottom left,
+// above the layers button: the legend covers the bottom right corner.
+L.control.scale({ position: 'bottomleft', imperial: false, maxWidth: 140 }).addTo(map);
 map.on('baselayerchange', function (e) {
     activeBaseLayerName = e.name;
     saveState();

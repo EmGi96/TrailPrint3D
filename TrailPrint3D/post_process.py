@@ -4062,20 +4062,51 @@ _RECESS_FILL_MODES = {"SINGLECOLORMODE_REMESH", "MULTI_EXTRUDER"}
 
 
 def recess_elements_reason(map_obj):
-    """Why Contour Lines and Snow can't go on *map_obj* because its elements
-    were built in Single / Multi Extruder Mode (pieces in recesses cut into
-    the map), or None. An older map without a recorded run: elements on."""
+    """Why Contour Lines and Snow can't go on *map_obj* because element
+    pieces (areas, roads, Extras lines) sit in recesses cut into it -- built
+    in Single / Multi Extruder Mode -- or None. Goes by the pieces that were
+    actually built, not the mode the map was generated in: with no element
+    found (WorldCover areas only, nothing on the spot...) or Map Elements
+    off, the map is plain. The trail's recess doesn't count, as before.
+    Puzzle pieces (their elements may be joined into them) go by the mode."""
     from .utils.metadata import read_generation_notes
 
     if not bool(read_generation_notes(map_obj).get("elementsOn", True)):
         return None
-    mode = map_obj.get("elementMode")
+    if "PuzzleRow" in map_obj:
+        mode = map_obj.get("elementMode")
+    else:
+        piece = _recess_element_piece(map_obj)
+        if piece is None:
+            return None
+        mode = piece.get("elementMode")
+        if piece.get("LineKind") and map_obj.get("elementMode") != mode:
+            return _rpt("Not for maps with the Extras in Single Extruder Mode")
     if mode == "SINGLECOLORMODE_REMESH":
         return _rpt("Not for maps generated in Single Extruder Mode")
     if mode == "MULTI_EXTRUDER":
         return _rpt("Not for maps generated in Multi Extruder Mode")
-    if map_obj.get("el_xSingleExtruder") and map_obj.get("show_extras"):
-        return _rpt("Not for maps with the Extras in Single Extruder Mode")
+    return None
+
+
+def _recess_element_piece(map_obj):
+    """An element piece seated in a recess of *map_obj* (_fills_map_recess:
+    not the trail, not Color by Height's pieces), hidden ones included --
+    their recess is still cut. None if it has none."""
+    home = home_collection(map_obj)
+    candidates = home.all_objects if home is not None else bpy.context.scene.objects
+    box = None
+    for obj in candidates:
+        if obj == map_obj or obj.get("Object type") == "TRAIL" or obj.get("IsMountainPiece"):
+            continue
+        if not _fills_map_recess(obj):
+            continue
+        if getattr(obj.get("PARENT"), "name", None) == map_obj.name:
+            return obj
+        if box is None:
+            box = [_world_bounds(map_obj)]
+        if _centre_on(obj, box):
+            return obj
     return None
 
 

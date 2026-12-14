@@ -275,6 +275,10 @@ tutorial_progress_path = os.path.join(
 icon_favorites_path = os.path.join(generation_history_dir, "icon_favorites.json")
 # ...and the icons last picked there, newest first (/icon_recent).
 icon_recent_path = os.path.join(generation_history_dir, "icon_recent.json")
+# The places last gone to with the map pages' location panel
+# (location_panel.js), newest first -- see picker_server.py's
+# /recent_locations & /save_recent_locations.
+recent_locations_path = os.path.join(generation_history_dir, "recent_locations.json")
 
 
 def _ensure_dirs():

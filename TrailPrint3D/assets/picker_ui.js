@@ -1478,3 +1478,255 @@ function tp3dOpenTextIconPicker(current, onPick) {
         if (!tp3dIconLists[name]) tp3dLoadIconList(name).then(function(ids) { if (ids && tp3dMdiIcons) redraw(); });
     });
 }
+
+// ── Drag and drop import ────────────────────────────────────────────────
+// Dropping files anywhere on a map page hands them to the page's own hidden
+// file inputs (#gpxInput, #geojsonInput, #svgShapeInput), by extension, and
+// fires their 'change' -- so the page's import code runs exactly as if the
+// files had been picked with its Import buttons (same as map_tutorials.js
+// loading a sample file). A page without any of those inputs (Post-
+// processing, ...) just keeps the browser from opening a dropped file.
+var TP3D_DROP_TARGETS = [
+    { input: 'gpxInput', exts: ['gpx', 'igc'], label: 'GPX / IGC trails' },
+    { input: 'geojsonInput', exts: ['geojson', 'json'], label: 'GeoJSON boundaries' },
+    { input: 'svgShapeInput', exts: ['svg'], label: 'SVG shapes' }
+];
+
+function tp3dDropTargets() {
+    return TP3D_DROP_TARGETS.filter(function(t) { return document.getElementById(t.input); });
+}
+
+function tp3dFileExt(name) {
+    var m = /\.([^.]+)$/.exec(name || '');
+    return m ? m[1].toLowerCase() : '';
+}
+
+function tp3dImportDroppedFiles(fileList) {
+    var targets = tp3dDropTargets();
+    var groups = {};
+    var rejected = [];
+    Array.prototype.forEach.call(fileList, function(file) {
+        var ext = tp3dFileExt(file.name);
+        var target = targets.find(function(t) { return t.exts.indexOf(ext) !== -1; });
+        if (!target) { rejected.push(file.name); return; }
+        (groups[target.input] = groups[target.input] || []).push(file);
+    });
+    Object.keys(groups).forEach(function(id) {
+        var input = document.getElementById(id);
+        var files = input.multiple ? groups[id] : groups[id].slice(0, 1);
+        var dt = new DataTransfer();
+        files.forEach(function(f) { dt.items.add(f); });
+        input.files = dt.files;
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    if (rejected.length) {
+        var accepted = targets.map(function(t) { return t.label; }).join(', ');
+        tp3dAlert('Can\'t import ' + rejected.join(', ') + ' here. This page accepts: ' + accepted + '.', 'Import');
+    }
+}
+
+(function() {
+    var overlay = null;
+    var depth = 0;
+    function hasFiles(e) {
+        var types = e.dataTransfer && e.dataTransfer.types;
+        return !!types && Array.prototype.indexOf.call(types, 'Files') !== -1;
+    }
+    function showOverlay(show) {
+        if (show && !overlay) {
+            overlay = document.createElement('div');
+            overlay.id = 'tp3dDropOverlay';
+            overlay.setAttribute('aria-hidden', 'true');
+            overlay.innerHTML = '<div class="tp3d-drop-box"><div class="tp3d-drop-title">Drop to import</div>'
+                + '<div class="tp3d-drop-types"></div></div>';
+            document.body.appendChild(overlay);
+        }
+        if (!overlay) return;
+        if (show) {
+            overlay.querySelector('.tp3d-drop-types').textContent =
+                tp3dDropTargets().map(function(t) { return t.label; }).join(' · ');
+        }
+        overlay.classList.toggle('open', show);
+    }
+    document.addEventListener('dragenter', function(e) {
+        if (!hasFiles(e)) return;
+        e.preventDefault();
+        depth++;
+        if (tp3dDropTargets().length) showOverlay(true);
+    });
+    document.addEventListener('dragover', function(e) {
+        if (!hasFiles(e)) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = tp3dDropTargets().length ? 'copy' : 'none';
+    });
+    document.addEventListener('dragleave', function(e) {
+        if (!hasFiles(e)) return;
+        depth = Math.max(0, depth - 1);
+        if (!depth) showOverlay(false);
+    });
+    document.addEventListener('drop', function(e) {
+        if (!hasFiles(e)) return;
+        e.preventDefault();
+        depth = 0;
+        showOverlay(false);
+        if (!tp3dDropTargets().length) return;
+        if (document.querySelector('#tp3dTutorial.active')) return;
+        tp3dImportDroppedFiles(e.dataTransfer.files);
+    });
+})();
+
+// ── Why Generate is disabled ────────────────────────────────────────────
+// Each map page's updateSendState() calls this instead of setting
+// #send.disabled itself: *reason* is shown right under the button (and as
+// its tooltip) while it's disabled, so it's clear what's still missing.
+function tp3dSetSendState(ready, reason) {
+    var btn = document.getElementById('send');
+    if (!btn) return;
+    btn.disabled = !ready;
+    var hint = document.getElementById('sendHint');
+    if (!hint) {
+        hint = document.createElement('p');
+        hint.id = 'sendHint';
+        hint.className = 'send-hint';
+        hint.setAttribute('aria-live', 'polite');
+        btn.parentNode.insertBefore(hint, btn.nextSibling);
+        btn.setAttribute('aria-describedby', 'sendHint');
+    }
+    var text = ready ? '' : (reason || '');
+    hint.textContent = text;
+    hint.hidden = !text;
+    btn.title = text;
+}
+
+// ── Keyboard shortcuts ──────────────────────────────────────────────────
+// One list for every page: a shortcut only works (and is only listed in
+// the "?" sheet) when its button exists on the page, and it just clicks
+// that button, so it does exactly what the button does. Ignored while
+// typing in a field, while a dialog is open, or during a tutorial.
+var TP3D_SHORTCUTS = [
+    { keys: ['D'], label: 'Draw an area', target: '#drawBtn' },
+    { keys: ['Del'], code: 'Delete', label: 'Delete the area and imported files', target: '#deleteBtn', confirm: true },
+    { keys: ['I'], label: 'Import a GPX trail', target: '#importGpx' },
+    { keys: ['L'], label: 'Go to a location', target: '#coordSearchToggle' },
+    { keys: ['S'], label: 'Settings', target: '.settings-gear-btn' },
+    { keys: ['H'], label: 'Generation history', target: '.history-toggle-btn' },
+    { keys: ['Ctrl', 'Enter'], code: 'Enter', ctrl: true, label: 'Generate', target: '#send' },
+    { keys: ['Ctrl', 'Z'], ctrl: true, label: 'Undo the last step', target: '#undoBtn' },
+    { keys: ['F'], label: 'Fit the model in view', target: '#viewFit' },
+    { keys: ['T'], label: 'Look at the top', target: '#viewTop' },
+    { keys: ['B'], label: 'Look at the underside', target: '#viewBottom' },
+    { keys: ['R'], label: 'Rotate the view', target: '#viewRotate' },
+    { keys: ['E'], label: 'Explode the parts', target: '#viewExplode' },
+    { keys: ['C'], label: 'Compare with before the last step', target: '#viewCompare' },
+    { keys: ['?'], code: '?', label: 'Show these shortcuts', target: null }
+];
+
+function tp3dShortcutTarget(s) {
+    if (!s.target) return null;
+    var el = document.querySelector(s.target);
+    if (!el || el.hidden || el.closest('[hidden]')) return null;
+    return el;
+}
+
+function tp3dShortcutMatches(s, e) {
+    var ctrl = e.ctrlKey || e.metaKey;
+    if (!!s.ctrl !== ctrl || e.altKey) return false;
+    if (s.code === '?') return e.key === '?';
+    if (s.code) return e.key === s.code;
+    return e.key.toUpperCase() === s.keys[s.keys.length - 1] && !e.shiftKey;
+}
+
+function tp3dShowShortcuts() {
+    var modal = document.getElementById('tp3dShortcuts');
+    if (!modal) {
+        modal = document.createElement('div');
+        modal.id = 'tp3dShortcuts';
+        modal.className = 'tp3d-modal';
+        modal.setAttribute('role', 'dialog');
+        modal.setAttribute('aria-modal', 'true');
+        modal.setAttribute('aria-labelledby', 'tp3dShortcutsTitle');
+        modal.innerHTML = '<div class="tp3d-modal-box shortcuts-box"><div class="modal-header">'
+            + '<span id="tp3dShortcutsTitle">Keyboard shortcuts</span>'
+            + '<button type="button" class="tp3d-modal-close-btn" aria-label="Close">×</button></div>'
+            + '<table class="shortcuts-table"><tbody></tbody></table></div>';
+        modal.querySelector('.tp3d-modal-close-btn').addEventListener('click', function() { modal.classList.remove('open'); });
+        modal.addEventListener('click', function(e) { if (e.target === modal) modal.classList.remove('open'); });
+        modal.addEventListener('keydown', function(e) { if (e.key === 'Escape') { e.stopPropagation(); modal.classList.remove('open'); } });
+        document.body.appendChild(modal);
+    }
+    var body = modal.querySelector('tbody');
+    body.innerHTML = '';
+    TP3D_SHORTCUTS.forEach(function(s) {
+        if (s.target && !tp3dShortcutTarget(s)) return;
+        var row = document.createElement('tr');
+        var keyCell = document.createElement('td');
+        s.keys.forEach(function(k, i) {
+            if (i) keyCell.appendChild(document.createTextNode(' + '));
+            var kbd = document.createElement('kbd');
+            kbd.textContent = k;
+            keyCell.appendChild(kbd);
+        });
+        var labelCell = document.createElement('td');
+        labelCell.textContent = s.label;
+        row.append(keyCell, labelCell);
+        body.appendChild(row);
+    });
+    modal.classList.add('open');
+    modal.querySelector('.tp3d-modal-close-btn').focus();
+}
+
+document.addEventListener('keydown', function(e) {
+    if (e.defaultPrevented || e.repeat) return;
+    var active = document.activeElement;
+    if (active && (active.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName))) return;
+    if (document.querySelector('.tp3d-modal.open, #tp3dTutorial.active')) return;
+    var s = TP3D_SHORTCUTS.find(function(sc) { return tp3dShortcutMatches(sc, e); });
+    if (!s) return;
+    if (!s.target) { e.preventDefault(); tp3dShowShortcuts(); return; }
+    var el = tp3dShortcutTarget(s);
+    if (!el) return;
+    e.preventDefault();
+    if (el.disabled) return;
+    if (s.confirm) {
+        tp3dConfirm(s.label + '?', 'Delete', 'Delete', 'Cancel').then(function(yes) { if (yes) el.click(); });
+        return;
+    }
+    el.click();
+});
+
+// A small "?" button next to Tutorials opens the same shortcut sheet.
+(function() {
+    function init() {
+        var tutorial = document.getElementById('tutorialBtn');
+        if (!tutorial || document.getElementById('shortcutsBtn')) return;
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.id = 'shortcutsBtn';
+        btn.className = tutorial.className + ' shortcuts-btn';
+        btn.title = 'Keyboard shortcuts (?)';
+        btn.setAttribute('aria-label', 'Keyboard shortcuts');
+        btn.innerHTML = '<svg viewBox="0 0 24 16" width="20" height="14" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">'
+            + '<rect x="1" y="1" width="22" height="14" rx="2"/>'
+            + '<path d="M5 5h1M9 5h1M13 5h1M17 5h2M5 8.5h1M9 8.5h1M13 8.5h1M17 8.5h2M7 12h10" stroke-linecap="round"/></svg>';
+        btn.addEventListener('click', tp3dShowShortcuts);
+        var parent = tutorial.parentNode;
+        if (parent.id === 'map') {
+            // Premium pages place Tutorials alone, centred on the map: give
+            // it the free pages' centred .map-top-actions row to share. This
+            // runs after map_init.js shielded #map's children from map
+            // clicks, so the new row needs that itself.
+            var row = document.createElement('div');
+            row.className = 'map-top-actions';
+            parent.insertBefore(row, tutorial);
+            row.appendChild(tutorial);
+            if (typeof L !== 'undefined') {
+                L.DomEvent.disableClickPropagation(row);
+                L.DomEvent.disableScrollPropagation(row);
+            }
+            parent = row;
+        }
+        parent.insertBefore(btn, tutorial.nextSibling);
+    }
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+    else init();
+})();

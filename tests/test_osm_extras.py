@@ -1009,10 +1009,39 @@ def test_generation_extras_single_extruder():
                 from TrailPrint3D.post_process import recess_elements_reason
 
                 assert recess_elements_reason(map_obj), mode
+                assert map_obj.get(extras.SEPARATE_LINES_PROP) is True, mode
             finally:
                 _cleanup(new)
     finally:
         tp3d.el_xSingleExtruder = False
+
+
+def test_single_extruder_lines_without_lines_leave_a_paint_map():
+    """Single Extruder Lines on, but no Extras line on the map (only the
+    Roads card's railway): a plain Paint map -- Contour Lines and Snow
+    stay open for it."""
+    from TrailPrint3D.post_process import recess_elements_reason
+
+    tp3d = _tp3d()
+    _reset_generation_scene("PAINT")
+    tp3d.el_xSingleExtruder = True
+    for flag in extras.SUB_FLAGS:
+        setattr(tp3d, flag, False)
+    before = set(bpy.data.objects)
+    try:
+        _run_generation()
+        new = [o for o in bpy.data.objects if o not in before]
+        try:
+            map_obj = next(o for o in new if o.get("Object type") == "MAP" and o.type == "MESH")
+            assert set(_line_strips(new)) <= {"RAILWAY"}, sorted(_line_strips(new))
+            assert map_obj.get(extras.SEPARATE_LINES_PROP) is False
+            assert recess_elements_reason(map_obj) is None, recess_elements_reason(map_obj)
+        finally:
+            _cleanup(new)
+    finally:
+        tp3d.el_xSingleExtruder = False
+        for flag in extras.SUB_FLAGS:
+            setattr(tp3d, flag, True)
 
 
 def test_generation_paint():
@@ -1063,6 +1092,7 @@ for _test in (
     test_generation_multi_extruder,
     test_extras_single_extruder_kinds,
     test_generation_extras_single_extruder,
+    test_single_extruder_lines_without_lines_leave_a_paint_map,
 ):
     _run(_test.__name__, _test)
 

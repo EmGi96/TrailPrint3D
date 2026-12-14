@@ -388,6 +388,49 @@ def test_texture_layers_stack():
     assert (255, 255, 255) in rgb
 
 
+def test_texture_bands_preserve_element_pixels():
+    """A textured map with a recorded BASE color: height bands recolor only
+    the base terrain (and earlier bands) -- element pixels such as forest
+    keep their color, like the material-index path and the page preview."""
+    import json
+
+    from TrailPrint3D.utils.color_styles import COLOR_ROLES_PROP
+
+    mesh = bpy.data.meshes.new("TextureElementMesh")
+    mesh.from_pydata(
+        [(-1.0, -1.0, 0.0), (1.0, -1.0, 2.0), (1.0, 1.0, 2.0), (-1.0, 1.0, 0.0)],
+        [],
+        [(0, 1, 2, 3)],
+    )
+    mesh.update()
+    obj = bpy.data.objects.new("TextureElementObject", mesh)
+    bpy.context.collection.objects.link(obj)
+    size = 32
+    image = bpy.data.images.new(f"{mesh.name}_MMU_Paint", width=size, height=size)
+    green = (0.0, 1.0, 0.0, 1.0)
+    forest = (30 / 255, 90 / 255, 30 / 255, 1.0)
+    # Pixel rows run along y, columns along x -- the high (x = +1) side's
+    # last four columns are forest.
+    pixels = [forest if col >= size - 4 else green for row in range(size) for col in range(size)]
+    image.pixels.foreach_set([c for px in pixels for c in px])
+    mesh["3mf_paint_extruder_colors"] = str({0: "#00FF00", 1: "#1E5A1E"})
+    mesh[COLOR_ROLES_PROP] = json.dumps({"BASE": "#00FF00"})
+
+    grey = operators._height_color_material((0.5, 0.5, 0.5))
+    white = operators._height_color_material((1.0, 1.0, 1.0))
+    assert texture.bake_height_layer_into_texture(obj, 0.6, grey, noise_amplitude=0.0)
+    assert texture.bake_height_layer_into_texture(obj, 1.4, white, noise_amplitude=0.0)
+
+    values = [round(value * 255) for value in image.pixels[:]]
+    rgb = list(zip(values[0::4], values[1::4], values[2::4]))
+    forest_cells = [rgb[row * size + col] for row in range(size) for col in range(size - 4, size)]
+    assert all(c == (30, 90, 30) for c in forest_cells), set(forest_cells)
+    others = set(rgb[row * size + col] for row in range(size) for col in range(size - 4))
+    assert (128, 128, 128) in others, others   # grey band on the base
+    assert (255, 255, 255) in others, others   # white band stacked on the grey
+    assert (0, 255, 0) in others, others       # base below both bands
+
+
 def test_flat_and_noisy_elements_are_manifold_and_sunk():
     _clear_scene()
     obj = _new_peak_map()
@@ -812,6 +855,7 @@ _run("palette slots stack and prune", test_palette_slots_stack_and_prune)
 _run("palette ownership restores with undo", test_palette_ownership_restored_with_undo)
 _run("texture recolor removes previous pixels", test_texture_recolor_removes_previous_pixels)
 _run("texture layers stack", test_texture_layers_stack)
+_run("texture bands preserve element pixels", test_texture_bands_preserve_element_pixels)
 _run(
     "flat and noisy elements are manifold and sunk",
     test_flat_and_noisy_elements_are_manifold_and_sunk,

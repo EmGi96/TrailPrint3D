@@ -1612,8 +1612,11 @@ def _mountain_split_ineligible_reason(
         return _("The map's paint texture is incomplete")
 
     element_mode = obj.get("elementMode", tp3d.elementMode)
-    # Extras in their own Single Extruder Mode: separate pieces on any map.
-    if obj.get("el_xSingleExtruder") and obj.get("show_extras"):
+    # Extras lines built in their own Single Extruder Mode: separate pieces
+    # on any map.
+    from .utils.osm.extras import SEPARATE_LINES_PROP
+
+    if obj.get(SEPARATE_LINES_PROP):
         element_mode = "SINGLECOLORMODE_REMESH"
     if element_mode == "SINGLECOLORMODE_REMESH":
         return _("Maps generated with Single Extruder elements cannot be split")

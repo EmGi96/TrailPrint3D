@@ -1283,6 +1283,38 @@ def test_tile_plate_cells_nearly_touching_tiles():
             assert cell.intersection(cells[j]).area < 1e-3, (i, j, cell.intersection(cells[j]).area)
 
 
+def test_color_by_height_sem_piece_explodes_apart():
+    """A Single Extruder Color by Height piece is a copy of the map (same
+    Object type, so the page's role 'map') but printed apart: the preview
+    must tell it from the map itself, or the Explode button stays hidden."""
+    a = _terrain_map("ExplodeMap")
+    _select([a])
+    session = _session([a])
+    result = session.apply(bpy.context, "color_height",
+                           {"threshold": 50, "color": [0.9, 0.9, 0.9], "mode": "SEM"})
+    assert result["messages"][0]["level"] == "INFO", _messages_text(result)
+    pieces = [o for o in bpy.context.scene.objects if o.get("IsMountainPiece")
+              and o.name.startswith("ExplodeMap")]
+    assert pieces, "no piece split off"
+    path = os.path.join(_TMP.name, "explode.glb")
+    session.write_glb(bpy.context, path)
+    gltf, _binary = _read_glb(path)
+    extras = {n["name"]: n["extras"] for n in gltf["nodes"] if "extras" in n}
+
+    # The page's explodeUnit (postProcessGenerator.html).
+    def unit(d):
+        if d.get("exportGroup") == 1 or (d.get("role") == "map" and d.get("map")):
+            return "with-map"
+        return d.get("name")
+
+    assert unit(extras["ExplodeMap"]) == "with-map", extras["ExplodeMap"]
+    for piece in pieces:
+        assert unit(extras[piece.name]) == piece.name, extras[piece.name]
+    assert len({unit(d) for d in extras.values()}) >= 2  # the button shows
+    session.undo(bpy.context)
+    session.dispose()
+
+
 def test_undo_stack_is_bounded():
     a = _terrain_map("TileA")
     _select([a])
@@ -2952,12 +2984,29 @@ def test_trees_on_multi_extruder_forest_shells():
     assert tree.data.materials[0].name == "FOREST"
     assert [s.material.name for s in shell.material_slots] == ["BASE"]
 
-    s = _terrain_map("SemTrees")
+    s = _terrain_map("SemTrees", offset=(600.0, 0.0))  # clear of the map above
     s["Horizontal Scale"] = 1000.0
     s["latitude"] = 0.0
     s["elementMode"] = "SINGLECOLORMODE_REMESH"
-    assert post_process.recess_elements_reason(s), "Contour Lines / Snow stay off"
+    # Generated in Single Extruder Mode, but no element was built (none on
+    # the spot, WorldCover areas only...): Contour Lines / Snow are open.
+    assert post_process.recess_elements_reason(s) is None
     assert post_process.trees_ineligible_reason(s, []) is None
+    # With an element piece in a recess they stay off -- also when hidden.
+    bpy.ops.mesh.primitive_cube_add(size=1, location=(s.location.x + 10, s.location.y, 10))
+    city = bpy.context.object
+    city.name = "SemTrees_CITY"
+    city["Object type"] = "CITY"
+    city["elementMode"] = "SINGLECOLORMODE_REMESH"
+    bpy.context.view_layer.update()
+    assert post_process.recess_elements_reason(s), "Contour Lines / Snow stay off"
+    city.hide_set(True)
+    assert post_process.recess_elements_reason(s), "a hidden piece's recess is still cut"
+    # A trail in Single Extruder Mode alone doesn't count (as before).
+    city["Object type"] = "TRAIL"
+    city["singleColorModeTrail"] = True
+    assert post_process.recess_elements_reason(s) is None
+    bpy.data.objects.remove(city, do_unlink=True)
 
 
 def test_trees_placed_by_hand_on_single_extruder_pieces():

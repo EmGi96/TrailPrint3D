@@ -5,6 +5,7 @@
 # POSTs the coordinates to /confirm and writes them to a temp JSON file that
 # the Blender operator polls via a modal timer.
 import json
+import math
 import os
 import pathlib
 import queue
@@ -1336,6 +1337,55 @@ def _write_icon_list(name, ids) -> list:
         print(f"[TP3D picker] Failed to write icon {name} {path}: {e}")
     return cleaned
 
+
+_RECENT_LOCATIONS_PATH = pathlib.Path(const.recent_locations_path)
+_RECENT_LOCATIONS_MAX = 8
+
+
+def _clean_recent_locations(entries) -> list:
+    """*entries* as a list of {name, lat, lng, zoom} dicts with valid
+    coordinates, newest first, without repeats of the same spot (to ~10 m),
+    at most _RECENT_LOCATIONS_MAX."""
+    out = []
+    seen = set()
+    for entry in entries if isinstance(entries, list) else []:
+        if not isinstance(entry, dict):
+            continue
+        try:
+            lat = float(entry.get('lat'))
+            lng = float(entry.get('lng'))
+            zoom = int(entry.get('zoom', 12))
+        except (TypeError, ValueError):
+            continue
+        if not (math.isfinite(lat) and math.isfinite(lng)) or not -90 <= lat <= 90 or not -180 <= lng <= 180:
+            continue
+        key = (round(lat, 4), round(lng, 4))
+        if key in seen:
+            continue
+        seen.add(key)
+        name = entry.get('name')
+        name = name.strip()[:120] if isinstance(name, str) and name.strip() else f'{lat:.5f}, {lng:.5f}'
+        out.append({'name': name, 'lat': lat, 'lng': lng, 'zoom': max(1, min(19, zoom))})
+    return out[:_RECENT_LOCATIONS_MAX]
+
+
+def _read_recent_locations() -> list:
+    try:
+        data = json.loads(_RECENT_LOCATIONS_PATH.read_text(encoding='utf-8'))
+    except (OSError, json.JSONDecodeError):
+        return []
+    return _clean_recent_locations(data)
+
+
+def _write_recent_locations(entries) -> list:
+    cleaned = _clean_recent_locations(entries)
+    try:
+        _RECENT_LOCATIONS_PATH.parent.mkdir(parents=True, exist_ok=True)
+        _RECENT_LOCATIONS_PATH.write_text(json.dumps(cleaned), encoding='utf-8')
+    except OSError as e:
+        print(f"[TP3D picker] Failed to write recent locations {_RECENT_LOCATIONS_PATH}: {e}")
+    return cleaned
+
 # Sample files bundled with the addon (e.g. sample GPX tracks for tutorials),
 # served read-only by GET /get_sample_file?name=<file name>.
 _SAMPLE_FILES_DIR = pathlib.Path(__file__).parent / 'sample_files'
@@ -2084,6 +2134,15 @@ class _Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
+        if self.path == '/recent_locations':
+            # location_panel.js's "Recent" list, shared by every map page.
+            body = json.dumps(_read_recent_locations()).encode('utf-8')
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if self.path.startswith('/icon_') and self.path[len('/icon_'):] in _ICON_LISTS:
             body = json.dumps(_read_icon_list(self.path[len('/icon_'):])).encode('utf-8')
             self.send_response(200)
@@ -2565,6 +2624,23 @@ class _Handler(BaseHTTPRequestHandler):
                 entries = None
             saved = (_write_page_defaults(self.defaults_path, entries) if isinstance(entries, list)
                      else _read_page_defaults(self.defaults_path))
+            resp = json.dumps(saved).encode('utf-8')
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(resp)))
+            self.end_headers()
+            self.wfile.write(resp)
+            return
+        if self.path == '/save_recent_locations':
+            # The whole list ({'locations': [...]}, newest first); answers
+            # with what was actually saved.
+            length = int(self.headers.get('Content-Length', 0))
+            body = self.rfile.read(length)
+            try:
+                entries = json.loads(body).get('locations')
+            except (json.JSONDecodeError, AttributeError):
+                entries = None
+            saved = _write_recent_locations(entries) if isinstance(entries, list) else _read_recent_locations()
             resp = json.dumps(saved).encode('utf-8')
             self.send_response(200)
             self.send_header('Content-Type', 'application/json')

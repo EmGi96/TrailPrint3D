@@ -1108,6 +1108,44 @@ def _color_side_walls(mesh, z_threshold, color_f, arr, elev, resolution,
     return True
 
 
+def _height_recolorable_pixels(mesh, pixels):
+    """Boolean (H, W) mask of the paint-texture pixels Color by Height may
+    recolor: the base terrain color plus the colors earlier height bands
+    painted (so bands still stack). Element colors -- water, forest, roads,
+    ... -- are left alone, like the material-index path in operators.py and
+    the Post-processing page's preview, which both recolor only the base.
+
+    None when the map has no recorded BASE color (older maps, bare test
+    meshes): then every pixel stays recolorable, as before.
+    """
+    import ast
+
+    from .color_styles import COLOR_ROLES_PROP, hex_to_srgb
+
+    if not mesh.get(COLOR_ROLES_PROP):
+        return None
+    base = read_mesh_color_roles(mesh, {}).get("BASE")
+    if not base:
+        return None
+    colors = [tuple(int(c) for c in base[:3])]
+    try:
+        palette = ast.literal_eval(mesh.get("3mf_paint_extruder_colors", "{}"))
+    except (ValueError, SyntaxError):
+        palette = {}
+    if isinstance(palette, dict):
+        for key in _height_palette_keys(mesh):
+            try:
+                colors.append(hex_to_srgb(palette.get(key)))
+            except ValueError:
+                continue
+    u8 = np.clip(np.rint(pixels[..., :3] * 255.0), 0, 255).astype(np.int16)
+    mask = np.zeros(u8.shape[:2], dtype=bool)
+    for rgb in colors:
+        # +-1 per channel: float -> 8-bit rounding.
+        mask |= np.all(np.abs(u8 - np.array(rgb, dtype=np.int16)) <= 1, axis=-1)
+    return mask
+
+
 def bake_height_layer_into_texture(
     terrain_obj, z_threshold, material=None, noise_amplitude=2.0, noise_scale=0.04
 ):
@@ -1152,11 +1190,14 @@ def bake_height_layer_into_texture(
         # A flat threshold -- no need for a full-resolution noise field.
         local_thresh = z_threshold
 
-    mountain_mask = ~np.isnan(elev) & (elev > local_thresh)
-
     current = np.empty(resolution * resolution * 4, dtype=np.float32)
     image.pixels.foreach_get(current)
     current = current.reshape((resolution, resolution, 4))
+
+    mountain_mask = ~np.isnan(elev) & (elev > local_thresh)
+    recolorable = _height_recolorable_pixels(mesh, current)
+    if recolorable is not None:
+        mountain_mask &= recolorable
 
     # Snapshot pre-edit state for undo functionality
     save_height_bake_state(image, mesh)

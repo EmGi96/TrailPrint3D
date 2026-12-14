@@ -10,7 +10,10 @@ document.getElementById('coordSearchToggle').addEventListener('click', function(
     this.classList.toggle('active', open);
     this.setAttribute('aria-expanded', String(open));
     this.setAttribute('aria-controls', 'coordSearchBody');
-    if (open) document.getElementById('citySearchInput').focus();
+    if (open) {
+        document.getElementById('citySearchInput').focus();
+        tp3dLoadRecentLocations();
+    }
 });
 document.getElementById('coordSearchToggle').setAttribute('aria-expanded', 'false');
 document.getElementById('coordSearchBody').addEventListener('keydown', function(event) {
@@ -81,6 +84,7 @@ function goToCoords() {
         return;
     }
     flyToLocation(lat, lon, 15);
+    tp3dRememberLocation(lat.toFixed(5) + ', ' + lon.toFixed(5), lat, lon, 15);
 }
 
 document.getElementById('coordSearchBtn').addEventListener('click', goToCoords);
@@ -128,7 +132,11 @@ function searchCity() {
                 return;
             }
             tp3dLocationError('', [input]);
-            flyToLocation(parseFloat(results[0].lat), parseFloat(results[0].lon), 12);
+            var found = results[0];
+            flyToLocation(parseFloat(found.lat), parseFloat(found.lon), 12);
+            // "Zürich, Bezirk Zürich, Zürich, Schweiz" -> "Zürich, Bezirk Zürich".
+            var label = String(found.display_name || q).split(',').slice(0, 2).join(',').trim();
+            tp3dRememberLocation(label, parseFloat(found.lat), parseFloat(found.lon), 12);
         })
         .catch(function(error) {
             console.error('[TP3D location] Search failed:', error);
@@ -147,3 +155,84 @@ document.getElementById('citySearchInput').addEventListener('keydown', function(
 document.getElementById('citySearchInput').addEventListener('input', function() {
     tp3dLocationError('', [this]);
 });
+
+// Recent places: the last few searches / coordinate jumps, newest first,
+// shared by every map page and kept across sessions by the server
+// (picker_server.py /recent_locations -- each picker window gets a fresh
+// port, so the browser's own storage wouldn't survive). Clicking one flies
+// there again.
+var tp3dRecentLocations = null;
+
+function tp3dRenderRecentLocations() {
+    var box = document.getElementById('coordRecent');
+    if (!box) {
+        box = document.createElement('div');
+        box.id = 'coordRecent';
+        box.className = 'coord-recent';
+        box.innerHTML = '<div class="coord-sep">recent</div>';
+        document.getElementById('coordSearchBody').appendChild(box);
+        box.addEventListener('click', function(e) {
+            var item = e.target.closest('.coord-recent-item');
+            if (!item || !tp3dRecentLocations) return;
+            var loc = tp3dRecentLocations[Number(item.dataset.index)];
+            if (!loc) return;
+            flyToLocation(loc.lat, loc.lng, loc.zoom);
+            tp3dRememberLocation(loc.name, loc.lat, loc.lng, loc.zoom);
+        });
+    }
+    box.querySelectorAll('.coord-recent-item').forEach(function(el) { el.remove(); });
+    var list = tp3dRecentLocations || [];
+    list.forEach(function(loc, i) {
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'coord-recent-item';
+        btn.dataset.index = String(i);
+        btn.textContent = loc.name;
+        btn.title = loc.name + ' (' + loc.lat.toFixed(4) + ', ' + loc.lng.toFixed(4) + ')';
+        box.appendChild(btn);
+    });
+    box.hidden = !list.length;
+}
+
+var tp3dRecentLocationsLoading = null;
+
+// Resolves once the saved list is known ([] if the server can't be reached).
+function tp3dLoadRecentLocations() {
+    if (tp3dRecentLocations) { tp3dRenderRecentLocations(); return Promise.resolve(); }
+    if (!tp3dRecentLocationsLoading) {
+        tp3dRecentLocationsLoading = fetch('http://127.0.0.1:' + PORT + '/recent_locations', { cache: 'no-store' })
+            .then(function(r) { return r.ok ? r.json() : []; })
+            .catch(function() { return []; })
+            .then(function(list) {
+                if (!tp3dRecentLocations) tp3dRecentLocations = Array.isArray(list) ? list : [];
+                tp3dRecentLocationsLoading = null;
+                tp3dRenderRecentLocations();
+            });
+    }
+    return tp3dRecentLocationsLoading;
+}
+
+function tp3dRememberLocation(name, lat, lng, zoom) {
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+    // Added to the saved list, never in place of it.
+    if (!tp3dRecentLocations) {
+        tp3dLoadRecentLocations().then(function() { tp3dRememberLocation(name, lat, lng, zoom); });
+        return;
+    }
+    var list = (tp3dRecentLocations || []).filter(function(loc) {
+        return Math.abs(loc.lat - lat) > 1e-4 || Math.abs(loc.lng - lng) > 1e-4;
+    });
+    list.unshift({ name: name, lat: lat, lng: lng, zoom: zoom });
+    tp3dRecentLocations = list.slice(0, 8);
+    tp3dRenderRecentLocations();
+    fetch('http://127.0.0.1:' + PORT + '/save_recent_locations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ locations: tp3dRecentLocations })
+    })
+        .then(function(r) { return r.ok ? r.json() : null; })
+        .then(function(saved) {
+            if (Array.isArray(saved)) { tp3dRecentLocations = saved; tp3dRenderRecentLocations(); }
+        })
+        .catch(function() {});
+}

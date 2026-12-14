@@ -1354,3 +1354,33 @@ input[aria-invalid=true] { border-color: var(--danger); }
 .tp3d-mode-switch button.active { background: var(--accent); color: #fff; cursor: default; }
 .tp3d-mode-switch button:disabled:not(.active) { opacity: 0.6; cursor: progress; }
 .tp3d-mode-switch button.busy { opacity: 1; color: var(--text-primary); }
+/* ── Drag-and-drop import overlay (picker_ui.js) ── */
+#tp3dDropOverlay { display: none; position: fixed; inset: 0; z-index: var(--z-modal); pointer-events: none;
+    background: rgba(25,27,30,0.72); border: 3px dashed var(--accent); align-items: center; justify-content: center; }
+#tp3dDropOverlay.open { display: flex; }
+.tp3d-drop-box { background: var(--surface-panel); border: 1px solid var(--border); border-radius: var(--radius-panel);
+    padding: 18px 28px; text-align: center; box-shadow: 0 6px 24px rgba(0,0,0,0.5); }
+.tp3d-drop-title { font-size: 18px; font-weight: 600; color: var(--text-primary); }
+.tp3d-drop-types { margin-top: 4px; font-size: 12px; color: var(--text-secondary); }
+/* ── Why Generate is disabled (tp3dSetSendState) ── */
+.send-hint { margin: -6px 0 0; font-size: 11px; line-height: 1.4; color: var(--warning); text-align: center; }
+.send-hint[hidden] { display: none; }
+/* ── Keyboard shortcut sheet (picker_ui.js) ── */
+.shortcuts-box { width: 380px; }
+.shortcuts-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.shortcuts-table td { padding: 5px 4px; border-top: 1px solid var(--surface-raised); vertical-align: middle; }
+.shortcuts-table tr:first-child td { border-top: none; }
+.shortcuts-table td:first-child { white-space: nowrap; width: 1%; padding-right: 14px; color: var(--text-secondary); }
+.shortcuts-table kbd { display: inline-block; min-width: 22px; padding: 1px 6px; text-align: center; font: 600 11px/18px inherit;
+    font-family: inherit; color: var(--text-primary); background: var(--surface-raised); border: 1px solid var(--border);
+    border-bottom-width: 2px; border-radius: 4px; }
+.shortcuts-btn { padding-left: 10px !important; padding-right: 10px !important; }
+/* ── Recent places in the location panel (location_panel.js) ── */
+#coordSearchBody .coord-recent { display: flex; flex-direction: column; gap: 2px; }
+#coordSearchBody .coord-recent[hidden] { display: none; }
+#coordSearchBody .coord-recent-item { display: block; width: 100%; text-align: left; overflow: hidden; text-overflow: ellipsis;
+    white-space: nowrap; background: none; border-color: transparent; color: var(--text-secondary); }
+#coordSearchBody .coord-recent-item:hover { color: var(--text-primary); }
+/* Map distance bar (map_init.js), dark like the other map controls. */
+.leaflet-control-scale-line { background: rgba(26,26,26,0.85); color: var(--text-primary); border-color: var(--text-secondary);
+    font-size: 11px; text-shadow: none; }

@@ -1157,12 +1157,31 @@ function tp3dSetSizeReadout(widthMm, heightMm, rotationDeg, scaleDenominator, pa
     var text = 'Total size: ' + Math.round(widthMm) + ' × ' + Math.round(heightMm) + ' mm'
         + '\nRotation: ' + (rotationDeg == null ? 'n/a' : rotationDeg + '°');
     if (scaleDenominator > 0) {
+        // The real-world extent the print covers, and what one printed mm
+        // stands for -- easier to judge than the bare 1:N below.
+        var metersPerMm = scaleDenominator / 1000;
+        var groundW = widthMm * metersPerMm, groundH = heightMm * metersPerMm;
+        var km = Math.max(groundW, groundH) >= 1000;
+        var ground = km
+            ? tp3dRoundSig(groundW / 1000, 3) + ' × ' + tp3dRoundSig(groundH / 1000, 3) + ' km'
+            : Math.round(groundW) + ' × ' + Math.round(groundH) + ' m';
+        text += '\nReal area: ' + ground
+            + '\n1 mm on the print ≈ ' + (metersPerMm >= 1000
+                ? tp3dRoundSig(metersPerMm / 1000, 2) + ' km'
+                : tp3dRoundSig(metersPerMm, 2) + ' m');
         // 3 significant figures -- a print scale is never meaningful beyond that.
         var magnitude = Math.pow(10, Math.max(0, Math.floor(Math.log10(scaleDenominator)) - 2));
         text += '\nScale: 1:' + (Math.round(scaleDenominator / magnitude) * magnitude).toLocaleString('en-US');
     }
     if (pathScale > 0) text += '\nPath Scale: ' + pathScale.toFixed(2);
     el.textContent = text;
+}
+
+// *value* rounded to *digits* significant figures, as a plain string
+// ("12.4", "830", "0.25").
+function tp3dRoundSig(value, digits) {
+    if (!(value > 0)) return '0';
+    return String(Number(value.toPrecision(digits)));
 }
 
 // 1:N print scale at latitude *lat* (degrees), for a map whose Mercator

@@ -913,6 +913,10 @@ def _rg_build_line_roads(gen, terrain, obj, surface):
 
     line_polys = terrain.pop("_line_polys", None) or {}
     terrain["_line_roads"] = []
+    # Whether the map got Extras lines as separate pieces through their own
+    # Single Extruder Mode (not the map's) -- what Post-processing and Split
+    # go by, not the setting: with no such line built the map is plain Paint.
+    obj[_extras.SEPARATE_LINES_PROP] = False
     if not line_polys:
         return
     terrain_tris = terrain.get("_terrain_tris_cache")
@@ -925,14 +929,41 @@ def _rg_build_line_roads(gen, terrain, obj, surface):
         terrain["_terrain_tris_cache"] = terrain_tris
     tp3d = bpy.context.scene.tp3d
     taken = terrain.get("roads_polygon")
+    # Footprints of the separate pieces built so far (full-depth roads, then
+    # full-depth line strips). Each piece's cutout is its footprint grown by
+    # the cut tolerance, so two pieces sharing an edge would sit in one
+    # cutout with no play between them: a later piece keeps that same
+    # tolerance away from the earlier ones.
+    separate = taken if terrain.get("roads_bottom_z") is not None else None
+    gap = max(0.025, float(gen.elevation.el_sCutTolerance))
     _order = _terrain_priority_order()
     for kind in sorted(line_polys, key=lambda k: _order.index(k.lower())):
         polygon = line_polys[kind]
+        # A separate piece cut into the map when the Extras card's Single
+        # Extruder Mode is on, else the map's mode (railways: always).
+        line_mode = _extras.line_mode(tp3d, kind, gen.settings.elementMode)
+        full_depth = roads_cut_into_map(line_mode)
         if taken is not None and not taken.is_empty:
             polygon = _g2d.validate(polygon.difference(taken))
+        if (
+            full_depth
+            and polygon is not None
+            and not polygon.is_empty
+            and separate is not None
+            and not separate.is_empty
+        ):
+            polygon = _g2d.validate(
+                polygon.difference(separate.buffer(gap, join_style="mitre"))
+            )
         if polygon is None or polygon.is_empty:
             continue
         taken = polygon if taken is None or taken.is_empty else taken.union(polygon)
+        if full_depth:
+            separate = (
+                polygon
+                if separate is None or separate.is_empty
+                else separate.union(polygon)
+            )
         mesh = bpy.data.meshes.new(f"{kind}_lines")
         mat = bpy.data.materials.get(KIND_MATERIAL_OVERRIDE.get(kind, kind))
         if mat is not None:
@@ -943,12 +974,10 @@ def _rg_build_line_roads(gen, terrain, obj, surface):
         # Built, cut and exported as a road; LineKind names its element.
         writeMetadata(line_obj, type="ROADS")
         line_obj["LineKind"] = kind
-        # A separate piece cut into the map when the Extras card's Single
-        # Extruder Mode is on, else the map's mode (railways: always).
-        line_mode = _extras.line_mode(tp3d, kind, gen.settings.elementMode)
-        full_depth = roads_cut_into_map(line_mode)
         line_obj["elementMode"] = line_mode
         line_obj["ExportGroup"] = 0 if "SINGLECOLORMODE" in line_mode else 1
+        if line_mode != gen.settings.elementMode and line_mode == _extras.SINGLE_EXTRUDER_MODE:
+            obj[_extras.SEPARATE_LINES_PROP] = True
         terrain[f"{kind.lower()}_lines"] = line_obj
         # Its own height (Line Height / Railway Height), not the roads'.
         height = _extras.line_height(tp3d, kind)

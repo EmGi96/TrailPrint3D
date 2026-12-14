@@ -1055,7 +1055,7 @@
 
         function updateSendState() {
             var ready = pieces.length > 0;
-            document.getElementById('send').disabled = !ready;
+            tp3dSetSendState(ready, 'Draw a rectangle on the map to lay out the puzzle.');
         }
 
         function updateStatus() {
@@ -1389,6 +1389,8 @@
 
         updateTextAvailability();
         updateHolderTextPreview();
+        // Disabled until there are pieces -- with the reason under it.
+        updateSendState();
         restoreState();
     </script>
     <script>
