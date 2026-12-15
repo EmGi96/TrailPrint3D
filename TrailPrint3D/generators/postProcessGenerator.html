@@ -1179,7 +1179,7 @@ __COMMON_CSS__
         }
         $('frameToggle').addEventListener('click', function() { showFrame = !showFrame; updateFrameLook(); });
         // The backplate (plate / shell and its text) can be hidden too: then
-        // underside Text, SVG and Bottom Mark go into the map itself instead
+        // underside Text, SVG, Bottom Mark and Magnet Holes go into the map itself instead
         // of the backplate (plateHidden in their Apply). Nothing in Blender
         // is hidden.
         let showBackplate = true;
@@ -2024,8 +2024,11 @@ __COMMON_CSS__
             const upToDate = has && info.saved && !info.changed && !renamed;
             $('saveBtn').hidden = !has;
             $('saveBtn').classList.toggle('saved', upToDate);
-            $('saveLabel').textContent = upToDate ? 'Saved' : info.saved ? 'Save changes' : 'Save';
+            // A different name saves a new map; the saved one stays as it was.
+            const asNew = info.saved && renamed;
+            $('saveLabel').textContent = upToDate ? 'Saved' : asNew ? 'Save as new' : info.saved ? 'Save changes' : 'Save';
             $('saveBtn').title = upToDate ? 'Saved in My Maps'
+                : asNew ? 'Save ' + saveName() + ' as a new map in My Maps (' + (info.mapName || 'the saved one') + ' stays as it is)'
                 : 'Save ' + (saveName() || info.mapName || 'this map') + ' to My Maps';
         }
         function saveMap() {
@@ -2871,7 +2874,7 @@ __COMMON_CSS__
         });
 
         function magnetParams() {
-            return { diameter: num('mg_diameter', 6.3), depth: num('mg_depth', 2.5), margin: num('mg_margin', 3), count: Math.round(num('mg_count', 3)) };
+            return { diameter: num('mg_diameter', 6.3), depth: num('mg_depth', 2.5), margin: num('mg_margin', 3), count: Math.round(num('mg_count', 3)), plateHidden: backplateHidden() };
         }
 
         function requestMagnetPreview() {

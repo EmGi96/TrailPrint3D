@@ -1,5 +1,6 @@
 import json
 import re
+import threading
 import time
 from typing import NamedTuple
 
@@ -173,6 +174,36 @@ def _html_error_text(raw):
     return (message[:90] + "…") if len(message) > 90 else (message or None)
 
 
+# Why this thread's last _overpass_request gave up: (template, fields), the
+# template an untranslated sentence for pgettext_rpt. Per thread, because
+# tiles are fetched in parallel. Read with failure_reason().
+_failure = threading.local()
+
+# Reason templates -- also the translation keys (translation.py).
+REASON_BUSY = "the Overpass servers are busy (HTTP {status}). Try again in a few minutes"
+REASON_HTTP = "the Overpass server answered with HTTP {status}"
+REASON_TIMEOUT = "the Overpass server did not answer in time. Try again later, or make the map smaller"
+REASON_OFFLINE = "could not reach the Overpass server. Check your internet connection"
+REASON_LIMIT = "the query hit the server's time or memory limit. Try a smaller map or fewer map elements"
+REASON_SERVER_ERROR = "the Overpass server reported an error ({error})"
+REASON_NO_DATA = "the Overpass server sent no map data"
+
+
+def _set_failure(template, **fields):
+    _failure.reason = (template, fields)
+
+
+def failure_reason(translate=None):
+    """Why this thread's last _overpass_request returned None, as one
+    sentence (run through *translate*, e.g. pgettext_rpt, before the fields
+    go in) -- or None if it didn't fail or the reason is unknown."""
+    reason = getattr(_failure, "reason", None)
+    if reason is None:
+        return None
+    template, fields = reason
+    return (translate(template) if translate else template).format(**fields)
+
+
 def _overpass_request(
     query,
     overpass_url,
@@ -203,8 +234,10 @@ def _overpass_request(
     progress_label : text appended to "Downloading" in those messages
                    (e.g. " (tile 2/4)").
 
-    Returns the parsed JSON dict on success, or None on failure.
+    Returns the parsed JSON dict on success, or None on failure --
+    failure_reason() then says why (the last attempt's reason).
     """
+    _failure.reason = None
     log_callback = log_callback or progress_callback
     endpoints = [overpass_url]
     if overpass_url == OVERPASS_URL:
@@ -284,16 +317,22 @@ def _overpass_request(
                     if remark is None:
                         return data
                     last_error = RuntimeError(remark)
+                    _set_failure(REASON_LIMIT)
                     print(f"Overpass API: incomplete answer (attempt {attempt + 1}/{max_retries}): {remark}")
                     if attempt + 1 >= max_retries and log_callback:
                         log_callback(f"Overpass API: query hit the server's limit after {max_retries} attempts")
                     before_next(attempt, "Overpass API: query hit the server's limit")
                 else:
+                    if server_error:
+                        _set_failure(REASON_SERVER_ERROR, error=server_error)
+                    else:
+                        _set_failure(REASON_NO_DATA)
                     before_next(attempt, f"The Overpass server reported an error ({server_error})"
                                 if server_error else "The Overpass server sent no map data")
             else:
                 last_status = response.status_code
                 busy = response.status_code in _OVERLOAD_STATUSES
+                _set_failure(REASON_BUSY if busy else REASON_HTTP, status=response.status_code)
                 if attempt + 1 >= max_retries:
                     print(f"Overpass API returned HTTP {response.status_code} after {max_retries} attempts")
                     if log_callback:
@@ -310,6 +349,7 @@ def _overpass_request(
 
         except requests.exceptions.Timeout as e:
             last_error = e
+            _set_failure(REASON_TIMEOUT)
             print(f"Overpass API timed out (attempt {attempt + 1}/{max_retries})")
             if attempt + 1 >= max_retries:
                 if log_callback:
@@ -320,6 +360,7 @@ def _overpass_request(
             before_next(attempt, "The Overpass server did not answer in time")
         except requests.RequestException as e:
             last_error = e
+            _set_failure(REASON_OFFLINE)
             print(format_api_error("Overpass API", e))
             if attempt + 1 >= max_retries and log_callback:
                 log_callback(format_api_error("Overpass API", e))

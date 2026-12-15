@@ -1860,14 +1860,22 @@ def test_save_uses_the_file_name_as_the_map_name():
         result = session.handle(bpy.context, {"kind": "save", "params": {"name": ""}})
         assert "Saved" in _messages_text(result), _messages_text(result)
         assert collection.name == own
-        # A typed File name becomes the map's name in My Maps.
+        first_id = collection[library.LIBRARY_ID_PROP]
+        # A typed File name becomes the map's name in My Maps -- as a new
+        # entry: the one saved under the old name stays as it was.
         session.handle(bpy.context, {"kind": "save", "params": {"name": "  Zugspitze  "}})
         assert collection.name == "Zugspitze"
+        assert collection[library.LIBRARY_ID_PROP] != first_id, "a new name saves a new entry"
         entry = [e for e in library.list_maps(folder) if e["id"] == collection[library.LIBRARY_ID_PROP]]
         assert entry and entry[0]["name"] == "Zugspitze", entry
+        old = [e for e in library.list_maps(folder) if e["id"] == first_id]
+        assert old and old[0]["name"] == own, old
         assert session.info(bpy.context)["mapName"] == "Zugspitze"
         assert session.info(bpy.context)["exportName"] == "Zugspitze"
-        assert len(library.list_maps(folder)) == 1, "renaming saves over the same entry"
+        assert len(library.list_maps(folder)) == 2
+        # Saving again under the same name goes over its own entry.
+        session.handle(bpy.context, {"kind": "save", "params": {"name": "Zugspitze"}})
+        assert len(library.list_maps(folder)) == 2, "same name saves over the same entry"
         # A name another saved map has gets a number.
         with scene_utils.generation_collection(bpy.context, "map", "Map") as gen2:
             other = _terrain_map("OtherMap", offset=(300, 0))
@@ -3589,6 +3597,22 @@ def test_generation_notes_from_popup_elements_and_settings():
     texts = [n["text"] for n in post_process.generation_notes(map_obj)]
     assert "Map elements were turned off" in texts, texts
     assert "Water surfaces were flattened" not in texts, texts
+
+    # Disable Cache on during the generation: a warning that says so.
+    def cache_notes():
+        return [n for n in post_process.generation_notes(map_obj) if "cache" in n["text"].lower()]
+
+    assert not cache_notes(), cache_notes()
+    tp3d = bpy.context.scene.tp3d
+    was = tp3d.disableCache
+    try:
+        tp3d.disableCache = True
+        stamp_generation_notes(map_obj)
+    finally:
+        tp3d.disableCache = was
+    assert [n["kind"] for n in cache_notes()] == ["warn"], cache_notes()
+    stamp_generation_notes(map_obj)
+    assert not cache_notes(), cache_notes()
 
     # The page gets them with the map.
     entry = _session([map_obj]).info(bpy.context)["maps"][0]

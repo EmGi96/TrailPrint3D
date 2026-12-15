@@ -420,10 +420,13 @@ def tile_of(obj, maps, companions=()):
     return None
 
 
-def base_object(map_obj, companions):
+def base_object(map_obj, companions, plate_hidden=False):
     """The part of *map_obj* that sits on the table: its plate or shell
     (Shape Extras) when it has one, else the map itself. Magnet holes and
-    dovetails go into this one, like the sidebar does for a selected plate."""
+    dovetails go into this one, like the sidebar does for a selected plate.
+    With *plate_hidden* (the page hides the backplate) it is the map itself."""
+    if plate_hidden:
+        return map_obj
     bminx, bminy, _z0, bmaxx, bmaxy, _z1 = _world_bounds(map_obj)
     for obj in companions:
         if _is_base_part(obj) and _centre_on(obj, [(bminx, bminy, _z0, bmaxx, bmaxy, _z1)]):
@@ -1648,6 +1651,9 @@ def generation_notes(map_obj):
     # "elementChoice": that is the sidebar's master toggle, which the
     # generator pages ignore. An older map: assume they were.
     elements_on = bool(recorded.get("elementsOn", True))
+    if recorded.get("cacheDisabled"):
+        add("warn", _rpt("The cache was disabled, so all data was downloaded again (slower). "
+                         "Turn Disable Cache off in Settings"))
     if not elements_on:
         add("info", _rpt("Map elements were turned off"))
     mode = get("elementMode")
@@ -2363,7 +2369,8 @@ class PostProcessSession:
         """The page's Save: the shown map's generation collection into "My
         Maps" (a new entry, or over its own). *name* (the page's File name,
         when the user typed one) becomes its name first -- kept unique among
-        the collections and saved maps."""
+        the collections and saved maps. A different name saves it as a new
+        entry: the one saved under the old name stays as it was."""
         from . import library
         from .utils.scene import GENERATION_COLLECTION_PROP
 
@@ -2377,6 +2384,9 @@ class PostProcessSession:
         name = " ".join(str(name or "").split())
         if name and name != collection.name:
             collection.name = library.unique_name(context.scene, collection, name)
+            # Drop the old entry's id: save_collection then makes a new one.
+            if library.LIBRARY_ID_PROP in collection:
+                del collection[library.LIBRARY_ID_PROP]
         if library.save_collection(collection) is None:
             return {"refresh_info": True, "messages": [{"level": "ERROR", "text": _rpt(
                 "Could not save -- see Blender's System Console.")}]}
@@ -2688,7 +2698,8 @@ class PostProcessSession:
         tp3d.magnetHeight = float(params.get("depth", tp3d.magnetHeight))
         tp3d.magnetMargin = float(params.get("margin", tp3d.magnetMargin))
         tp3d.magnetCount = int(params.get("count", tp3d.magnetCount))
-        targets = [base_object(m, companions) for m in maps]
+        plate_hidden = bool(params.get("plateHidden", False))
+        targets = [base_object(m, companions, plate_hidden) for m in maps]
         proxy = OperatorProxy(operators.TP3D_OT_magnet_holes)
         _select_only(context, targets)
         result = self._run(proxy, proxy.execute, context, messages)
@@ -3582,10 +3593,11 @@ class PostProcessSession:
         diameter = float(params.get("diameter", tp3d.magnetDiameter))
         count = int(params.get("count", tp3d.magnetCount))
         margin = float(params.get("margin", tp3d.magnetMargin))
+        plate_hidden = bool(params.get("plateHidden", False))
         maps, companions = self.enabled_objects(context, disabled)
         result = []
         for obj in maps:
-            base = base_object(obj, companions)
+            base = base_object(obj, companions, plate_hidden)
             entry = {"map": obj.name, "target": base.name, "centers": [], "placed": 0,
                      "wanted": count, "already": bool(base.get("MagnetHoles"))}
             outline = get_bottom_outline(base)

@@ -476,8 +476,13 @@ def stamp_generation_notes(obj, elements_on=True):
         for item in (progress.ProgressOverlay.get().fetch_items or [])
         if item.get("status") in _NOTE_ELEMENT_STATUSES
     ]
+    # Settings > Disable Cache: easy to forget, and it makes every
+    # generation download everything again.
+    tp3d = getattr(bpy.context.scene, "tp3d", None)
+    cache_disabled = bool(getattr(tp3d, "disableCache", False))
     obj[GENERATION_NOTES_PROP] = json.dumps(
-        {"warnings": warnings, "elements": elements, "elementsOn": bool(elements_on)}
+        {"warnings": warnings, "elements": elements, "elementsOn": bool(elements_on),
+         "cacheDisabled": cache_disabled}
     )
 
 

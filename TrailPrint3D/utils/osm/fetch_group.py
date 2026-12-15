@@ -14,6 +14,7 @@ from .fetch_utils import (
     OVERPASS_URL,
     _overpass_request,
     cache_kind_version,
+    failure_reason,
     requested_highway_tags,
     resolve_road_tiers,
 )
@@ -460,8 +461,12 @@ def fetch_osm_combined(
         data = _request()
 
     if data is None:
+        # Same thread as the request, so this is its own reason.
+        reason = failure_reason(_rpt)
         _progress.WarningsOverlay.add_warning(
-            _rpt("Failed to fetch elements from Overpass API"), "error"
+            _rpt("Failed to fetch elements from Overpass API: {reason}").format(reason=reason)
+            if reason else _rpt("Failed to fetch elements from Overpass API"),
+            "error",
         )
         return result  # return whatever cache hits we already have
 

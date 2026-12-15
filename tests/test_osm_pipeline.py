@@ -344,6 +344,46 @@ def test_overpass_request_html_error_page_is_reported():
     assert any("runtime error: open64" in m for m in messages), messages
 
 
+def test_overpass_request_failure_reason():
+    """A failed request says why (the last attempt's reason); a later
+    successful one clears it."""
+    from unittest.mock import patch
+
+    import requests as _requests
+
+    from TrailPrint3D.utils.osm import fetch_utils
+    from TrailPrint3D.utils.osm.fetch_utils import _overpass_request, failure_reason
+
+    post = "TrailPrint3D.utils.osm.fetch_utils.requests.post"
+    with patch("TrailPrint3D.utils.osm.fetch_utils.time.sleep"):
+        with patch(post, return_value=_make_response(504)):
+            assert _overpass_request("query", "https://example.com", max_retries=2) is None
+        assert failure_reason() == fetch_utils.REASON_BUSY.format(status=504), failure_reason()
+
+        with patch(post, return_value=_make_response(500)):
+            _overpass_request("query", "https://example.com", max_retries=1)
+        assert failure_reason() == fetch_utils.REASON_HTTP.format(status=500), failure_reason()
+
+        with patch(post, side_effect=_requests.exceptions.Timeout):
+            _overpass_request("query", "https://example.com", max_retries=1)
+        assert failure_reason() == fetch_utils.REASON_TIMEOUT
+
+        with patch(post, side_effect=_requests.exceptions.ConnectionError):
+            _overpass_request("query", "https://example.com", max_retries=1)
+        assert failure_reason() == fetch_utils.REASON_OFFLINE
+
+        with patch(post, return_value=_make_response(200, {"elements": [], "remark": "runtime error: Query timed out"})):
+            _overpass_request("query", "https://example.com", max_retries=1)
+        assert failure_reason() == fetch_utils.REASON_LIMIT
+
+        # Translated before the fields go in.
+        assert failure_reason(lambda s: s.upper()) == fetch_utils.REASON_LIMIT.upper()
+
+        with patch(post, return_value=_make_response(200, {"elements": []})):
+            assert _overpass_request("query", "https://example.com", max_retries=1) is not None
+        assert failure_reason() is None
+
+
 def test_overpass_request_get_method():
     """method='GET' uses requests.get, not requests.post."""
     from unittest.mock import patch
@@ -1567,6 +1607,7 @@ if __name__ == "__main__":
     _run("overpass request: overload exponential backoff", test_overpass_request_overload_backs_off_exponentially)
     _run("overpass request: busy main server falls back", test_overpass_request_busy_main_server_falls_back)
     _run("overpass request: HTML error page reported", test_overpass_request_html_error_page_is_reported)
+    _run("overpass request: failure reason", test_overpass_request_failure_reason)
     _run("overpass request: GET method uses requests.get",test_overpass_request_get_method)
 
     # Per-tile parallel fetcher
