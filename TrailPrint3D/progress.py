@@ -20,6 +20,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import threading
 import time
 
 import blf
@@ -84,6 +85,14 @@ class SubprocessProgress:
         # True while the card is shown inside a generator page (it stayed
         # open on Generate) instead of its own window -- see start().
         self._embedded = False
+        # Set by finish(), cleared by start(): a late update() (a fetch
+        # thread still reporting, a status line after the run) would write
+        # "active" again over the finished state -- and over hand_off(), so
+        # the page that showed the card would wait for it forever.
+        self._finished = False
+        # update() runs on worker threads too: its check and write must not
+        # interleave with finish() / hand_off().
+        self._lock = threading.Lock()
 
     @classmethod
     def get(cls):
@@ -97,6 +106,8 @@ class SubprocessProgress:
         return self._cancel_path.exists()
 
     def start(self):
+        with self._lock:
+            self._finished = False
         if self._embedded and self._proc is not None and self._proc.poll() is None:
             # A nested start() within one generation: the page's embedded
             # card is already running -- don't open a second window.
@@ -145,13 +156,18 @@ class SubprocessProgress:
             data['fetch_items'] = fetch_items
         if map_preview:
             data['map_preview'] = map_preview
-        self._write(data)
+        with self._lock:
+            if self._finished:
+                return
+            self._write(data)
 
     def finish(self, map_preview=None):
         data = {'active': False, 'percent': 1.0, 'phase': 'Done', 'message': ''}
         if map_preview:
             data['map_preview'] = map_preview
-        self._write(data)
+        with self._lock:
+            self._finished = True
+            self._write(data)
         if bpy.app.background:
             return
         if self._embedded:
@@ -181,7 +197,9 @@ class SubprocessProgress:
                 'handoff': True}
         if next_url:
             data['next_url'] = str(next_url)
-        self._write(data)
+        with self._lock:
+            self._finished = True
+            self._write(data)
         self._embedded = False
 
     def _write(self, data):

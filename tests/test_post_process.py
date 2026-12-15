@@ -3602,17 +3602,18 @@ def test_generation_notes_from_popup_elements_and_settings():
     def cache_notes():
         return [n for n in post_process.generation_notes(map_obj) if "cache" in n["text"].lower()]
 
-    assert not cache_notes(), cache_notes()
+    # Set both ways explicitly: an earlier test may leave it on.
     tp3d = bpy.context.scene.tp3d
     was = tp3d.disableCache
     try:
         tp3d.disableCache = True
         stamp_generation_notes(map_obj)
+        assert [n["kind"] for n in cache_notes()] == ["warn"], cache_notes()
+        tp3d.disableCache = False
+        stamp_generation_notes(map_obj)
+        assert not cache_notes(), cache_notes()
     finally:
         tp3d.disableCache = was
-    assert [n["kind"] for n in cache_notes()] == ["warn"], cache_notes()
-    stamp_generation_notes(map_obj)
-    assert not cache_notes(), cache_notes()
 
     # The page gets them with the map.
     entry = _session([map_obj]).info(bpy.context)["maps"][0]
@@ -3893,6 +3894,36 @@ def test_sem_leaves_a_tolerance_gap_mem_an_exact_fit():
             session.dispose()
         # The gap: 0.3 mm all around the letters' outline, a few mm deep.
         assert removed["singleColorMode_remesh"] > removed["multiExtruder"] * 1.15, (bottom, removed)
+
+
+def test_late_progress_update_keeps_the_hand_off():
+    """An update after the generation finished (a fetch thread still
+    reporting) must not write "active" over the hand-off: the generator
+    page waits for it to switch to Post-processing."""
+    import json
+    import pathlib
+    from unittest.mock import patch
+
+    from TrailPrint3D import progress
+
+    path = pathlib.Path(_TMP.name) / "progress_handoff.json"
+    sub = progress.SubprocessProgress()
+    with patch.object(progress.SubprocessProgress, "_json_path", path), \
+         patch.object(progress.SubprocessProgress, "_cancel_path", path.with_suffix(".flag")):
+        sub.start()
+        sub.update(0.5, "Fetching", "")
+        assert json.loads(path.read_text(encoding="utf-8"))["active"] is True
+        sub.finish()
+        sub.hand_off("http://127.0.0.1:1/next")
+        sub.update(1.0, "Done", "late")
+        state = json.loads(path.read_text(encoding="utf-8"))
+        assert state["active"] is False and state.get("handoff") is True, state
+        assert state.get("next_url") == "http://127.0.0.1:1/next", state
+        # The next generation reports again.
+        sub.start()
+        sub.update(0.1, "Fetching", "")
+        state = json.loads(path.read_text(encoding="utf-8"))
+        assert state["active"] is True and "handoff" not in state, state
 
 
 def main():
