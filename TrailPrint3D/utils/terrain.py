@@ -2608,6 +2608,17 @@ def _build_ocean_mesh(open_chains, closed_loops, bbox_bl, tile):
     return ocean_obj
 
 
+def _stamp_ocean_metadata(ocean_obj):
+    """Give the ocean piece the same metadata coloring_main writes on every
+    other area element. It is built outside coloring_main, and without
+    "Object type"/"Addon" the Post-processing page, Multi Tile export and the
+    color styles don't recognise it as part of the map. Ocean shares the
+    WATER role (material, color, Insert)."""
+    from .metadata import writeMetadata  # deferred to avoid circular import at load time
+
+    writeMetadata(ocean_obj, "WATER")
+
+
 def createOcean(gen: GenerationContext, prefetched_coastline, scaleHor, tile):
     """Build the ocean layer mesh from pre-fetched coastline data.
 
@@ -2747,6 +2758,7 @@ def createOcean(gen: GenerationContext, prefetched_coastline, scaleHor, tile):
         mat = bpy.data.materials.get("WATER")
         ocean_obj.data.materials.clear()
         ocean_obj.data.materials.append(mat)
+        _stamp_ocean_metadata(ocean_obj)
         return ocean_obj
 
     return ocean_obj
@@ -2900,6 +2912,7 @@ def createOceanFromWaterPolygons(gen: GenerationContext, scaleHor, tile):
         mat = bpy.data.materials.get("WATER")
         ocean_obj.data.materials.clear()
         ocean_obj.data.materials.append(mat)
+        _stamp_ocean_metadata(ocean_obj)
         return ocean_obj
 
     return ocean_obj
