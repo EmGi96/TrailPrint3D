@@ -120,6 +120,29 @@ function tp3dBackplateTiled() {
     return !!(t && t.tiled);
 }
 
+// Ribbon Slots (plate.cut_ribbon_slots): the Medal Holder's ribbon slot
+// through a hexagon/octagon Solid Plate, above and below the map -- not on a
+// tiled one; Premium, like the medal handle. Mirrors
+// accessories.backplate.RIBBON_SLOT_SHAPES and
+// text_layouts.RIBBON_SLOT_LAYOUTS.
+var RIBBON_SLOT_SHAPES = { HEXAGON: true, OCTAGON: true };
+var RIBBON_SLOT_LAYOUTS = { OUTER_EDGE: true, FRONT_FACE: true };
+var RIBBON_SLOT_WALL = 1.0;  // backplate._RIBBON_SLOT_WALL
+var RIBBON_SLOT_MIN = 0.4;   // backplate._RIBBON_SLOT_MIN
+function tp3dRibbonSlotsOffered() {
+    return plateMode === 'SOLID_PLATE' && !tp3dBackplateTiled() && !!RIBBON_SLOT_SHAPES[tp3dShapeExtraBase()];
+}
+function tp3dRibbonSlotsOn() {
+    return TP3D_SHAPE_EXTRAS_PREMIUM && tp3dRibbonSlotsOffered() && SETTINGS_STATE.ribbonSlots === true;
+}
+// The text field at the top/bottom spot, which the slots take
+// (text_layouts.ribbon_slot_fields).
+function tp3dRibbonLockedField(prop) {
+    if (!tp3dRibbonSlotsOn() || !RIBBON_SLOT_LAYOUTS[textLayout]) return false;
+    var spot = ((BACKPLATE_TEXT_SPOTS[textLayout] || {})[tp3dShapeExtraBase()] || {})[prop];
+    return !!spot && (Math.round(spot[0]) % 360 === 90 || Math.round(spot[0]) % 360 === 270);
+}
+
 // Mirrors utils.shape_capabilities.valid_layouts.
 function tp3dValidLayouts(shape, mode) {
     var shapeLayouts = TEXT_LAYOUTS_BY_SHAPE[shape] || ['NONE'];
@@ -142,7 +165,8 @@ function tp3dPushShapeSetting(key, value) {
 // selections plus every popup field (post_process.BACKPLATE_SETTING_KEYS).
 var BACKPLATE_SETTING_KEYS = [
     'plateThickness', 'outerBorderSize', 'plateInsertValue', 'plateBevel', 'shellWallThickness',
-    'handleStyle', 'textFont', 'textSize', 'textSizeTitle', 'textPlacement',
+    'handleStyle', 'ribbonSlots', 'ribbonCutoutWidth', 'ribbonSlotHeight',
+    'textFont', 'textSize', 'textSizeTitle', 'textPlacement',
     'titlefield', 'textfield1', 'textfield2', 'textfield3', 'textfield4', 'textfield5', 'textfield6', 'textfield7',
     'titleIcon', 'iconText1', 'iconText2', 'iconText3', 'iconText4', 'iconText5', 'iconText6', 'iconText7',
     'titleIconMdi', 'iconText1Mdi', 'iconText2Mdi', 'iconText3Mdi', 'iconText4Mdi', 'iconText5Mdi',
@@ -532,6 +556,19 @@ function tp3dRenderTextSettings(body) {
             var textInput = document.createElement('input');
             textInput.type = 'text';
             textInput.value = SETTINGS_STATE[textProp] != null ? SETTINGS_STATE[textProp] : '';
+            if (tp3dRibbonLockedField(textProp)) {
+                // Kept as it is, just not built while the slot takes its spot.
+                row.classList.add('se-text-locked');
+                iconBtn.disabled = true;
+                textInput.disabled = true;
+                textInput.value = '';
+                textInput.placeholder = '\uD83D\uDD12 ' + BACKPLATE_FIELD_LABELS[textProp] + ' \u2013 ribbon slot';
+                textInput.title = 'Ribbon Slots take this spot. Turn them off to use it.';
+                textInput.setAttribute('aria-label', BACKPLATE_FIELD_LABELS[textProp] + ' (locked: ribbon slot)');
+                row.appendChild(textInput);
+                body.appendChild(row);
+                return;
+            }
             // Same name the top view writes at the field's spot while empty.
             textInput.placeholder = BACKPLATE_FIELD_LABELS[textProp];
             textInput.setAttribute('aria-label', BACKPLATE_FIELD_LABELS[textProp]);
@@ -609,6 +646,145 @@ function tp3dRenderHandleSettings(body) {
     });
     handleRow.appendChild(handleSwitch);
     body.appendChild(handleRow);
+    tp3dRenderRibbonSettings(body);
+}
+
+// The Ribbon Slots toggle with its sizes (backplate generator's #ribbonSection).
+function tp3dRenderRibbonSettings(body) {
+    if (!tp3dRibbonSlotsOffered()) return;
+    var label = document.createElement('div');
+    label.className = 'se-section-label';
+    label.textContent = 'Ribbon Slots';
+    body.appendChild(label);
+
+    var row = document.createElement('div');
+    row.className = 'field-row';
+    var rowLabel = document.createElement('label');
+    rowLabel.textContent = 'Cut ribbon slots';
+    rowLabel.title = "The medal holder's ribbon slot, cut through the border above and below the map";
+    var box = document.createElement('input');
+    box.type = 'checkbox';
+    box.id = 'ribbonSlotsToggle';
+    box.checked = tp3dRibbonSlotsOn();
+    rowLabel.htmlFor = box.id;
+    if (!TP3D_SHAPE_EXTRAS_PREMIUM) {
+        box.disabled = true;
+        rowLabel.textContent = '\uD83D\uDD12 ' + rowLabel.textContent;
+        rowLabel.title = box.title = 'Ribbon slots are a Premium feature';
+        row.classList.add('se-premium-locked');
+    }
+    box.addEventListener('change', function() {
+        SETTINGS_STATE.ribbonSlots = this.checked;
+        tp3dRenderTextSettings(document.getElementById('textLayoutSettings'));
+        tp3dRenderHandleSettings(document.getElementById('handleSettings'));
+        tp3dPushShapeSetting('ribbonSlots', this.checked);
+    });
+    row.appendChild(rowLabel);
+    row.appendChild(box);
+    body.appendChild(row);
+    if (!box.checked) return;
+
+    tp3dShapeExtraNumberRow(body, 'ribbonCutoutWidth', 'Cutout Size (mm)',
+        { step: 1, min: 1, max: 1000, title: 'Length of each ribbon slot, shortened if the border is too narrow' });
+    tp3dShapeExtraNumberRow(body, 'ribbonSlotHeight', 'Slot Height (mm)',
+        { step: 0.5, min: RIBBON_SLOT_MIN, max: 20, title: 'Height of each ribbon slot, lowered if the border is too narrow' });
+    var hint = document.createElement('div');
+    hint.className = 'se-hint';
+    hint.id = 'ribbonSlotsHint';
+    body.appendChild(hint);
+    tp3dUpdateRibbonHint();
+}
+
+// Under the toggle: which text spots the slots take, and whether they had
+// to shrink to fit the border (from the top view's fit).
+var _tp3dRibbonFit = null;
+function tp3dUpdateRibbonHint() {
+    var hint = document.getElementById('ribbonSlotsHint');
+    if (!hint) return;
+    var parts = [];
+    if (RIBBON_SLOT_LAYOUTS[textLayout]) {
+        var spots = (BACKPLATE_TEXT_SPOTS[textLayout] || {})[tp3dShapeExtraBase()] || {};
+        var locked = Object.keys(spots).filter(tp3dRibbonLockedField).map(function(f) { return BACKPLATE_FIELD_LABELS[f]; });
+        if (locked.length) parts.push(locked.join(' and ') + (locked.length > 1 ? ' are' : ' is') + ' locked: the slots take the top and bottom of the border.');
+    }
+    var fit = _tp3dRibbonFit;
+    if (fit && fit.count < 2) {
+        parts.push('\u26A0 The border is too narrow for ' + (fit.count ? 'one of the slots' : 'the slots') + '. Make it thicker.');
+    } else if (fit && fit.shrunk) {
+        parts.push('\u26A0 The slots were made smaller to fit the border (' + fit.width.toFixed(1) + ' \u00d7 ' + fit.height.toFixed(1) + ' mm).');
+    }
+    hint.textContent = parts.join(' ');
+    hint.style.display = parts.length ? '' : 'none';
+}
+
+// accessories.backplate.fit_ribbon_slots in 2D: the top and bottom slot
+// (stadiums centred on x = 0) in the border, kept RIBBON_SLOT_WALL from the
+// plate's edge and from the map. [{y, width, height, shrunk}].
+function tp3dFitRibbonSlots(outerPts, mapPts) {
+    var wall = RIBBON_SLOT_WALL;
+    var want = Math.max(1, parseFloat(SETTINGS_STATE.ribbonCutoutWidth) || 35);
+    var wantH = Math.max(RIBBON_SLOT_MIN, parseFloat(SETTINGS_STATE.ribbonSlotHeight) || 3);
+    function inside(pts, x, y) {
+        var c = false;
+        for (var i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+            var xi = pts[i][0], yi = pts[i][1], xj = pts[j][0], yj = pts[j][1];
+            if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c = !c;
+        }
+        return c;
+    }
+    function edgeDist(pts, x, y) {
+        var d = Infinity;
+        for (var i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+            var ax = pts[j][0], ay = pts[j][1], dx = pts[i][0] - ax, dy = pts[i][1] - ay;
+            var len = dx * dx + dy * dy;
+            var t = len ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / len)) : 0;
+            d = Math.min(d, Math.hypot(x - ax - t * dx, y - ay - t * dy));
+        }
+        return d;
+    }
+    function ok(x, y) {
+        var tol = 1e-4;
+        return inside(outerPts, x, y) && edgeDist(outerPts, x, y) >= wall - tol &&
+            !inside(mapPts, x, y) && edgeDist(mapPts, x, y) >= wall - tol;
+    }
+    function fits(half, h, y) {
+        var r = h / 2;
+        for (var k = 0; k <= 24; k++) {
+            var a = Math.PI * k / 24;  // each round end, then the straight sides
+            if (!ok(half + r * Math.sin(a), y + r * Math.cos(a)) || !ok(-half - r * Math.sin(a), y - r * Math.cos(a))) return false;
+        }
+        for (var m = 0; m <= 8; m++) {
+            var x = -half + 2 * half * m / 8;
+            if (!ok(x, y + r) || !ok(x, y - r)) return false;
+        }
+        return true;
+    }
+    var ob = tp3dBounds(outerPts);
+    var slots = [];
+    [1, -1].forEach(function(sign) {
+        // The free band straight up (down) from the centre, nearest the map.
+        var reach = 2 * Math.max(ob.maxy, -ob.miny, 1);
+        var lo = null, hi = null, step = reach / 2000;
+        for (var t = 0; t <= reach; t += step) {
+            var free = ok(0, sign * t);
+            if (free && lo === null) lo = t;
+            if (lo !== null) { if (free) hi = t; else break; }
+        }
+        if (lo === null || hi === null) return;
+        var h = Math.min(wantH, hi - lo);
+        if (h < RIBBON_SLOT_MIN) return;
+        var y = sign * (lo + hi) / 2;
+        if (!fits(0, h, y)) return;
+        var seg = Math.max(0, (want - h) / 2);
+        if (!fits(seg, h, y)) {
+            var a = 0, b = seg;
+            for (var n = 0; n < 30; n++) { var mid = (a + b) / 2; if (fits(mid, h, y)) a = mid; else b = mid; }
+            seg = a;
+        }
+        var width = 2 * seg + h;
+        slots.push({ y: y, width: width, height: h, shrunk: width < want - 0.05 || h < wantH - 0.05 });
+    });
+    return slots;
 }
 
 // ── Backplate top view ───────────────────────────────────────────────────
@@ -847,8 +1023,29 @@ function tp3dDrawBackplatePreview() {
         }
     }
 
+    // Ribbon slots, through the plate's border.
+    _tp3dRibbonFit = null;
+    if (outerPts && tp3dRibbonSlotsOn()) {
+        var ribbon = tp3dFitRibbonSlots(outerPts, mapPts);
+        ribbon.forEach(function(r) {
+            el('rect', { x: (-r.width / 2).toFixed(2), y: (-r.y - r.height / 2).toFixed(2),
+                         width: r.width.toFixed(2), height: r.height.toFixed(2),
+                         rx: (r.height / 2).toFixed(2), class: 'bp-hole bp-ribbon-slot' });
+        });
+        _tp3dRibbonFit = { count: ribbon.length, shrunk: ribbon.some(function(r) { return r.shrunk; }),
+                           width: ribbon.length ? Math.min.apply(null, ribbon.map(function(r) { return r.width; })) : 0,
+                           height: ribbon.length ? Math.min.apply(null, ribbon.map(function(r) { return r.height; })) : 0 };
+    }
+    tp3dUpdateRibbonHint();
+
     // Texts.
     var spots = (BACKPLATE_TEXT_SPOTS[textLayout] || {})[base] || {};
+    if (tp3dRibbonSlotsOn() && RIBBON_SLOT_LAYOUTS[textLayout]) {
+        // The slots take the top and bottom spots: no text there.
+        var openSpots = {};
+        Object.keys(spots).forEach(function(f) { if (!tp3dRibbonLockedField(f)) openSpots[f] = spots[f]; });
+        spots = openSpots;
+    }
     var inner = tp3dMeasuredInradius(mapPts, base);
     var outer = outerPts ? tp3dMeasuredInradius(outerPts, base) : inner;
     var mb = tp3dBounds(mapPts);

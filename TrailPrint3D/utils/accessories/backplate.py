@@ -51,7 +51,18 @@ DEFAULTS = {
     'textSizeTitle': 0,
     'textPlacement': False,
     'handleStyle': 'NONE',
+    # Ribbon Slots: the Medal Holder's ribbon slot (Cutout size x Slot
+    # height, see medal_holder._slots) cut through the border's top and
+    # bottom -- hexagon and octagon only (RIBBON_SLOT_SHAPES).
+    'ribbonSlots': False,
+    'cutoutWidth': medal_holder.DEFAULTS['cutoutWidth'],
+    'slotHeight': medal_holder.DEFAULTS['slotHeight'],
 }
+
+RIBBON_SLOT_SHAPES = ('HEXAGON', 'OCTAGON')
+# Material kept between a ribbon slot and the plate's edge / the map pocket (mm).
+_RIBBON_SLOT_WALL = 1.0
+_RIBBON_SLOT_MIN = 0.4
 
 # Every text field the layouts know (text_layouts._FIELD_TO_PROP values), with
 # its icon prop and the icons that prop accepts (props.py's _TEXT_ICON_ITEMS --
@@ -135,6 +146,12 @@ def sanitize_params(raw: dict | None, scene_font: str = '') -> dict:
 
     handle = str(raw.get('handleStyle') or 'NONE').upper()
     p['handleStyle'] = handle if handle in HANDLE_STYLES and temp.PREMIUMVERSION else 'NONE'
+
+    # Premium, like the medal handle.
+    p['ribbonSlots'] = (raw.get('ribbonSlots') is True and p['shape'] in RIBBON_SLOT_SHAPES
+                        and bool(temp.PREMIUMVERSION))
+    _num('cutoutWidth', 1.0, 1000.0)
+    _num('slotHeight', _RIBBON_SLOT_MIN, 20.0)
     return p
 
 
@@ -312,7 +329,9 @@ def text_spots(p):
             if face == 'top' and not shifted.contains(point.buffer((outer - inner) * 0.3)):
                 continue
         spots.append({'field': field, 'label': _FIELD_LABELS[field],
-                      'x': math.cos(a) * r, 'y': math.sin(a) * r, 'z': z, 'angle': a, 'face': face})
+                      'x': math.cos(a) * r, 'y': math.sin(a) * r, 'z': z, 'angle': a, 'face': face,
+                      # The top/bottom spot while Ribbon Slots takes it.
+                      'locked': bool(p.get('ribbonSlots')) and int(round(row[1])) % 360 in (90, 270)})
     return spots
 
 
@@ -323,6 +342,105 @@ def text_room(p):
         return p['plateThickness']
     inner, outer = _ring_radii(p)
     return max(0.0, outer - inner)
+
+
+# ── Ribbon slots ───────────────────────────────────────────────────────────
+# The Medal Holder's ribbon slot, cut through the plate in the middle of
+# the border above and below the map. Shrunk (never grown) to keep
+# _RIBBON_SLOT_WALL of material to the plate's edge and to the map pocket.
+
+
+def _stadium(half_seg, height, y):
+    from shapely.geometry import LineString, Point
+
+    if half_seg > 0:
+        return LineString([(-half_seg, y), (half_seg, y)]).buffer(height / 2, quad_segs=12)
+    return Point(0, y).buffer(height / 2, quad_segs=12)
+
+
+def ribbon_slots(p):
+    """[{'y', 'width', 'height', 'shrunk'}] for the top and bottom slot, or
+    [] when Ribbon Slots is off or the border leaves no room. 'width'/'height'
+    are what's actually cut; 'shrunk' says they're below the asked size."""
+    if not p.get('ribbonSlots') or p['shape'] not in RIBBON_SLOT_SHAPES:
+        return []
+    pocket = map_outline(p).buffer(p['tolerance'], join_style=2)
+    keep_out = None
+    # Dovetail recesses in the back face on these edges stay whole.
+    if p.get('dovetails'):
+        keep_out = medal_holder._dovetail_footprint(_dovetail_params(p))
+    return fit_ribbon_slots(shifted_outline(p), pocket, p['cutoutWidth'], p['slotHeight'], keep_out)
+
+
+def fit_ribbon_slots(outline, pocket, cutout_width, slot_height, keep_out=None):
+    """The top and bottom ribbon slot ([{'y', 'width', 'height', 'shrunk'}],
+    centred on x = 0) in the border between the plate's *outline* and the
+    map *pocket* (Shapely polygons, the map's centre at 0, 0, its top +Y),
+    each shrunk to keep _RIBBON_SLOT_WALL of material to both and to
+    *keep_out*. Shared with the Post-processing page's Backplate tool
+    (plate.cut_ribbon_slots)."""
+    from shapely.geometry import LineString
+
+    wall = _RIBBON_SLOT_WALL
+    room = outline.buffer(-wall, join_style=2).difference(pocket.buffer(wall, join_style=2))
+    if keep_out is not None:
+        room = room.difference(keep_out.buffer(wall))
+    minx, miny, maxx, maxy = outline.bounds
+    slots = []
+    for sign in (1, -1):
+        # The border's extent straight up (down) from the center: the
+        # piece of that line nearest the map, if it's broken up.
+        probe = LineString([(0, 0), (0, sign * 4 * max(maxy, -miny, 1.0))])
+        band = probe.intersection(room)
+        pieces = [g for g in getattr(band, 'geoms', [band]) if g.geom_type == 'LineString' and not g.is_empty]
+        if not pieces:
+            continue
+        piece = min(pieces, key=lambda g: min(abs(c[1]) for c in g.coords))
+        ys = [c[1] for c in piece.coords]
+        lo, hi = min(ys), max(ys)
+        height = min(slot_height, hi - lo)
+        if height < _RIBBON_SLOT_MIN:
+            continue
+        y = (lo + hi) / 2
+        # A slot filling the band exactly touches its edges: tested against
+        # a hair larger room, so rounding can't reject it.
+        fits = room.buffer(1e-4).contains
+        # Longest straight part (up to the asked one) that still fits.
+        want = max(0.0, (cutout_width - height) / 2)
+        if not fits(_stadium(0.0, height, y)):
+            continue
+        lo_seg, hi_seg = 0.0, want
+        if not fits(_stadium(want, height, y)):
+            for _ in range(30):
+                mid = (lo_seg + hi_seg) / 2
+                if fits(_stadium(mid, height, y)):
+                    lo_seg = mid
+                else:
+                    hi_seg = mid
+            want = lo_seg
+        width = 2 * want + height
+        slots.append({'y': y, 'width': width, 'height': height,
+                      'shrunk': width < cutout_width - 0.05 or height < slot_height - 0.05})
+    return slots
+
+
+def ribbon_slot_geometry(slots):
+    """ribbon_slots / fit_ribbon_slots' slots as one Shapely geometry."""
+    from shapely.ops import unary_union
+
+    return unary_union([_stadium((s['width'] - s['height']) / 2, s['height'], s['y']) for s in slots])
+
+
+def _cut_ribbon_slots(p, plate):
+    """Cut ribbon_slots(p) through the whole plate (it lies at z 0..t)."""
+    slots = ribbon_slots(p)
+    if not slots:
+        return
+    geom = ribbon_slot_geometry(slots)
+    t = p['plateThickness']
+    collection = plate.users_collection[0] if plate.users_collection else bpy.context.collection
+    # Past both faces so the boolean never meets coplanar faces.
+    medal_holder._subtract(plate, geom, -1.0, t + 1.0, collection, "RibbonSlots")
 
 
 # ── Dovetails ──────────────────────────────────────────────────────────────
@@ -460,8 +578,9 @@ def build_objects(p, name='Backplate', keep_selection=False):
             # Sit it on the ground: local [-t, 0] -> world [0, t].
             plate.location.z += t
 
-            # Only the fields whose spot is still on the (shifted) plate.
-            room = {s['field'] for s in text_spots(p)}
+            # Only the fields whose spot is still on the (shifted) plate,
+            # and not taken by a ribbon slot.
+            room = {s['field'] for s in text_spots(p) if not s['locked']}
             fields = {prop for prop, spec in p['texts'].items() if spec and prop in room}
             if p['textLayout'] != 'NONE' and fields:
                 inset = p['textPlacement']
@@ -475,6 +594,7 @@ def build_objects(p, name='Backplate', keep_selection=False):
 
             plateInsert(plate, map_stub)
             _cut_dovetails(p, plate)
+            _cut_ribbon_slots(p, plate)
             # The z lifts above only reach matrix_world (read by write_glb)
             # on the next update -- plateInsert skips its own at depth 0.
             bpy.context.view_layer.update()
@@ -526,6 +646,10 @@ def preview_info(p):
         # The page's "Half in" preset: halfway to a neighbour as close as
         # this plate's border (like tiled backplates meet).
         'borderWidth': p['objSize'] * p['outerBorderSize'] / 200.0,
+        # Ribbon Slots as cut (sizes the border could fit), and the text
+        # fields they take (the page locks those).
+        'ribbonSlots': ribbon_slots(p),
+        'ribbonSlotFields': sorted({s['field'] for s in text_spots(p) if s['locked']}),
     }
 
 

@@ -63,6 +63,8 @@ html,body{overflow:hidden;background:#1e1e1e;color:#dedede;
 .chip-st.ok{color:#3db85a}
 .chip-st.fail{color:#c03030}
 .chip-st.act{color:#d0d0d0}
+.chip-st .dl{width:18px;height:18px;vertical-align:middle;animation:tp3d-dlpulse 1.2s ease-in-out infinite}
+@keyframes tp3d-dlpulse{0%,100%{opacity:1;transform:translateY(0)}50%{opacity:.45;transform:translateY(2px)}}
 #info-wrap{background:#181818;border-radius:6px;padding:8px 10px;display:none;
            height:150px;overflow-y:auto;scrollbar-width:thin;scrollbar-color:#333 transparent}
 .phase{font-size:10.5px;color:#858585;overflow:hidden;text-overflow:ellipsis;
@@ -242,6 +244,14 @@ function renderFetchItems(items) {
     else if (status === 'filtered') { stTxt = '0';         stCls = 'ok'; }
     else if (status === 'pending')  { stTxt = '&ndash;';   stCls = ''; }
     else if (status === 'ready')    { stTxt = '&#x2193;';  stCls = 'act'; }
+    // OSM elements count Overpass requests (usually one for the whole map),
+    // so their percentage sat at 0 % and then jumped to 100 %: a download
+    // icon instead. Elevation and land cover count tiles and keep theirs.
+    else if (item.key !== 'elevation' && item.key !== 'landcover') {
+      stTxt = '<svg class="dl" viewBox="0 0 24 24" aria-label="Downloading" fill="none" stroke="currentColor" '
+            + 'stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>';
+      stCls = 'act';
+    }
     else                           { stTxt = pct + '%';   stCls = 'act'; }
     var badgeContent = (ICONS && ICONS[item.key]) ? ICONS[item.key] : esc(item.icon || '?');
     var chip = document.createElement('span');

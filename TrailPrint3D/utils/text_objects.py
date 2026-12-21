@@ -512,7 +512,14 @@ def _fit_jigsaw_mark(obj, rects, cx, cy, size):
     return best_s, best_x, best_y
 
 
-def BottomText(obj):
+# A one-line bottom mark is at most this share of the object's size wide,
+# so a long name stays on the underside instead of running past its edge.
+BOTTOM_MARK_MAX_WIDTH = 0.8
+
+
+def BottomText(obj, text=None):
+    """The mirrored name mark for *obj*'s underside: *text* (e.g. the
+    Post-processing page's file name), else the object's own name."""
 
     from . import transform_MapObject  # deferred to avoid circular import at load time
 
@@ -547,7 +554,7 @@ def BottomText(obj):
         mark_text = f"{label_match.group(1)}\n{label_match.group(2)}" if label_match else name
         text_size = 1.0
     else:
-        mark_text = name
+        mark_text = " ".join(str(text).split()) if text and str(text).strip() else name
         text_size = size / 10
 
     # Always Arial Black, regardless of the user's selected font (not available on Linux -> scene font)
@@ -586,6 +593,15 @@ def BottomText(obj):
         tName.data.space_line = 0.65
 
     convert_text_to_mesh("t_name", obj.name, False)
+
+    if not is_jigsaw and tName.data.vertices:
+        # Shrink a long one to fit (the text is centred on its origin).
+        vxs = [v.co.x for v in tName.data.vertices]
+        width = (max(vxs) - min(vxs)) * abs(tName.scale.x)
+        limit = size * BOTTOM_MARK_MAX_WIDTH
+        if width > limit > 0:
+            tName.scale.x *= limit / width
+            tName.scale.y *= limit / width
 
     if is_jigsaw:
         verts = [(v.co.x, v.co.y) for v in tName.data.vertices]

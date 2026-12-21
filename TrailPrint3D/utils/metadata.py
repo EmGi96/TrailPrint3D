@@ -471,18 +471,30 @@ def stamp_generation_notes(obj, elements_on=True):
     from .. import progress  # deferred to avoid circular import at load time
 
     warnings = [[str(msg), str(icon)] for msg, icon in progress.WarningsOverlay._messages]
+    fetch_items = progress.ProgressOverlay.get().fetch_items or []
     elements = [
         [str(item.get("key")), item.get("status")]
-        for item in (progress.ProgressOverlay.get().fetch_items or [])
+        for item in fetch_items
         if item.get("status") in _NOTE_ELEMENT_STATUSES
     ]
     # Settings > Disable Cache: easy to forget, and it makes every
     # generation download everything again.
     tp3d = getattr(bpy.context.scene, "tp3d", None)
     cache_disabled = bool(getattr(tp3d, "disableCache", False))
+    # Where the map elements came from (tp3d.elementSource, "OSM" or
+    # "WORLDCOVER"), only when any element was fetched at all -- every
+    # progress item but the elevation is one.
+    any_elements = any(item.get("key") != "elevation" for item in fetch_items)
+    element_source = str(getattr(tp3d, "elementSource", "") or "") if any_elements else ""
+    # Elements switched off in the page's prefetch preview, per kind
+    # ({"FOREST": [off, total]}) -- set for this run by the generator.
+    from .osm import exclusions  # deferred to avoid circular import at load time
+
+    disabled = exclusions.get_excluded_summary() if elements_on else {}
     obj[GENERATION_NOTES_PROP] = json.dumps(
         {"warnings": warnings, "elements": elements, "elementsOn": bool(elements_on),
-         "cacheDisabled": cache_disabled}
+         "cacheDisabled": cache_disabled, "elementSource": element_source,
+         "disabledElements": disabled}
     )
 
 

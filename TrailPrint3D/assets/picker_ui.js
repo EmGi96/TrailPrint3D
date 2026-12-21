@@ -222,8 +222,10 @@ function tp3dShowGenerationProgress(progressPort, opts) {
 }
 
 // Free-vs-Premium comparison, opened by the "Upgrade" button next to the
-// generator name on the free pages (any button with data-upgrade-panel --
-// the premium pages simply don't have one). Links are the same Patreon /
+// generator name on the free pages (any button with data-upgrade-panel), and
+// on the premium pages by their "✓ Premium" badge (data-premium-panel: the
+// same table, worded for someone who has it, without the links -- and not a
+// data-upgrade-panel, so the support prompt below stays free-only). Links are the same Patreon /
 // Thangs pair as the Blender sidebar's "Upgrade to Premium" box
 // (operators.TP3D_OT_open_website / TP3D_OT_open_thangs).
 var TP3D_UPGRADE_LINKS = [
@@ -258,7 +260,8 @@ var TP3D_UPGRADE_ROWS = [
 ];
 // *mapsGenerated*: set when opened for the every-100-generations support
 // prompt (see below) -- adds a thank-you note above the comparison.
-function tp3dShowUpgradePanel(mapsGenerated) {
+// *owned*: opened from a premium page's badge.
+function tp3dShowUpgradePanel(mapsGenerated, owned) {
     var modal = document.getElementById('tp3dUpgrade');
     if (!modal) {
         function cell(value) {
@@ -270,9 +273,9 @@ function tp3dShowUpgradePanel(mapsGenerated) {
         modal.id = 'tp3dUpgrade';
         modal.className = 'tp3d-modal';
         modal.innerHTML = '<div class="tp3d-modal-box upgrade-box"><div class="modal-header">'
-            + '<span>Upgrade to Premium</span><button type="button" class="tp3d-modal-close-btn" title="Close">×</button></div>'
+            + '<span class="upgrade-title">Upgrade to Premium</span><button type="button" class="tp3d-modal-close-btn" title="Close">×</button></div>'
             + '<p class="upgrade-thanks" hidden></p>'
-            + '<p class="upgrade-intro">Premium unlocks every generator and tool in TrailPrint3D, and supports its development.</p>'
+            + '<p class="upgrade-intro upgrade-lead">Premium unlocks every generator and tool in TrailPrint3D, and supports its development.</p>'
             + '<table class="upgrade-table"><thead><tr><th scope="col">Feature</th><th scope="col">Free</th>'
             + '<th scope="col" class="upgrade-premium-col">Premium</th></tr></thead><tbody>'
             + TP3D_UPGRADE_ROWS.map(function(row) {
@@ -284,19 +287,24 @@ function tp3dShowUpgradePanel(mapsGenerated) {
                     + cell(row[1]) + cell(row[2]) + '</tr>';
             }).join('')
             + '</tbody></table>'
-            + '<p class="upgrade-intro">Download the Premium version from either link below and install it in Blender '
+            + '<div class="upgrade-get"><p class="upgrade-intro">Download the Premium version from either link below and install it in Blender '
             + 'the same way as the free version.</p>'
             + '<div class="upgrade-links">'
             + TP3D_UPGRADE_LINKS.map(function(link) {
                 return '<a class="btn-send upgrade-link" href="' + link.url + '" target="_blank" rel="noopener">' + link.label + '</a>';
             }).join('')
-            + '</div></div>';
+            + '</div></div></div>';
         modal.querySelector('.tp3d-modal-close-btn').addEventListener('click', function() { modal.classList.remove('open'); });
         modal.addEventListener('click', function(event) {
             if (event.target === modal) modal.classList.remove('open');
         });
         document.body.appendChild(modal);
     }
+    modal.querySelector('.upgrade-title').textContent = owned ? 'TrailPrint3D Premium' : 'Upgrade to Premium';
+    modal.querySelector('.upgrade-lead').textContent = owned
+        ? 'Premium is active: every generator and tool in TrailPrint3D is unlocked. Thank you for supporting its development!'
+        : 'Premium unlocks every generator and tool in TrailPrint3D, and supports its development.';
+    modal.querySelector('.upgrade-get').hidden = !!owned;
     var thanks = modal.querySelector('.upgrade-thanks');
     thanks.hidden = !mapsGenerated;
     if (mapsGenerated) {
@@ -307,7 +315,9 @@ function tp3dShowUpgradePanel(mapsGenerated) {
     modal.classList.add('open');
 }
 document.addEventListener('click', function(event) {
-    if (event.target.closest && event.target.closest('[data-upgrade-panel]')) tp3dShowUpgradePanel();
+    if (!event.target.closest) return;
+    if (event.target.closest('[data-upgrade-panel]')) tp3dShowUpgradePanel();
+    else if (event.target.closest('[data-premium-panel]')) tp3dShowUpgradePanel(0, true);
 });
 
 // Every 100 generations (free version only) the pages with an Upgrade button

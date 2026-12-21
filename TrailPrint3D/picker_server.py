@@ -1993,6 +1993,23 @@ class _Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
+        if self.path == '/cache_size':
+            # The Settings popup's "Cache size" (Other tab) -- the sidebar's
+            # figure; never blocks, the page polls while 'scanning'.
+            from .utils import elevation
+
+            size, scanning = elevation.cache_size_status()
+            body = json.dumps({
+                'bytes': size,
+                'text': None if size is None else elevation.format_cache_size(size),
+                'scanning': scanning,
+            }).encode('utf-8')
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if self.path == '/dem_coverage':
             body = json.dumps(_current_dem_coverage()).encode('utf-8')
             self.send_response(200)

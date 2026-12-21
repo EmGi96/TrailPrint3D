@@ -485,6 +485,8 @@ body { font-family: 'Segoe UI', system-ui, sans-serif; font-size: 0.875rem; line
     border-radius: 50%; padding: 0; font-size: 10px; font-weight: 600; background: none; border: 1px solid #5c6573; color: var(--text-muted); }
 .trail-option > .preview-btn:hover { border-color: var(--accent); color: var(--text-primary); background: none; }
 .api-cache-group { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+/* "Cache size: 1.2 GB" under the Clear Cache row's label (tp3dBuildClearCacheRow). */
+.tp3d-cache-size { display: block; font-size: 11px; font-weight: normal; color: var(--text-secondary); margin-top: 2px; }
 /* Settings popup's Local DEM File path (tp3dBuildDemPathRow) -- a long path
    is cut off with an ellipsis; the full one is its tooltip. */
 .dem-path-cell { flex: 1; min-width: 0; }
@@ -715,6 +717,16 @@ button.element-chip:active { background: rgba(255,255,255,0.16); }
    assets/rect_editor.js). */
 #totalSizeInfo { font-size: 11px; color: var(--text-secondary); text-align: center; margin-top: -8px; white-space: pre-line; }
 #totalSizeInfo:empty { display: none; }
+/* The readout's Scale value: click to type a scale (tp3dEditPrintScale). */
+#totalSizeInfo .tp3d-scale-edit {
+    font: inherit; color: inherit; background: none; border: none; padding: 0; cursor: pointer;
+    text-decoration: underline dotted; text-underline-offset: 2px;
+}
+#totalSizeInfo .tp3d-scale-edit:hover, #totalSizeInfo .tp3d-scale-edit:focus-visible { color: var(--accent, #E97826); }
+#totalSizeInfo .tp3d-scale-input {
+    font: inherit; width: 90px; padding: 1px 4px; text-align: center;
+    color: var(--text-primary, inherit); background: var(--surface-field); border: 1px solid var(--border); border-radius: 3px;
+}
 .sidebar-divider { width: 100%; border: none; border-top: 1px solid var(--border); margin: 0; }
 #advancedSection { border: 1px solid var(--border); border-radius: 4px; }
 #advancedSection summary { padding: 8px 10px; font-size: 12px; font-weight: bold; color: var(--text-secondary);
@@ -815,6 +827,8 @@ button.element-chip:active { background: rgba(255,255,255,0.16); }
     border-radius: 4px; padding: 4px 6px; font-size: 12px; font-family: inherit; cursor: pointer; text-align: left; }
 .shape-extras-ui .se-icon-btn:hover { border-color: var(--accent); }
 .shape-extras-ui .se-text-row input[type=text] { flex: 1; min-width: 0; }
+.shape-extras-ui .se-text-locked, .shape-extras-ui .se-premium-locked { opacity: 0.55; }
+.shape-extras-ui .se-text-locked input[type=text], .shape-extras-ui .se-text-locked .se-icon-btn { cursor: not-allowed; }
 .shape-extras-ui .se-handle-switch { display: flex; gap: 4px; width: 100%; }
 .shape-extras-ui .se-handle-switch .element-mode-btn { flex: 1 1 0; min-width: 0; }
 
@@ -1103,9 +1117,13 @@ input[type=range] { min-width: 0; min-height: var(--control-height); }
     color: #f2c14e; font-size: 13px; font-weight: 600; font-family: inherit; white-space: nowrap; cursor: pointer;
     box-shadow: 0 2px 8px rgba(0,0,0,0.35); }
 .upgrade-btn:hover, .upgrade-btn:focus-visible { background: #e0a526; color: #1a1a1a; }
-/* Premium pages: the same spot shows "✓ Premium" -- a label, not a button. */
-.upgrade-btn.premium-badge, .upgrade-btn.premium-badge:hover { display: inline-block; background: rgba(26,26,26,0.88); color: #f2c14e; cursor: default; }
+/* Premium pages: the same spot shows "✓ Premium", which opens the same panel
+   (worded for a Premium user, without the links). */
+.upgrade-btn.premium-badge { display: inline-block; }
 .upgrade-box { width: 30rem; }
+/* The panel's "Download ... from either link below" part, hidden on Premium. */
+.upgrade-get { display: flex; flex-direction: column; gap: 10px; }
+.upgrade-get[hidden] { display: none; }
 .upgrade-thanks { margin: 0; padding: 10px 12px; border: 1px solid #e0a526; border-radius: 6px;
     background: rgba(224,165,38,0.1); font-size: 0.8125rem; line-height: 1.5; color: var(--text-primary); }
 .upgrade-thanks[hidden] { display: none; }

@@ -1355,14 +1355,15 @@ class TP3D_OT_bottom_mark(bpy.types.Operator):
 
         return {"FINISHED"}
 
-    def _mark_tile(self, context, zobj, bottomMarkCutout, target=None):
-        """Mark *zobj*'s underside with its name. *target*: the object the
-        mark goes into instead, below *zobj* (its backplate) -- the mark is
-        still *zobj*'s name and size, moved down to *target*'s bottom."""
+    def _mark_tile(self, context, zobj, bottomMarkCutout, target=None, text=None):
+        """Mark *zobj*'s underside with its name, or *text* instead.
+        *target*: the object the mark goes into instead, below *zobj* (its
+        backplate) -- the mark is still *zobj*'s size, moved down to
+        *target*'s bottom."""
         zobj.select_set(True)
         bpy.context.view_layer.objects.active = zobj
 
-        mark = utils.BottomText(zobj)
+        mark = utils.BottomText(zobj, text)
 
         if target is not None and target is not zobj:
             def bottom_z(obj):
@@ -4385,7 +4386,7 @@ class TP3D_OT_puzzle_configurator(bpy.types.Operator):
             stay_open = bool(data.get("stay_open"))
             # OSM elements switched off in the picker's prefetch preview --
             # dropped from every fetched tile for this one generation only.
-            exclusions.set_excluded(data.get("excluded_ids"))
+            exclusions.set_excluded(data.get("excluded_ids"), data.get("excluded_summary"))
             # Jigsaw pieces use whatever minThickness the user already has
             # set in the sidebar, same as every other generator -- no longer
             # forced to 0 (or, with "Terrain on Frame" on, to a small
@@ -5272,7 +5273,7 @@ class TP3D_OT_map_generator(bpy.types.Operator):
 
         # OSM elements the user switched off in the picker's prefetch preview
         # -- dropped from every fetched tile for this one generation only.
-        exclusions.set_excluded(data.get("excluded_ids"))
+        exclusions.set_excluded(data.get("excluded_ids"), data.get("excluded_summary"))
         try:
             self._apply_result_body(context, data)
         finally:

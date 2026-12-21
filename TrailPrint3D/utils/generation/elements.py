@@ -126,13 +126,19 @@ def _raise_overlays_with_plate(gen, lift):
 
 def _rg_create_text_and_overlays(gen: GenerationContext):
     from ..outline import shift_outline_keys  # deferred
-    from ..plate import create_generic_plate  # deferred
+    from ..accessories.backplate import RIBBON_SLOT_SHAPES  # deferred
+    from ..plate import create_generic_plate, cut_ribbon_slots  # deferred
     from ..scene import (
         set_origin_to_3d_cursor,
         transform_MapObject,
     )
     from ..terrain import plateInsert  # deferred
-    from ..text_layouts import apply_text_layout  # deferred
+    from ..text_layouts import (  # deferred
+        RIBBON_SLOT_LAYOUTS,
+        apply_text_layout,
+        fields_for_layout,
+        ribbon_slot_fields,
+    )
 
     try:
         from ...premium.utils_pe import (
@@ -158,6 +164,15 @@ def _rg_create_text_and_overlays(gen: GenerationContext):
     plate_mode = getattr(gen.settings, "plateMode", "NONE")
     text_layout = getattr(gen.settings, "textLayout", "NONE")
     shape = gen.settings.shape
+    # Ribbon Slots (Post-processing page's Backplate tool): a single map's
+    # Solid Plate only, never a tile of a tiled one. Premium.
+    ribbon_slots = (
+        temp.PREMIUMVERSION
+        and plate_mode == "SOLID_PLATE"
+        and bool(getattr(gen.settings, "ribbonSlots", False))
+        and getattr(gen.settings, "plateClip", None) is None
+        and shape in RIBBON_SLOT_SHAPES
+    )
 
     # --- 1. Plate --------------------------------------------------------
     if plate_mode == "SOLID_PLATE":
@@ -172,6 +187,16 @@ def _rg_create_text_and_overlays(gen: GenerationContext):
             # One tile of a tiled backplate (post_process's Backplate tool).
             clip=getattr(gen.settings, "plateClip", None),
         )
+        if plateobj is not None and ribbon_slots:
+            # Before it's moved: cut_ribbon_slots works at the origin.
+            cut_ribbon_slots(
+                plateobj,
+                shape,
+                gen.settings.plateThickness,
+                gen.settings.ribbonCutoutWidth,
+                gen.settings.ribbonSlotHeight,
+                shape_rotation=gen.settings.shapeRotation,
+            )
         if plateobj is not None:
             tp3d = bpy.context.scene.tp3d
             transform_MapObject(
@@ -227,6 +252,12 @@ def _rg_create_text_and_overlays(gen: GenerationContext):
         _raise_overlays_with_plate(gen, gen.settings.plateThickness)
 
     # --- 3. Text layout --------------------------------------------------
+    only_fields = getattr(gen.settings, "textFields", None)
+    if ribbon_slots and text_layout in RIBBON_SLOT_LAYOUTS:
+        # The slots take the top and bottom of the border: no text there.
+        only_fields = set(only_fields if only_fields is not None
+                          else fields_for_layout(text_layout, shape))
+        only_fields -= set(ribbon_slot_fields(text_layout, shape))
     if text_layout != "NONE":
         inset = gen.settings.textPlacement
         textobj = apply_text_layout(
@@ -238,7 +269,7 @@ def _rg_create_text_and_overlays(gen: GenerationContext):
             inset_depth=gen.settings.plateInsertValue or 0.8,
             # Only these fields (one tile of a tiled backplate, whose
             # border is cut away where it faces another tile).
-            only_fields=getattr(gen.settings, "textFields", None),
+            only_fields=only_fields,
         )
         if (
             textobj is not None

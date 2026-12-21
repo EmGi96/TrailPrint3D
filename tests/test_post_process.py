@@ -726,6 +726,43 @@ def test_dovetails_and_bottom_mark():
     session.dispose()
 
 
+def test_bottom_mark_texts_use_the_file_name():
+    """The page's file name goes on the underside -- numbered 001, 002 ...
+    with several maps (in page order), the map's own name without one."""
+    a = _terrain_map("Tile001")
+    b = _terrain_map("Tile002", offset=(120.0, 0.0))
+    single = _session([a])
+    assert single.bottom_mark_texts(bpy.context, "  Saint  Tammany Parish ") == {"Tile001": "Saint Tammany Parish"}
+    assert single.bottom_mark_texts(bpy.context, "") == {}
+    # The page's order is the session's (find_page_maps sorts by name).
+    tiles = _session([a, b])
+    assert tiles.bottom_mark_texts(bpy.context, "Parish") == {"Tile001": "Parish 001", "Tile002": "Parish 002"}
+    puzzle = post_process.PostProcessSession(["Tile001"], puzzle=True)
+    assert puzzle.bottom_mark_texts(bpy.context, "Parish") == {}
+    single.dispose()
+    tiles.dispose()
+    puzzle.dispose()
+
+
+def test_bottom_mark_long_name_stays_on_the_map():
+    a = _terrain_map("NameMap", size=100.0)
+    _select([a])
+    session = _session([a])
+    _material("TRAIL", (0.8, 0.1, 0.1))
+    result = session.apply(bpy.context, "bottom_mark", {
+        "cutout": False, "name": "Saint Tammany Parish Long Long Name"})
+    assert result["messages"][0]["level"] == "INFO", _messages_text(result)
+    # The inlay is joined into the map, in the TRAIL material.
+    a = bpy.data.objects["NameMap"]
+    slot = next(i for i, m in enumerate(a.data.materials) if m and m.name == "TRAIL")
+    verts = {v for p in a.data.polygons if p.material_index == slot for v in p.vertices}
+    assert verts
+    xs = [(a.matrix_world @ a.data.vertices[v].co).x for v in verts]
+    assert max(xs) - min(xs) <= 80.0 + 1e-3, max(xs) - min(xs)
+    assert max(xs) - min(xs) > 40.0, "shrunk to fit, not to nothing"
+    session.dispose()
+
+
 def test_dovetails_small_map_gets_no_connectors():
     """Maps of 75 mm or less get smaller dovetails, which no connector in
     connectors.blend fits: the cut still happens, with a warning."""
@@ -738,6 +775,78 @@ def test_dovetails_small_map_gets_no_connectors():
     assert any(m["level"] == "WARNING" and "75 mm" in m["text"] for m in result["messages"]), \
         _messages_text(result)
     assert not [o for o in bpy.context.scene.objects if o.get("Object type") == "CONNECTOR"]
+    session.dispose()
+
+
+def _world_box(obj):
+    corners = [obj.matrix_world @ mathutils.Vector(c) for c in obj.bound_box]
+    return (min(c.x for c in corners), min(c.y for c in corners), min(c.z for c in corners),
+            max(c.x for c in corners), max(c.y for c in corners), max(c.z for c in corners))
+
+
+def test_holder_added_beside_the_map_and_undone():
+    """The stand from holder.blend for the map's shape, scaled from the
+    100 mm one to the map's width, beside it (+X) on its underside, on
+    the page with it -- and only once."""
+    a = _terrain_map("HolderMap", size=150.0)
+    _select([a])
+    session = _session([a])
+    info = session.info(bpy.context)["maps"][0]
+    assert info["holderReason"] is None and not info["holder"], info["holderReason"]
+    result = session.apply(bpy.context, "holder", {})
+    assert result["messages"][0]["level"] == "INFO", _messages_text(result)
+    a = bpy.data.objects["HolderMap"]
+    holders = _objects_of("HOLDER")
+    assert len(holders) == 1, [o.name for o in holders]
+    h = holders[0]
+    assert h.get("PARENT") == a and h.get("ExportGroup") == 0 and "objSize" not in h
+    hx0, hy0, hz0, hx1, hy1, _hz1 = _world_box(h)
+    mx0, my0, mz0, mx1, my1, _mz1 = _world_box(a)
+    # holder.blend's Square Stand is 105 mm wide for a 100 mm map.
+    assert abs((hx1 - hx0) - 105.0 * 1.5) < 1.0, hx1 - hx0
+    assert hx0 > mx1 and abs(hz0 - mz0) < 1e-4
+    assert abs((hy0 + hy1) / 2 - (my0 + my1) / 2) < 1e-3
+    assert h.name in {o.name for o in session.page_objects(bpy.context)[1]}
+    info = session.info(bpy.context)["maps"][0]
+    assert info["holder"] and info["holderReason"], info
+    again = session.apply(bpy.context, "holder", {})
+    assert again["messages"][-1]["level"] == "WARNING", _messages_text(again)
+    assert len(_objects_of("HOLDER")) == 1
+    session.undo(bpy.context)
+    assert not _objects_of("HOLDER")
+    session.dispose()
+
+
+def test_holders_for_several_maps_do_not_overlap():
+    a = _terrain_map("HolderHex", shape="HEXAGON")
+    b = _terrain_map("HolderCircle", offset=(120.0, 0.0), shape="CIRCLE")
+    _select([a, b])
+    session = _session([a, b])
+    result = session.apply(bpy.context, "holder", {})
+    assert result["messages"][0]["level"] == "INFO", _messages_text(result)
+    holders = _objects_of("HOLDER")
+    assert len(holders) == 2, [o.name for o in holders]
+    boxes = [_world_box(h) for h in holders]
+    (ax0, ay0, _a, ax1, ay1, _b), (bx0, by0, _c, bx1, by1, _d) = boxes
+    assert ax1 <= bx0 or bx1 <= ax0 or ay1 <= by0 or by1 <= ay0, boxes
+    assert {h["PARENT"].name for h in holders} == {"HolderHex", "HolderCircle"}
+    session.dispose()
+
+
+def test_holder_greyed_out_where_none_fits():
+    ellipse = _terrain_map("HolderEllipse", shape="ELLIPSE")
+    hexagon = _terrain_map("HolderTurned", offset=(150.0, 0.0), shape="HEXAGON")
+    hexagon["shapeRotation"] = 30
+    upright = _terrain_map("HolderUpright", offset=(300.0, 0.0), shape="HEXAGON")
+    upright["shapeRotation"] = -120
+    _select([ellipse, hexagon, upright])
+    session = _session([ellipse, hexagon, upright])
+    reasons = {m["name"]: m["holderReason"] for m in session.info(bpy.context)["maps"]}
+    assert reasons["HolderEllipse"] and reasons["HolderTurned"], reasons
+    assert reasons["HolderUpright"] is None, reasons
+    result = session.apply(bpy.context, "holder", {"map": "x"}, disabled={"HolderUpright"})
+    assert not _objects_of("HOLDER")
+    assert all(m["level"] == "WARNING" for m in result["messages"]), _messages_text(result)
     session.dispose()
 
 
@@ -880,6 +989,77 @@ def test_backplate_solid_plate_apply_and_undo():
     assert abs(bpy.data.objects[trail_name].location.z - trail_z) < 1e-6
     assert not [o for o in bpy.context.scene.objects if o.get("Object type") in {"PLATE", "TEXT"}]
     session.dispose()
+
+
+def _plate_hit(plate, x, y):
+    """Whether a ray straight down at world (x, y) hits *plate*."""
+    inv = plate.matrix_world.inverted()
+    origin = inv @ mathutils.Vector((x, y, 50.0))
+    direction = (inv.to_3x3() @ mathutils.Vector((0.0, 0.0, -1.0))).normalized()
+    return plate.ray_cast(origin, direction)[0]
+
+
+def test_backplate_ribbon_slots_on_a_hexagon_plate():
+    if not temp.PREMIUMVERSION:
+        return  # Ribbon Slots are Premium (test_backplate_ribbon_slots_need_premium)
+    m = _backplate_map("RibbonHex", offset=(0.0, 0.0), shape="HEXAGON")
+    # Flat top/bottom hexagon, 100 mm corner to corner (86.6 mm tall).
+    pts = [(50.0 * math.cos(math.radians(60 * i)), 50.0 * math.sin(math.radians(60 * i))) for i in range(6)]
+    m["outline_wkt"] = m["map_polygon_wkt"] = "POLYGON ((" + ", ".join(
+        f"{x:.6f} {y:.6f}" for x, y in pts + pts[:1]) + "))"
+    session = _session([m])
+    settings = dict(_BACKPLATE_SETTINGS, plateInsertValue=0.0, textfield1="Side", textfield3="Bottom",
+                    ribbonSlots=True, ribbonCutoutWidth=35.0, ribbonSlotHeight=3.0)
+    result = session.apply(bpy.context, "backplate", {
+        "plateMode": "SOLID_PLATE", "textLayout": "OUTER_EDGE", "settings": settings})
+    assert result["messages"][0]["level"] == "INFO", _messages_text(result)
+    m = bpy.data.objects["RibbonHex"]
+    plate = next(o for o in bpy.context.scene.objects if o.get("Object type") == "PLATE")
+    assert plate.get("ribbonSlots"), dict(plate)
+    # The border runs from the map's flat top (43.3) to the plate's (53.3):
+    # each slot sits in its middle, 35 mm long.
+    for y in (48.3, -48.3):
+        assert not _plate_hit(plate, 0.0, y), y
+        assert not _plate_hit(plate, 16.0, y), y
+        assert _plate_hit(plate, 20.0, y), y
+        assert _plate_hit(plate, 0.0, y + 3.0) and _plate_hit(plate, 0.0, y - 3.0), y
+    # Title and Text 3 (top and bottom) aren't built; Text 1 is.
+    text = next(o for o in bpy.context.scene.objects if o.get("Object type") == "TEXT")
+    verts = [text.matrix_world @ v.co for v in text.data.vertices]
+    assert verts and not [v for v in verts if abs(v.x) < 8 and abs(v.y) > 40], "text in a slot spot"
+    assert [v for v in verts if v.x < -20 and v.y > 20], "Text 1 missing"
+    saved = session.info(bpy.context)["maps"][0]["backplateSettings"]["settings"]
+    assert saved["ribbonSlots"] is True and saved["titlefield"] == "Hello", saved
+    # The Backplate Text tool offers no balls on the slots' spots.
+    fields = {s["field"] for s in post_process.edge_text_spots(m, post_process.find_companions(bpy.context, [m]))}
+    assert "titlefield" not in fields and "textfield3" not in fields and "textfield1" in fields, fields
+
+    # Off again: a plain plate, the title back.
+    again = session.apply(bpy.context, "backplate", {"plateMode": "SOLID_PLATE", "textLayout": "OUTER_EDGE",
+                                                      "settings": dict(settings, ribbonSlots=False)})
+    assert again["messages"][0]["level"] == "INFO", _messages_text(again)
+    plate = next(o for o in bpy.context.scene.objects if o.get("Object type") == "PLATE")
+    assert not plate.get("ribbonSlots") and _plate_hit(plate, 0.0, 48.3)
+    text = next(o for o in bpy.context.scene.objects if o.get("Object type") == "TEXT")
+    assert [v for v in (text.matrix_world @ v.co for v in text.data.vertices) if abs(v.x) < 8 and v.y > 40]
+    session.dispose()
+
+
+def test_backplate_ribbon_slots_need_premium():
+    saved = temp.PREMIUMVERSION
+    try:
+        temp.PREMIUMVERSION = False
+        m = _backplate_map("RibbonFree", offset=(0.0, 0.0), shape="HEXAGON")
+        session = _session([m])
+        result = session.apply(bpy.context, "backplate", {
+            "plateMode": "SOLID_PLATE", "textLayout": "NONE",
+            "settings": dict(_BACKPLATE_SETTINGS, plateInsertValue=0.0, ribbonSlots=True)})
+        assert result["messages"][0]["level"] == "INFO", _messages_text(result)
+        plate = next(o for o in bpy.context.scene.objects if o.get("Object type") == "PLATE")
+        assert not plate.get("ribbonSlots") and not bpy.context.scene.tp3d.ribbonSlots
+        session.dispose()
+    finally:
+        temp.PREMIUMVERSION = saved
 
 
 def test_underside_goes_into_the_backplate_unless_hidden():
@@ -2103,6 +2283,33 @@ def test_new_generation_clears_the_previous_ones():
     assert "FirstMap" in bpy.data.objects
 
 
+def test_remove_previous_models_off_keeps_them():
+    """The Settings popup's "Remove Previous Models" (Other tab), on by
+    default: off, a new generation leaves the earlier ones in the scene;
+    back on, it clears them again. Set through the page's /update_setting."""
+    from TrailPrint3D.utils import scene as scene_utils
+    from TrailPrint3D.utils import ui_state
+
+    tp3d = bpy.context.scene.tp3d
+    assert tp3d.removePreviousModels is True
+    try:
+        ui_state.apply_setting_update(tp3d, "removePreviousModels", False)
+        assert tp3d.removePreviousModels is False
+        with scene_utils.generation_collection(bpy.context, "map", "Map"):
+            _terrain_map("KeptA")
+        with scene_utils.generation_collection(bpy.context, "map", "Map"):
+            _terrain_map("KeptB", offset=(200.0, 0.0))
+        assert "KeptA" in bpy.data.objects and "KeptB" in bpy.data.objects
+
+        ui_state.apply_setting_update(tp3d, "removePreviousModels", True)
+        with scene_utils.generation_collection(bpy.context, "map", "Map"):
+            _terrain_map("KeptC", offset=(400.0, 0.0))
+        assert "KeptA" not in bpy.data.objects and "KeptB" not in bpy.data.objects
+        assert "KeptC" in bpy.data.objects
+    finally:
+        tp3d.removePreviousModels = True
+
+
 def test_generations_get_telling_names_and_can_be_renamed():
     """A new generation is named after what the user gave (typed or the GPX
     track's name), else the place it shows, else its coordinates; puzzles
@@ -2603,6 +2810,24 @@ def test_trees_on_forest_faces_apply_and_undo():
     m = bpy.context.scene.objects["TreeMap"]
     assert any(p.material_index == 1 for p in m.data.polygons)
     assert not m.get("Trees")
+
+
+def test_trees_on_a_huge_map_with_wide_crowns():
+    """No map scale is too small for trees: at 1:1,000,000 (the 100 mm map
+    spans 100 km) 1 km crowns print about 1 mm wide."""
+    m = _tree_map("HugeTreeMap", scale_mm_per_km=1.0)
+    session = _session([m])
+    info = session.info(bpy.context)["maps"][0]
+    assert info["treesReason"] is None, info["treesReason"]
+    assert abs(info["groundMmPerMeter"] - 0.001) < 1e-9
+    result = session.handle(bpy.context, {"kind": "apply", "action": "trees",
+                                          "params": {"size": 1000, "spacing": 1500, "shape": "pine"}})
+    assert "Trees applied" in _messages_text(result), _messages_text(result)
+    trees = _trees_of(m)
+    assert len(trees) == 1, trees
+    xs = [v.co.x for v in trees[0].data.vertices]
+    assert max(xs) - min(xs) > 10, "a forest of trees ~1 mm wide over half the map"
+    session.dispose()
 
 
 def test_trees_preview_changes_nothing_and_matches_apply():
@@ -3587,6 +3812,91 @@ def test_palette_rename():
 # ── Model info panel ─────────────────────────────────────────────────────
 
 
+def test_generation_notes_say_where_the_elements_came_from():
+    """Model info names the element source (OpenStreetMap / ESA WorldCover)
+    when elements were fetched; nothing for a map without any."""
+    from TrailPrint3D import progress
+    from TrailPrint3D.utils.metadata import stamp_generation_notes
+
+    _clear_scene()
+    map_obj = _terrain_map()
+    ov = progress.ProgressOverlay.get()
+    saved_items = ov.fetch_items
+    tp3d = bpy.context.scene.tp3d
+    saved_source = tp3d.elementSource
+    progress.WarningsOverlay.clear()
+
+    def stamped(items, source):
+        ov.fetch_items = items
+        tp3d.elementSource = source
+        stamp_generation_notes(map_obj)
+        return [n["text"] for n in post_process.generation_notes(map_obj)]
+
+    try:
+        osm = "Map elements came from OpenStreetMap"
+        wc = "Map elements came from ESA WorldCover"
+        texts = stamped([{"key": "elevation", "status": "done"}, {"key": "water", "status": "done"}], "OSM")
+        assert osm in texts and wc not in texts, texts
+        texts = stamped([{"key": "elevation", "status": "done"}, {"key": "landcover", "status": "done"}], "WORLDCOVER")
+        assert wc in texts and osm not in texts, texts
+        # Terrain only: no element was fetched, so no source.
+        texts = stamped([{"key": "elevation", "status": "done"}], "OSM")
+        assert osm not in texts and wc not in texts, texts
+    finally:
+        ov.fetch_items = saved_items
+        tp3d.elementSource = saved_source
+        progress.WarningsOverlay.clear()
+
+
+def test_generation_notes_list_elements_disabled_in_the_preview():
+    """Model info says which elements were switched off in the prefetch
+    preview (the page's excluded_summary, set for the generation): a whole
+    kind as "all Forest (97)", part of one as "3 of 122 Water". Nothing when
+    none were, and malformed entries from the page are dropped."""
+    from TrailPrint3D import progress
+    from TrailPrint3D.utils.metadata import stamp_generation_notes
+    from TrailPrint3D.utils.osm import exclusions
+
+    _clear_scene()
+    map_obj = _terrain_map()
+    ov = progress.ProgressOverlay.get()
+    saved_items = ov.fetch_items
+    progress.WarningsOverlay.clear()
+    ov.fetch_items = [{"key": "elevation", "status": "done"}, {"key": "forest", "status": "done"}]
+
+    def notes_with(summary):
+        exclusions.set_excluded(["way/1"], summary)
+        try:
+            stamp_generation_notes(map_obj)
+        finally:
+            exclusions.clear_excluded()
+        return [n["text"] for n in post_process.generation_notes(map_obj)
+                if n["text"].startswith("Elements disabled")]
+
+    try:
+        texts = notes_with({"FOREST": [97, 97, "Forest"], "WATER": [3, 122, "Water"],
+                            "SCREE": [0, 7, "Scree"], "BAD": ["x", 2], "CUSTOM1": [2, 5, "  My  Peaks "]})
+        assert texts == ["Elements disabled in the preview: 2 of 5 My Peaks, all Forest (97), 3 of 122 Water"], texts
+        assert notes_with({}) == []
+        assert notes_with(None) == []
+        # Cleared after the run: the next generation records nothing.
+        stamp_generation_notes(map_obj)
+        assert not [n for n in post_process.generation_notes(map_obj) if n["text"].startswith("Elements disabled")]
+    finally:
+        ov.fetch_items = saved_items
+        progress.WarningsOverlay.clear()
+
+
+def test_map_info_reports_the_generation_time():
+    map_obj = _terrain_map("TimedMap")
+    _select([map_obj])
+    session = _session([map_obj])
+    assert session.info(bpy.context)["maps"][0]["generationTime"] is None
+    map_obj["GenerationTime"] = 47
+    assert session.info(bpy.context)["maps"][0]["generationTime"] == 47.0
+    session.dispose()
+
+
 def test_generation_notes_from_popup_elements_and_settings():
     """The Model info panel: the end-of-generation popup's messages and the
     element chips are stamped on the map, and the settings that change the
@@ -3715,7 +4025,7 @@ def test_tutorial_sample_creation():
     entry = info["maps"][0]
     for key in ("treesReason", "recessReason", "dovetailReason", "backplateReason"):
         assert entry[key] is None, (key, entry[key])
-    assert not entry["treesNoForest"] and not entry["treesTooSmall"]
+    assert not entry["treesNoForest"]
     assert entry["bottomMark"] is False
     placed = {"map": map_obj.name, "x": 5.0, "y": -10.0, "rotation": 0, "bottom": False,
               "operation": "paint", "color": [1, 1, 1]}

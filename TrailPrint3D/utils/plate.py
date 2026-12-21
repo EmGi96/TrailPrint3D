@@ -526,6 +526,42 @@ def _store_wkt_metadata(obj, plate_wkt, insert_wkt, mode):
     obj.data["insert_wkt"] = insert_wkt
 
 
+def cut_ribbon_slots(plate_obj, shape, thickness, cutout_width, slot_height, shape_rotation=0.0):
+    """The Medal Holder's ribbon slot through a Solid Plate from
+    create_generic_plate (still at the origin, top at z=0), in the border
+    above and below the map in its own (unrotated) frame -- the
+    Post-processing page's Backplate tool. Same fit as the Backplate
+    Generator's (accessories.backplate.fit_ribbon_slots). Returns the slots
+    cut ([] for none: another shape, or no room)."""
+    from shapely.errors import ShapelyError
+
+    from .accessories import backplate, medal_holder
+
+    if shape not in backplate.RIBBON_SLOT_SHAPES or plate_obj is None:
+        return []
+
+    try:
+        outline = wkt.loads(plate_obj["plate_wkt"])
+        pocket = wkt.loads(plate_obj["insert_wkt"])
+    except (KeyError, TypeError, ValueError, ShapelyError) as exc:
+        print(f"[TrailPrint3D] ribbon slots: no plate outline: {exc!r}")
+        return []
+    if shape_rotation:
+        outline = shp_rotate(outline, -shape_rotation, origin=(0, 0))
+        pocket = shp_rotate(pocket, -shape_rotation, origin=(0, 0))
+    slots = backplate.fit_ribbon_slots(outline, pocket, cutout_width, slot_height)
+    if not slots:
+        return []
+    geom = backplate.ribbon_slot_geometry(slots)
+    if shape_rotation:
+        geom = shp_rotate(geom, shape_rotation, origin=(0, 0))
+    collection = plate_obj.users_collection[0] if plate_obj.users_collection else bpy.context.collection
+    # Past both faces so the boolean never meets coplanar faces.
+    medal_holder._subtract(plate_obj, geom, -thickness - 1.0, 1.0, collection, "RibbonSlots")
+    plate_obj["ribbonSlots"] = True
+    return slots
+
+
 def create_generic_plate(
     map_obj,
     mode,

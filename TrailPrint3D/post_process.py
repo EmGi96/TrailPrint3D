@@ -98,13 +98,17 @@ _FALLBACK_SRGB = (200, 200, 200)
 # STL / OBJ (one color).
 EXPORT_FORMATS = ("3mf", "stl", "obj")
 
-# Trees: real-world sized, so only maps at 1:50,000 or closer -- a 40 m wide
-# crown prints 0.8 mm wide there; any smaller and it's a speck, not a tree.
-TREE_MIN_MM_PER_M = 0.02
+# Trees are real-world sized, on a map of any scale: what limits them is
+# their number (MAX_TREES, the spacing widens beyond it), and on a large map
+# the crowns are made wide enough to print (up to TREE_MAX_SIZE_M).
 # A tree narrower than this (two 0.4 mm nozzle lines) can't print as one.
 TREE_MIN_PRINT_MM = 0.8
 # Upper bound per Apply -- each tree is ~25 vertices.
 MAX_TREES = 30000
+# Crown width and spacing the page takes (m): wide enough that a map
+# hundreds of km across still gets printable trees.
+TREE_MAX_SIZE_M = 5000.0
+TREE_MAX_SPACING_M = 20000.0
 TREE_SHAPES = ("pine", "round", "mixed")
 
 # Backplate (the Shape Extras: plate / shell, text layout, medal handle) goes
@@ -130,8 +134,8 @@ _TEXT_FIELD_KEYS = ("titlefield",) + tuple(f"textfield{i}" for i in range(1, 8))
 _ICON_KEYS = ("titleIcon",) + tuple(f"iconText{i}" for i in range(1, 8))
 BACKPLATE_SETTING_KEYS = (
     "plateThickness", "outerBorderSize", "plateInsertValue", "plateBevel",
-    "shellWallThickness", "handleStyle", "textFont", "textSize", "textSizeTitle",
-    "textPlacement",
+    "shellWallThickness", "handleStyle", "ribbonSlots", "ribbonCutoutWidth", "ribbonSlotHeight",
+    "textFont", "textSize", "textSizeTitle", "textPlacement",
 ) + _TEXT_FIELD_KEYS + _ICON_KEYS + tuple(k + "Mdi" for k in _ICON_KEYS)
 
 
@@ -1426,6 +1430,12 @@ def edge_text_spots(map_obj, companions):
         spots = _edge_spot_rows(map_obj, full, cut)
     except (KeyError, TypeError, ValueError, ShapelyError):
         return []
+    if plate.get("ribbonSlots"):
+        # Ribbon Slots take the top and bottom of the border.
+        from .utils.text_layouts import ribbon_slot_fields
+
+        taken = set(ribbon_slot_fields(edge_text_layout(map_obj.get("Shape")), map_obj.get("Shape")))
+        spots = [s for s in spots if s["field"] not in taken]
     loc = plate.matrix_world.translation
     top = _world_bounds(plate)[5]
     for s in spots:
@@ -1510,6 +1520,114 @@ def backplate_outline_size(map_obj):
     if maxx - minx <= 0 or maxy - miny <= 0:
         return None
     return [maxx - minx, maxy - miny]
+
+
+# ── Holder (assets/holder.blend) ─────────────────────────────────────────
+
+# The map stands in assets/holder.blend by map shape: (object name, the
+# Shape Rotation step it fits in degrees, None for any). Each is modelled
+# for a map HOLDER_REFERENCE_WIDTH mm wide that leans back in it, bottom
+# edge down: a hexagon with a flat edge there (its points along X, see
+# primitives.hexagon_polygon), a rectangle of any height, or a circle.
+HOLDER_ASSETS = {
+    "HEXAGON": ("StandHexagon", 60),
+    "SQUARE": ("StandSquare", 90),
+    "CIRCLE": ("StandCirlce", None),  # sic: its name in holder.blend
+}
+HOLDER_REFERENCE_WIDTH = 100.0
+HOLDER_TYPE = "HOLDER"
+# Gap between the page's objects and the holders placed beside them (mm).
+HOLDER_MARGIN = 10.0
+
+
+def holder_blend_path():
+    return os.path.join(os.path.dirname(__file__), "assets", "holder.blend")
+
+
+def holder_of(context, map_obj):
+    """The holder already added for *map_obj*, or None."""
+    for obj in context.scene.objects:
+        if obj.get("Object type") == HOLDER_TYPE and obj.get("PARENT") == map_obj:
+            return obj
+    return None
+
+
+def holder_ineligible_reason(context, map_obj, companions):
+    """Why no holder can be added for *map_obj*, or None."""
+    base = base_object(map_obj, companions)
+    shape = base.get("Shape") or map_obj.get("Shape")
+    if shape not in HOLDER_ASSETS:
+        return _rpt("Holders exist for Hexagon, Rectangle and Circle maps only")
+    if "MultitileIndex" in map_obj:
+        return _rpt("Not for the tiles of a Multi Tile map")
+    step = HOLDER_ASSETS[shape][1]
+    if step and int(map_obj.get("shapeRotation", 0) or 0) % step:
+        if shape == "HEXAGON":
+            return _rpt("The holder needs a flat hexagon edge at the bottom (Shape Rotation a multiple of 60°)")
+        return _rpt("The holder needs the rectangle upright (Shape Rotation a multiple of 90°)")
+    if holder_of(context, map_obj) is not None:
+        return _rpt("Already has a holder")
+    if not os.path.isfile(holder_blend_path()):
+        return _rpt("assets/holder.blend is missing")
+    return None
+
+
+def _append_holder(object_name):
+    with bpy.data.libraries.load(holder_blend_path(), link=False) as (data_from, data_to):
+        if object_name not in data_from.objects:
+            return None
+        data_to.objects = [object_name]
+    return data_to.objects[0] if data_to.objects else None
+
+
+def add_holder(context, map_obj, companions, beside_bounds, placed):
+    """Append the holder that fits *map_obj* (its plate or shell, if it has
+    one), scaled to its width, and lay it beside the page's objects
+    (*beside_bounds*, a _world_bounds tuple): +X, level with the map,
+    standing on their underside, clear of the holders in *placed* ((minx,
+    miny, maxx, maxy) list, extended). Returns the holder, or None."""
+    from mathutils import Matrix  # type: ignore
+
+    base = base_object(map_obj, companions)
+    shape = base.get("Shape") or map_obj.get("Shape")
+    obj = _append_holder(HOLDER_ASSETS[shape][0])
+    if obj is None:
+        return None
+    context.scene.collection.objects.link(obj)
+    if obj.data.users > 1:
+        obj.data = obj.data.copy()
+    bminx, bminy, _bz0, bmaxx, bmaxy, _bz1 = _world_bounds(base)
+    scale = (bmaxx - bminx) / HOLDER_REFERENCE_WIDTH
+    # Bake the asset's own tilt and the scale into the mesh, so the holder
+    # carries no object transform but its location.
+    obj.data.transform(Matrix.Scale(scale, 4) @ obj.matrix_basis.to_3x3().to_4x4())
+    obj.matrix_basis = Matrix.Identity(4)
+    obj.parent = None
+    xs = [v.co.x for v in obj.data.vertices]
+    ys = [v.co.y for v in obj.data.vertices]
+    zs = [v.co.z for v in obj.data.vertices]
+    width, depth = max(xs) - min(xs), max(ys) - min(ys)
+    x = beside_bounds[3] + HOLDER_MARGIN
+    y = (bminy + bmaxy) / 2 - depth / 2
+    moved = True
+    while moved:
+        moved = False
+        for px0, py0, px1, py1 in placed:
+            if x < px1 and px0 < x + width and y < py1 and py0 < y + depth:
+                x = px1 + HOLDER_MARGIN
+                moved = True
+    placed.append((x, y, x + width, y + depth))
+    obj.location = (x - min(xs), y - min(ys), beside_bounds[2] - min(zs))
+    # holder.blend's "objSize" marks what the sidebar's Import Blank scales.
+    if "objSize" in obj:
+        del obj["objSize"]
+    obj.name = f"{map_obj.name}_Holder"
+    obj["Object type"] = HOLDER_TYPE
+    obj["PARENT"] = map_obj
+    obj["Addon"] = const.ADDON_NAME
+    obj["ExportGroup"] = 0  # printed on its own
+    context.view_layer.update()
+    return obj
 
 
 def _trail_stat_values(map_obj):
@@ -1672,6 +1790,31 @@ def generation_notes(map_obj):
                          "Turn Disable Cache off in Settings"))
     if not elements_on:
         add("info", _rpt("Map elements were turned off"))
+    # Elements switched off in the prefetch preview (stamp_generation_notes):
+    # a kind left out completely, or how many of it.
+    disabled = recorded.get("disabledElements") or {}
+    if elements_on and isinstance(disabled, dict) and disabled:
+        parts = []
+        for kind in sorted(disabled):
+            entry = disabled[kind]
+            try:
+                off, total = int(entry[0]), int(entry[1])
+            except (TypeError, ValueError, IndexError, KeyError):
+                continue
+            label = _rpt(str(entry[2])) if len(entry) > 2 and entry[2] else str(kind).title()
+            if off >= total:
+                parts.append(_rpt("all {} ({})").format(label, total))
+            else:
+                parts.append(_rpt("{} of {} {}").format(off, total, label))
+        if parts:
+            add("info", _rpt("Elements disabled in the preview: {}").format(", ".join(parts)))
+    # Where they came from (stamp_generation_notes; an older map: unknown).
+    # Tiles from both sources show both lines (the page merges every tile's notes).
+    source = recorded.get("elementSource")
+    if elements_on and source == "WORLDCOVER":
+        add("info", _rpt("Map elements came from ESA WorldCover"))
+    elif elements_on and source == "OSM":
+        add("info", _rpt("Map elements came from OpenStreetMap"))
     mode = get("elementMode")
     if elements_on and mode == "SINGLECOLORMODE_REMESH":
         add("info", _rpt("Elements were built in Single Extruder Mode (separate pieces)"))
@@ -1709,6 +1852,14 @@ def generation_notes(map_obj):
     if elements_on and get("el_sActive") and abs(float(get("el_sMultiplier", 1) or 1) - 1.0) > 1e-6:
         add("info", _rpt("Roads were widened {}x").format(_fmt(get("el_sMultiplier"))))
     return notes
+
+
+def _generation_seconds(map_obj):
+    try:
+        seconds = float(map_obj.get("GenerationTime"))
+    except (TypeError, ValueError):
+        return None
+    return seconds if math.isfinite(seconds) and seconds > 0 else None
 
 
 def map_info(context, map_obj, companions, index, tree_data=None):
@@ -1797,10 +1948,6 @@ def map_info(context, map_obj, companions, index, tree_data=None):
         "recessReason": recess_elements_reason(map_obj),
         # Procedural Snow also goes on Multi Extruder maps (snow_reason).
         "snowReason": snow_reason(map_obj),
-        # Too large a map for trees (they'd be too small to see): the page
-        # says so once for the whole map instead of per tile.
-        "treesTooSmall": bool(ground_mm_per_meter(map_obj) is not None
-                              and ground_mm_per_meter(map_obj) < TREE_MIN_MM_PER_M),
         # Already planted: Trees then only adds the trees placed by hand.
         "trees": bool(map_obj.get(TREES_PROP)),
         # Trees placed by hand / switched off on this spot before (any map,
@@ -1810,6 +1957,9 @@ def map_info(context, map_obj, companions, index, tree_data=None):
         "snow": bool(map_obj.get(SNOW_PROP)),
         # The 3D view's Model info panel (generation_notes).
         "notes": generation_notes(map_obj),
+        # Seconds the generation took (orchestrator), shown above the size
+        # label -- None for maps without it.
+        "generationTime": _generation_seconds(map_obj),
         "magnetHoles": bool(base.get("MagnetHoles")),
         "dovetail": bool(base.get("Dovetail")),
         "dovetailReason": dovetail_reason,
@@ -1828,6 +1978,9 @@ def map_info(context, map_obj, companions, index, tree_data=None):
         "edgeTexts": {f: v["text"] for f, v in edge_texts(map_obj).items()},
         "edgeTextReason": edge_text_ineligible_reason(map_obj, companions),
         "shapeRotation": int(map_obj.get("shapeRotation", 0) or 0),
+        # Holder tool: added already, and why it can't be (or None).
+        "holder": holder_of(context, map_obj) is not None,
+        "holderReason": holder_ineligible_reason(context, map_obj, companions),
     }
 
 
@@ -1860,7 +2013,6 @@ def accessory_info(context, obj, index):
         "treesReason": reason,
         "treesNoForest": False,
         "recessReason": None,
-        "treesTooSmall": False,
         "trees": False,
         "snow": False,
         "notes": [],
@@ -2086,7 +2238,7 @@ def create_post_process_tutorial_sample(context):
     map_obj["elementMode"] = "PAINT"
     # 1:10,000 on the ground (Horizontal Scale is mm per Web Mercator km,
     # see ground_mm_per_meter): the 80 mm map spans 800 m, close enough for
-    # Trees' default crowns to print (TREE_MIN_MM_PER_M).
+    # Trees' default crowns to print (TREE_MIN_PRINT_MM).
     map_obj["latitude"] = 47.0
     map_obj["Horizontal Scale"] = 100.0 * math.cos(math.radians(47.0))
     # 600 m per 11 mm of relief (terrain._elevation_mm_per_meter): Contour
@@ -2544,6 +2696,7 @@ class PostProcessSession:
         "backplate": "Backplate",
         "backplate_text": "Backplate Text",
         "pin": "Pin",
+        "holder": "Holder",
     }
 
     def apply(self, context, action, params, disabled=()):
@@ -2782,6 +2935,41 @@ class PostProcessSession:
                 if "MultitileIndex" in obj:
                     connector["MultitileIndex"] = obj["MultitileIndex"]
 
+    def _apply_holder(self, context, maps, companions, params, messages):
+        """One holder per map that can take one (holder_ineligible_reason),
+        each tied to its map by PARENT so it stays on the page with it."""
+        parts = [o for o in (*maps, *companions) if o.type in {"MESH", "CURVE", "FONT"}]
+        boxes = [_world_bounds(o) for o in parts]
+        beside = tuple(min(b[i] for b in boxes) for i in range(3)) + tuple(max(b[i] for b in boxes) for i in range(3, 6))
+        placed = []
+        added = 0
+        for obj in maps:
+            reason = holder_ineligible_reason(context, obj, companions)
+            if reason:
+                messages.append({"level": "WARNING", "text": f"{obj.name}: {reason}"})
+                continue
+            if add_holder(context, obj, companions, beside, placed) is not None:
+                added += 1
+            else:
+                messages.append({"level": "WARNING", "text": _rpt(
+                    "{name}: the holder is missing from holder.blend.").format(name=obj.name)})
+        return added > 0
+
+    def bottom_mark_texts(self, context, name):
+        """{map name: its bottom mark} from the page's file name *name*:
+        the name itself on a single map; with several (the tiles of a Multi
+        Tile map), " 001", " 002", ... added in the page's order -- counted
+        over every map on the page, so a tile switched off or marked before
+        keeps its number. {} without a name, or for puzzle pieces (they keep
+        their own labels): each is then marked with its own name."""
+        name = " ".join(str(name or "").split())
+        if not name or self.puzzle:
+            return {}
+        maps = self.maps(context)
+        if len(maps) == 1:
+            return {maps[0].name: name}
+        return {m.name: f"{name} {i:03d}" for i, m in enumerate(maps, 1)}
+
     def _apply_bottom_mark(self, context, maps, companions, params, messages):
         from . import operators
 
@@ -2795,11 +2983,12 @@ class PostProcessSession:
             messages.append({"level": "WARNING", "text": _rpt("Every map already has a bottom mark.")})
             return False
         plate_hidden = bool(params.get("plateHidden", False))
+        texts = self.bottom_mark_texts(context, params.get("name"))
         proxy = OperatorProxy(operators.TP3D_OT_bottom_mark)
         for obj in targets:
             _select_only(context, [obj])
             self._run(proxy, proxy._mark_tile, context, messages, obj, tp3d.bottomMarkCutout,
-                      underside_target(obj, companions, plate_hidden))
+                      underside_target(obj, companions, plate_hidden), texts.get(obj.name))
             # The operator's own filter skips maps with BottomMark set, but
             # nothing sets it -- do it here so a second Apply can't mark twice.
             obj["BottomMark"] = True
@@ -2985,6 +3174,7 @@ class PostProcessSession:
                 apply_setting_update(tp3d, key, settings[key])
         if not temp.PREMIUMVERSION:
             tp3d.handleStyle = "NONE"
+            tp3d.ribbonSlots = False
         # A font file that's gone would make the text builder fail.
         if tp3d.textFont and not os.path.isfile(bpy.path.abspath(tp3d.textFont)):
             messages.append({"level": "WARNING", "text": _rpt(
@@ -3014,6 +3204,8 @@ class PostProcessSession:
                 plateInsertValue=tp3d.plateInsertValue, shellWallThickness=tp3d.shellWallThickness,
                 tolerance=tp3d.tolerance, shapeRotation=rotation,
                 xTerrainOffset=0.0, yTerrainOffset=0.0, plateClip=clip, textFields=text_fields,
+                ribbonSlots=tp3d.ribbonSlots, ribbonCutoutWidth=tp3d.ribbonCutoutWidth,
+                ribbonSlotHeight=tp3d.ribbonSlotHeight,
             ),
             runtime=SimpleNamespace(
                 mapObject=map_obj, curveObjs=None, roadObj=None, elements=None,
@@ -3292,8 +3484,8 @@ class PostProcessSession:
     @staticmethod
     def _tree_params(params):
         """(crown width m, spacing m, shape, seed) from a page request."""
-        size_m = min(max(float(params.get("size", 8.0)), 2.0), 100.0)
-        spacing_m = min(max(float(params.get("spacing", 10.0)), 1.0), 200.0)
+        size_m = min(max(float(params.get("size", 8.0)), 2.0), TREE_MAX_SIZE_M)
+        spacing_m = min(max(float(params.get("spacing", 10.0)), 1.0), TREE_MAX_SPACING_M)
         shape = params.get("shape", "mixed")
         try:
             seed = max(0, int(params.get("seed", 0)))
@@ -3914,10 +4106,6 @@ def ground_mm_per_meter(map_obj):
     return scale / 1000.0 / cos_lat * abs(map_obj.matrix_world.to_scale().x)
 
 
-def _scale_text(mm_per_meter):
-    return "1:{:,}".format(int(round(1000.0 / mm_per_meter, -1)))
-
-
 def _role_srgb(material):
     from .utils.color import material_to_srgb
 
@@ -3995,10 +4183,6 @@ def trees_ineligible_reason(map_obj, companions):
     mm_per_meter = ground_mm_per_meter(map_obj)
     if mm_per_meter is None:
         return _rpt("The map has no scale information -- regenerate it first.")
-    if mm_per_meter < TREE_MIN_MM_PER_M:
-        return _rpt(
-            "At {scale} trees would be too small to see -- they need a map scale of {limit} or closer."
-        ).format(scale=_scale_text(mm_per_meter), limit=_scale_text(TREE_MIN_MM_PER_M))
     return None
 
 

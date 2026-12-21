@@ -417,6 +417,10 @@ __COMMON_CSS__
         #dimsLabel { position: absolute; bottom: 10px; left: 10px; z-index: 10; background: rgba(26,26,26,0.85);
             border: 1px solid var(--border); border-radius: 4px; padding: 6px 10px; font-size: 12px; color: var(--text-secondary);
             font-variant-numeric: tabular-nums; pointer-events: none; }
+        /* How long the map took to generate (updateGenStats), faint, just above the size label. */
+        #genStats { position: absolute; bottom: 44px; left: 11px; z-index: 10; font-size: 10.5px;
+            color: var(--text-secondary); opacity: 0.55; font-variant-numeric: tabular-nums; pointer-events: none; }
+        #genStats[hidden] { display: none; }
         /* Centred near the top of the view, so a running apply is hard to miss. */
         #busy { position: absolute; top: 16px; left: 50%; transform: translateX(-50%); z-index: 20; display: none; align-items: center;
             background: rgba(26,26,26,0.94); border: 1px solid var(--accent); border-radius: 8px; padding: 10px 18px;
@@ -601,11 +605,11 @@ __COMMON_CSS__
                     </div>
                     <div class="slider-row">
                         <div class="slider-top"><label for="tr_size">Crown width (m)</label>
-                            <input type="number" id="tr_size" min="2" max="100" step="0.5" value="8" aria-label="Crown width in meters"></div>
+                            <input type="number" id="tr_size" min="2" max="5000" step="0.5" value="8" aria-label="Crown width in meters"></div>
                     </div>
                     <div class="slider-row">
                         <div class="slider-top"><label for="tr_spacing">Spacing (m)</label>
-                            <input type="number" id="tr_spacing" min="1" max="200" step="1" value="12" aria-label="Spacing between trees in meters"></div>
+                            <input type="number" id="tr_spacing" min="1" max="20000" step="1" value="12" aria-label="Spacing between trees in meters"></div>
                     </div>
                     <div class="field-row" title="Another seed shuffles where each tree stands, its size and shape. Drag left/right to change it (Shift: slower), or click to type.">
                         <label for="tr_seed">Seed</label>
@@ -716,11 +720,25 @@ __COMMON_CSS__
                     <span class="tool-title">Bottom Mark</span><span class="tool-badge" id="badge_bottom_mark"></span>
                 </button>
                 <div class="tool-body">
-                    <p class="tool-intro">Writes each map's name onto its underside — handy for telling tiles apart.</p>
+                    <p class="tool-intro">Writes the file name onto the map's underside. The tiles of a multi-tile map get 001, 002 and so on added — handy for telling them apart.</p>
                     <ul class="map-list" id="bm_list"></ul>
                     <label class="field-row clickable-label" title="On: the name is only cut into the bottom. Off: the cut is filled with the name as its own colored part."><span>Engrave only (no colored inlay)</span><input type="checkbox" id="bm_cutout"></label>
                     <div class="note" id="bm_info"></div>
                     <button type="button" class="apply-btn" data-apply="bottom_mark">Apply Bottom Mark</button>
+                </div>
+            </section>
+
+            <!-- Holder: a click on the card adds it right away (no settings),
+                 the stand from assets/holder.blend that fits the map's shape
+                 and size, beside the map. Greyed out with the reason as
+                 tooltip when no map can take one (updateHolderUI). -->
+            <section class="tool" data-tool="holder">
+                <button class="tool-head" type="button">
+                    <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M6 15 9 3h6l-2.5 12"/><path d="M2 17.5h16M4 15h12"/></svg>
+                    <span class="tool-title">Holder</span><span class="tool-badge" id="badge_holder"></span>
+                </button>
+                <div class="tool-body">
+                    <button type="button" class="apply-btn" data-apply="holder" hidden>Apply Holder</button>
                 </div>
             </section>
 
@@ -920,6 +938,7 @@ __COMMON_CSS__
         </div>
         <div id="busy"><span class="prefetch-spinner"></span><span id="busyText">Working…</span></div>
         <div id="dimsLabel">–</div>
+        <div id="genStats" hidden></div>
         <div id="coordLabel" aria-live="polite"></div>
         <!-- export_folder.js swaps Export for "Select Export Folder" here
              until a folder is set, and adds the "Export to · Edit · Open" row. -->
@@ -1028,16 +1047,18 @@ __COMMON_CSS__
         var PORT = __PORT__;
         var TP3D_SHAPE_EXTRAS_PREMIUM = !!SETTINGS_STATE.premium;
         // This page is shared by both versions: the Upgrade button is only
-        // for the free one. Premium gets the generators' "✓ Premium" badge in
-        // its place (not a [data-upgrade-panel], so picker_ui.js leaves it be).
+        // for the free one. Premium turns it into the generators' "✓ Premium"
+        // badge, which opens the same panel worded for a Premium user
+        // ([data-premium-panel], picker_ui.js) -- no longer a
+        // [data-upgrade-panel], so the free-only support prompt leaves it be.
         if (TP3D_SHAPE_EXTRAS_PREMIUM) {
             var tp3dUpgradeBtn = document.getElementById('upgradeBtn');
             if (tp3dUpgradeBtn) {
-                var tp3dBadge = document.createElement('span');
-                tp3dBadge.className = 'upgrade-btn premium-badge';
-                tp3dBadge.title = 'Premium is active';
-                tp3dBadge.textContent = '✓ Premium';
-                tp3dUpgradeBtn.replaceWith(tp3dBadge);
+                tp3dUpgradeBtn.removeAttribute('data-upgrade-panel');
+                tp3dUpgradeBtn.setAttribute('data-premium-panel', '');
+                tp3dUpgradeBtn.classList.add('premium-badge');
+                tp3dUpgradeBtn.title = 'Premium is active: see what it includes';
+                tp3dUpgradeBtn.textContent = '✓ Premium';
             }
         }
         __SHAPE_EXTRAS_JS__
@@ -1377,7 +1398,7 @@ __COMMON_CSS__
             // Label: lying flat, readable from the front, just behind the line.
             let text = width.toFixed(1) + ' mm';
             if (scale > 0) {
-                // Scale ratio, rounded to 10 like post_process._scale_text.
+                // Scale ratio, rounded to 10 (1:12,340).
                 const ratio = Math.round(1000 / scale / 10) * 10;
                 text += '  =  ' + formatMeters(width / scale) + '   (1:' + ratio.toLocaleString('en-US') + ')';
             }
@@ -1536,6 +1557,7 @@ __COMMON_CSS__
             updateTreesUI();
             document.querySelector('[data-apply="snow"]').disabled = !info.maps.some(function(m) { return !m.snow && !m.snowReason && tileEnabled(m.name); });
             updateBackplateUI();
+            updateHolderUI();
             if (openTool === 'dovetails') autoSelectDovetailSides();
             updateBackplateTextUI();
             refreshPreviews();
@@ -2166,6 +2188,19 @@ __COMMON_CSS__
             $('infoCount').classList.toggle('has-warn', problems > 0);
             $('infoCount').title = problems ? problems + ' warning(s)' : '';
             setInfoOpen(infoOpen);
+            updateGenStats();
+        }
+
+        // "Generated in 47 s" above the size label: the first map shown that
+        // recorded its generation time (post_process.map_info generationTime);
+        // hidden for maps without one (puzzles, older maps).
+        function updateGenStats() {
+            const el = $('genStats');
+            const m = (info.maps || []).find(function(m) { return m.generationTime > 0; });
+            el.hidden = !m;
+            if (!m) return;
+            const s = Math.round(m.generationTime);
+            el.textContent = 'Generated in ' + (s < 60 ? s + ' s' : Math.floor(s / 60) + ' min ' + String(s % 60).padStart(2, '0') + ' s');
         }
 
         // No map: the page opened with none (Blender had no map) or it was
@@ -2232,6 +2267,7 @@ __COMMON_CSS__
             updateTreesUI();
             document.querySelector('[data-apply="snow"]').disabled = !info.maps.some(function(m) { return !m.snow && !m.snowReason && tileEnabled(m.name); });
             updateDovetailUI();
+            updateHolderUI();
             updateBackplateUI();
             updateBackplateTextUI();
             renderPalette();
@@ -2254,6 +2290,7 @@ __COMMON_CSS__
             setBadge('trees', all(function(m) { return m.trees; }) ? 'Added' : some(function(m) { return m.trees; }) ? 'Some' : '', 'done');
             setBadge('snow', all(function(m) { return m.snow; }) ? 'Added' : some(function(m) { return m.snow; }) ? 'Some' : '', 'done');
             setBadge('backplate', all(function(m) { return m.backplate; }) ? 'Added' : some(function(m) { return m.backplate; }) ? 'Some' : '', 'done');
+            setBadge('holder', all(function(m) { return m.holder; }) ? 'Added' : some(function(m) { return m.holder; }) ? 'Some' : '', 'done');
             setBadge('backplate_text', some(function(m) { return Object.keys(m.edgeTexts || {}).length; }) ? 'Added' : '', 'done');
             setBadge('heightmap', info.premium ? '' : 'Premium', 'locked');
         }
@@ -2273,6 +2310,16 @@ __COMMON_CSS__
                 head.setAttribute('aria-controls', 'backplateModal');
                 head.setAttribute('aria-haspopup', 'dialog');
                 head.addEventListener('click', openBackplate);
+                return;
+            }
+            // Holder: the card is the button -- one click adds it.
+            if (tool.dataset.tool === 'holder') {
+                head.removeAttribute('aria-controls');
+                head.addEventListener('click', function() {
+                    const btn = document.querySelector('[data-apply="holder"]');
+                    if (tool.classList.contains('unavailable') || btn.disabled) return;
+                    btn.click();
+                });
                 return;
             }
             head.addEventListener('click', function() {
@@ -3236,6 +3283,31 @@ __COMMON_CSS__
             btn.disabled = !possible || !chosen;
         }
 
+        // ── Holder ─────────────────────────────────────────────────────
+        // Greyed out when none of the switched-on maps can take a holder
+        // (post_process.holder_ineligible_reason): wrong shape or rotation,
+        // Multi Tile tiles, or every one has its holder already.
+        function updateHolderUI() {
+            const maps = enabledMaps();
+            const able = maps.filter(function(m) { return !m.holderReason; });
+            const blocked = !able.length;
+            const tool = document.querySelector('.tool[data-tool="holder"]');
+            tool.classList.toggle('unavailable', blocked);
+            const head = tool.querySelector('.tool-head');
+            head.setAttribute('aria-disabled', blocked ? 'true' : 'false');
+            // Requests queue up (send), so re-enabling it here while another
+            // Apply runs is safe.
+            document.querySelector('[data-apply="holder"]').disabled = blocked;
+            if (blocked) {
+                const reasons = [];
+                maps.forEach(function(m) { if (reasons.indexOf(m.holderReason) < 0) reasons.push(m.holderReason); });
+                head.title = reasons.join('\n');
+            } else {
+                head.title = 'Add the stand that fits ' + (able.length === 1 ? 'the map' : able.length + ' maps')
+                    + ', beside it in the 3D view';
+            }
+        }
+
         // ══ Backplate (assets/shape_extras.js) ════════════════════════════
         // The switched-on maps it goes around -- null when there's none, or
         // one of them can't take a backplate (backplateReason). Several (the
@@ -3310,14 +3382,23 @@ __COMMON_CSS__
 
         // ── Bottom Mark ────────────────────────────────────────────────
         $('bm_cutout').addEventListener('change', saveState);
+        // What each map's underside will read (post_process.bottom_mark_texts):
+        // the File name, numbered 001, 002 ... with several maps; puzzle
+        // pieces (and a map without a name) keep their own name.
+        function bottomMarkText(m, index) {
+            const own = m.name.replace(/\.\d{3,}$/, '');
+            const name = saveName().replace(/\s+/g, ' ').trim();
+            if (!name || isPuzzle()) return own;
+            return info.maps.length > 1 ? name + ' ' + String(index + 1).padStart(3, '0') : name;
+        }
         function updateBottomMarkUI() {
             const list = $('bm_list');
             list.innerHTML = '';
             let todo = 0;
-            info.maps.forEach(function(m) {
+            info.maps.forEach(function(m, index) {
                 const li = document.createElement('li');
                 const a = document.createElement('span');
-                a.textContent = m.name.replace(/\.\d{3,}$/, '');
+                a.textContent = bottomMarkText(m, index);
                 const b = document.createElement('span');
                 if (!tileEnabled(m.name)) { b.textContent = 'switched off'; li.className = 'done'; }
                 else if (m.bottomMark === null) b.textContent = 'not available';
@@ -3883,15 +3964,6 @@ __COMMON_CSS__
             const list = $('tr_list');
             list.innerHTML = '';
             trSize = null; trWarn = ''; trError = ''; trPlain = '';
-            // A map too big for trees (they'd be too small to see): one red
-            // note for the whole map, not a line per tile.
-            const tooBig = info.maps.find(function(m) { return m.treesTooSmall && tileEnabled(m.name); });
-            if (tooBig) {
-                trError = 'This map is too big for trees. ' + (tooBig.treesReason || '');
-                renderTreeStats();
-                document.querySelector('[data-apply="trees"]').disabled = true;
-                return;
-            }
             const size = num('tr_size', 8);
             let todo = 0, thin = false;
             const ratios = [];
@@ -3943,7 +4015,14 @@ __COMMON_CSS__
                     h: heights.map(function(f) { return fmtMm(f * w); }).join('–'),
                     spacing: fmtMm(num('tr_spacing', 12) * mmpm),
                 };
-                if (thin) trWarn = 'Trees may be too thin to print. Widen the crowns.';
+                // Any map scale takes trees (only their number is capped,
+                // post_process.MAX_TREES): on a large map the crowns must be
+                // wide enough to print -- say how wide.
+                if (thin) {
+                    const need = Math.ceil(TREE_MIN_PRINT_MM / mmpm);
+                    trWarn = 'Trees may be too thin to print. Widen the crowns to at least '
+                        + need.toLocaleString('en-US') + ' m' + (need > 50 ? ', and the spacing with them.' : '.');
+                }
             } else if (info.maps.length) {
                 trPlain = 'Nothing to plant on.';
             }
@@ -4634,7 +4713,8 @@ __COMMON_CSS__
                 Object.keys(dovetailSides).forEach(function(k) { sides[k] = Array.from(dovetailSides[k]); });
                 return { sides: sides };
             },
-            bottom_mark: function() { return { cutout: $('bm_cutout').checked, plateHidden: backplateHidden() }; },
+            bottom_mark: function() { return { cutout: $('bm_cutout').checked, plateHidden: backplateHidden(), name: saveName() }; },
+            holder: function() { return {}; },
             backplate_text: backplateTextParams,
             backplate: function() { return tp3dBackplateParams(); },
             snow: function() { return snowParams(); },
@@ -4746,7 +4826,7 @@ __COMMON_CSS__
         // Starts as the map's own name (info.exportName) until the user types
         // their own -- also the name Save gives it in My Maps (saveName).
         let exportNameEdited = false;
-        $('exportName').addEventListener('input', function() { exportNameEdited = true; updateSaveBtn(); });
+        $('exportName').addEventListener('input', function() { exportNameEdited = true; updateSaveBtn(); updateBottomMarkUI(); });
         $('exportName').addEventListener('keydown', function(e) { if (e.key === 'Enter') $('exportBtn').click(); });
 
         // Auto-export toggle: the scene's "Disable Auto Export" setting

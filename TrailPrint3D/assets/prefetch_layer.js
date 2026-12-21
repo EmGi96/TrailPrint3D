@@ -126,8 +126,33 @@ prefetchSyncSource();
 
 function prefetchIsLandcoverId(id) { return String(id).indexOf('lc/') === 0; }
 
+// What generation leaves out: the elements switched off one by one (or by
+// a legend count), plus every element of a group hidden from the legend --
+// hiding a kind takes it out of the map as well as off the preview. Their
+// own on/off choice is kept, so showing the group brings that back.
 function tp3dPrefetchExcludedIds() {
-    return Object.keys(prefetchExcluded);
+    var ids = Object.keys(prefetchExcluded);
+    Object.keys(prefetchFeatures).forEach(function(id) {
+        if (!prefetchExcluded[id] && !prefetchFeatureVisible(prefetchFeatures[id])) ids.push(id);
+    });
+    return ids;
+}
+
+// Per kind, how many of the drawn elements generation leaves out:
+// {"FOREST": [off, total, "Forest"]}, only kinds with any off. Sent next to
+// excluded_ids so the Post-processing page's Model info can say what was
+// disabled (utils/osm/exclusions.py).
+function tp3dPrefetchExcludedSummary() {
+    var summary = {};
+    Object.keys(prefetchFeatures).forEach(function(id) {
+        var f = prefetchFeatures[id];
+        var st = PREFETCH_KIND_STYLE[f.kind] || { label: f.kind };
+        var entry = summary[f.kind] || (summary[f.kind] = [0, 0, st.label]);
+        entry[1]++;
+        if (prefetchExcluded[id] || !prefetchFeatureVisible(f)) entry[0]++;
+    });
+    Object.keys(summary).forEach(function(kind) { if (!summary[kind][0]) delete summary[kind]; });
+    return summary;
 }
 
 // An imported GeoJSON boundary replaces the drawn area (coords is null then), and
@@ -337,23 +362,29 @@ function prefetchSetGroupHidden(kind, sub, hidden) {
     if (hidden) prefetchKindsHidden[key] = true; else delete prefetchKindsHidden[key];
     prefetchGroupIds(kind, sub).forEach(function(id) { prefetchApplyVisibility(prefetchFeatures[id]); });
     renderPrefetchInfo();
+    prefetchPersist();
 }
 
 function prefetchLegendRow(kind, sub, label, color, indent) {
     var ids = prefetchGroupIds(kind, sub);
-    var off = ids.filter(function(id) { return prefetchExcluded[id]; }).length;
     var key = prefetchGroupKey(kind, sub);
     // A sub-row dims when its own group OR its whole kind is hidden.
     var hidden = !!prefetchKindsHidden[key] || (!!sub && !!prefetchKindsHidden[kind]);
+    // Hidden elements are left out of the generation too (tp3dPrefetchExcludedIds).
+    var on = hidden ? 0 : ids.filter(function(id) {
+        return !prefetchExcluded[id] && prefetchFeatureVisible(prefetchFeatures[id]);
+    }).length;
     return '<div class="prefetch-row' + (indent ? ' prefetch-subrow' : '') + '" style="opacity:' + (hidden ? 0.45 : 1) + '">'
-        + '<span class="prefetch-kind" data-kind="' + kind + '" data-sub="' + (sub || '') + '" title="Show/hide on map">'
+        + '<span class="prefetch-kind" data-kind="' + kind + '" data-sub="' + (sub || '') + '" title="'
+        + (hidden ? 'Hidden and left out of the generation: click to show it' : 'Hide it from the map and leave it out of the generation') + '">'
         + '<span class="prefetch-swatch" style="background:' + color + '"></span>' + label + '</span>'
         + '<span class="prefetch-count" data-kind="' + kind + '" data-sub="' + (sub || '') + '" title="Toggle all for generation">'
-        + (ids.length - off) + '/' + ids.length + '</span></div>';
+        + on + '/' + ids.length + '</span></div>';
 }
 
-// Legend: one row per kind -- click the swatch/label to hide it from the map,
-// click the count to switch every element of it off/on for generation. Kinds
+// Legend: one row per kind -- click the swatch/label to hide it from the map
+// (and so from the generation), click the count to switch every element of
+// it off/on for generation while it stays visible. Kinds
 // with sub-categories (Roads) get an indented row per sub-category below.
 function renderPrefetchInfo() {
     var info = document.getElementById('prefetchInfo');
@@ -377,7 +408,19 @@ document.getElementById('prefetchInfo').addEventListener('click', function(e) {
     var count = e.target.closest('.prefetch-count');
     var label = e.target.closest('.prefetch-kind');
     if (count) {
-        var ids = prefetchGroupIds(count.getAttribute('data-kind'), count.getAttribute('data-sub'));
+        var countKind = count.getAttribute('data-kind'), countSub = count.getAttribute('data-sub');
+        var ids = prefetchGroupIds(countKind, countSub);
+        // A hidden group's count reads 0: clicking it shows the group and
+        // switches all of it on.
+        if (prefetchKindsHidden[prefetchGroupKey(countKind, countSub)] || (countSub && prefetchKindsHidden[countKind])) {
+            delete prefetchKindsHidden[prefetchGroupKey(countKind, countSub)];
+            delete prefetchKindsHidden[countKind];
+            ids.forEach(function(id) { delete prefetchExcluded[id]; prefetchRestyle(id); });
+            Object.keys(prefetchFeatures).forEach(function(id) { prefetchApplyVisibility(prefetchFeatures[id]); });
+            renderPrefetchInfo();
+            prefetchPersist();
+            return;
+        }
         var anyOn = ids.some(function(id) { return !prefetchExcluded[id]; });
         ids.forEach(function(id) {
             if (anyOn) prefetchExcluded[id] = true; else delete prefetchExcluded[id];
@@ -395,7 +438,9 @@ function clearPrefetch() {
     prefetchLayer.clearLayers();
     prefetchFeatures = {};
     prefetchKindCounts = {};
-    prefetchKindsHidden = {};
+    // prefetchKindsHidden stays: a hidden kind is left out of the generation,
+    // so a new prefetch (area moved) must not quietly bring it back. Only
+    // the Clear button (tp3dClearPrefetch) forgets it.
     renderPrefetchInfo();
     document.getElementById('clearPrefetch').style.display = 'none';
 }
@@ -442,11 +487,13 @@ function drawPrefetchResult(result) {
         });
         layer.on('mouseover', function() { prefetchShowTip(feat); });
         layer.on('mouseout', function() { prefetchTip.style.display = 'none'; });
-        prefetchLayer.addLayer(layer);
         prefetchFeatures[feat.id] = {
             layer: layer, kind: feat.kind, sub: feat.sub || '', line: feat.line,
             links: feat.links || null, headings: feat.headings || null
         };
+        // Kinds hidden from the legend stay hidden (and out of the
+        // generation) through a new prefetch.
+        if (prefetchFeatureVisible(prefetchFeatures[feat.id])) prefetchLayer.addLayer(layer);
     });
     prefetchKindCounts = result.counts || {};
     renderPrefetchInfo();
@@ -616,6 +663,7 @@ document.getElementById('prefetchBtn').addEventListener('click', function() {
 // draw elements for an area that's gone.
 function tp3dClearPrefetch() {
     prefetchExcluded = {};
+    prefetchKindsHidden = {};
     prefetchWanted = false;
     clearTimeout(prefetchPollTimer);
     prefetchPollTimer = null;
@@ -766,12 +814,13 @@ function prefetchPersist() {
 function tp3dPrefetchState() {
     // saveState can fire (map moveend) before this file's vars are initialised.
     if (typeof prefetchExcluded === 'undefined') return null;
-    return { active: prefetchWanted, excluded: Object.keys(prefetchExcluded) };
+    return { active: prefetchWanted, excluded: Object.keys(prefetchExcluded), hidden: Object.keys(prefetchKindsHidden) };
 }
 
 function tp3dRestorePrefetch(saved) {
     if (!saved) return;
     (saved.excluded || []).forEach(function(id) { prefetchExcluded[id] = true; });
+    (saved.hidden || []).forEach(function(key) { prefetchKindsHidden[key] = true; });
     renderPrefetchInfo();
     if (saved.active && prefetchBounds()) startPrefetch(true);
 }

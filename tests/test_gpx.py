@@ -345,6 +345,32 @@ def test_empty_gpx_file_returns_empty_list():
         os.unlink(tmp)
 
 
+def test_broken_points_are_skipped():
+    """A point with missing or unreadable coordinates (a GPS glitch) is left
+    out instead of failing the import; an unreadable elevation reads as 0."""
+    import tempfile
+
+    from TrailPrint3D.utils.io_gpx import read_gpx
+    gpx = ('<gpx version="1.1" xmlns="http://www.topografix.com/GPX/1/1"><trk><trkseg>'
+           '<trkpt lat="47.1" lon="11.1"><ele>500</ele></trkpt>'
+           '<trkpt lon="11.2"><ele>510</ele></trkpt>'
+           '<trkpt lat="abc" lon="11.3"></trkpt>'
+           '<trkpt lat="nan" lon="11.4"></trkpt>'
+           '<trkpt lat="147.5" lon="11.5"></trkpt>'
+           '<trkpt lat="47.2" lon="11.2"><ele>n/a</ele></trkpt>'
+           '<trkpt lat="47.3" lon="11.3"><ele>520</ele></trkpt>'
+           '</trkseg></trk></gpx>')
+    with tempfile.NamedTemporaryFile(suffix=".gpx", mode="w", delete=False, encoding="utf-8") as f:
+        f.write(gpx)
+        tmp = f.name
+    try:
+        points = [p for seg in read_gpx(tmp) for p in seg]
+        assert [(p[0], p[1]) for p in points] == [(47.1, 11.1), (47.2, 11.2), (47.3, 11.3)], points
+        assert [p[2] for p in points] == [500.0, 0.0, 520.0], points
+    finally:
+        os.unlink(tmp)
+
+
 def test_truncated_gpx_raises():
     """A file whose XML is abruptly cut off raises a parse error rather than
     returning partial/corrupt data silently."""
@@ -416,5 +442,6 @@ if __name__ == "__main__":
     _run("error: malformed XML raises exception",            test_malformed_xml_raises)
     _run("error: empty GPX returns empty list",              test_empty_gpx_file_returns_empty_list)
     _run("error: truncated GPX raises exception",            test_truncated_gpx_raises)
+    _run("error: broken points are skipped",                 test_broken_points_are_skipped)
 
     _assert_all_passed()

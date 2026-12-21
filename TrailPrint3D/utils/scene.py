@@ -406,7 +406,9 @@ class generation_collection:
         self.collection = None
 
     def __enter__(self):
-        if self.clear_previous:
+        # The Settings popup's "Remove Previous Models" (Other tab): off
+        # keeps the earlier generations next to the new one.
+        if self.clear_previous and getattr(self.scene.tp3d, "removePreviousModels", True):
             if bpy.context.mode != "OBJECT":
                 bpy.ops.object.mode_set(mode="OBJECT")
             clear_previous_generations(self.scene)

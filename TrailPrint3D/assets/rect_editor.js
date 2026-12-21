@@ -823,7 +823,10 @@ function bindMoveHandle() {
     var dragStart = null, startCoords = null, startCenter = null;
     var marker = L.marker(boundsCenter(coords), { draggable: true, icon: moveHandleIcon() });
     marker.on('dragstart', function(e) {
-        wasCornerEditing = drawMode === 'corner' && rectLayer.editing && rectLayer.editing.enabled();
+        // Off the map (e.g. a page's extend view keeps only this handle),
+        // the shape has no corner handles to suspend or bring back.
+        wasCornerEditing = drawMode === 'corner' && map.hasLayer(rectLayer)
+            && rectLayer.editing && rectLayer.editing.enabled();
         if (wasCornerEditing) rectLayer.editing.disable();
         dragStart = e.target.getLatLng();
         startCoords = { north: coords.north, south: coords.south, east: coords.east, west: coords.west };
@@ -1256,12 +1259,22 @@ function svgInscribedBounds(b, aspect) {
 // scaleDenominator = ground meters per printed meter (the N in 1:N).
 // pathScale (optional) = the sidebar's Path Scale equivalent, see
 // tp3dCenteredPathScale; shown only when > 0.
+// The 1:N the readout shows now (0: none) -- tp3dApplyPrintScale steers by it.
+var TP3D_LAST_SCALE_DENOMINATOR = 0;
+// While the Scale line is being typed into, readout updates wait here
+// (the arguments of the latest call) instead of replacing the input.
+var TP3D_SCALE_EDITING = false;
+var TP3D_PENDING_SIZE_READOUT = null;
+
 function tp3dSetSizeReadout(widthMm, heightMm, rotationDeg, scaleDenominator, pathScale) {
     var el = document.getElementById('totalSizeInfo');
     if (!el) return;
+    if (TP3D_SCALE_EDITING) { TP3D_PENDING_SIZE_READOUT = arguments; return; }
+    TP3D_LAST_SCALE_DENOMINATOR = (widthMm > 0 && heightMm > 0 && scaleDenominator > 0) ? scaleDenominator : 0;
     if (!(widthMm > 0) || !(heightMm > 0)) { el.textContent = ''; return; }
     var text = 'Total size: ' + Math.round(widthMm) + ' × ' + Math.round(heightMm) + ' mm'
         + '\nRotation: ' + (rotationDeg == null ? 'n/a' : rotationDeg + '°');
+    var scaleText = '';
     if (scaleDenominator > 0) {
         // The real-world extent the print covers, and what one printed mm
         // stands for -- easier to judge than the bare 1:N below.
@@ -1277,10 +1290,133 @@ function tp3dSetSizeReadout(widthMm, heightMm, rotationDeg, scaleDenominator, pa
                 : tp3dRoundSig(metersPerMm, 2) + ' m');
         // 3 significant figures -- a print scale is never meaningful beyond that.
         var magnitude = Math.pow(10, Math.max(0, Math.floor(Math.log10(scaleDenominator)) - 2));
-        text += '\nScale: 1:' + (Math.round(scaleDenominator / magnitude) * magnitude).toLocaleString('en-US');
+        scaleText = '1:' + (Math.round(scaleDenominator / magnitude) * magnitude).toLocaleString('en-US');
     }
-    if (pathScale > 0) text += '\nPath Scale: ' + pathScale.toFixed(2);
-    el.textContent = text;
+    var tail = pathScale > 0 ? '\nPath Scale: ' + pathScale.toFixed(2) : '';
+    if (!scaleText) { el.textContent = text + tail; return; }
+    el.textContent = '';
+    el.appendChild(document.createTextNode(text + '\nScale: '));
+    if (tp3dScaleEditable()) {
+        // Click to type a scale; the drawn area is resized to match.
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'tp3d-scale-edit';
+        btn.title = 'Click to enter a scale: the drawn area is resized to match it';
+        btn.textContent = scaleText;
+        btn.addEventListener('click', function() { tp3dEditPrintScale(btn); });
+        el.appendChild(btn);
+    } else {
+        el.appendChild(document.createTextNode(scaleText));
+    }
+    if (tail) el.appendChild(document.createTextNode(tail));
+}
+
+// The print scale can be typed in while the readout comes from the drawn
+// area -- not from a GeoJSON boundary, whose own outline sets the extent.
+function tp3dScaleEditable() {
+    if (!coords) return false;
+    if (typeof geojsonPaths !== 'undefined' && geojsonPaths && geojsonPaths.length) return false;
+    if (typeof geojsonBoundaryRings !== 'undefined' && geojsonBoundaryRings && geojsonBoundaryRings.length) return false;
+    return true;
+}
+
+// "1:50,000", "50000", "50 000", "1:50.000", "50k" -> 50000; NaN otherwise.
+function tp3dParsePrintScale(value) {
+    var s = String(value || '').trim().toLowerCase().replace(/^1\s*:\s*/, '').replace(/[\s,'’_]/g, '');
+    // A dot between groups of three digits is a thousands separator.
+    if (/^\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, '');
+    var factor = 1;
+    if (/k$/.test(s)) { factor = 1000; s = s.slice(0, -1); }
+    if (!/^\d+(\.\d+)?$/.test(s)) return NaN;
+    var n = Number(s) * factor;
+    return n > 0 && isFinite(n) ? n : NaN;
+}
+
+// Turns the readout's Scale button into an input: Enter (or leaving it)
+// applies the typed scale, Escape keeps the area as it is.
+function tp3dEditPrintScale(btn) {
+    var input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'tp3d-scale-input';
+    input.value = btn.textContent;
+    input.setAttribute('aria-label', 'Print scale');
+    btn.replaceWith(input);
+    TP3D_SCALE_EDITING = true;
+    input.focus();
+    input.select();
+    var done = false;
+    function finish(apply) {
+        if (done) return;
+        done = true;
+        TP3D_SCALE_EDITING = false;
+        var target = apply ? tp3dParsePrintScale(input.value) : NaN;
+        var pending = TP3D_PENDING_SIZE_READOUT;
+        TP3D_PENDING_SIZE_READOUT = null;
+        if (pending) tp3dSetSizeReadout.apply(null, pending);
+        else tp3dRefreshSizeReadout();
+        if (apply && !(target > 0)) {
+            tp3dAlert('Enter a scale like 1:50,000 (or just 50000).', 'Scale');
+            return;
+        }
+        if (target > 0) tp3dApplyPrintScale(target);
+    }
+    input.addEventListener('keydown', function(e) {
+        if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+        else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+    });
+    input.addEventListener('blur', function() { finish(true); });
+}
+
+// Recomputes the page's readout (and so TP3D_LAST_SCALE_DENOMINATOR):
+// Multi Tile's grid footprint, a puzzle's, or a single map's.
+function tp3dRefreshSizeReadout() {
+    if (typeof updateTotalSize === 'function') updateTotalSize();
+    else if (typeof tp3dPuzzleBaseBounds === 'function') tp3dUpdatePuzzleSizeReadout();
+    else tp3dUpdateMapSizeReadout();
+}
+
+// Resizes the drawn area about its center (in the projected plane, so its
+// shape stays) until the readout shows 1:*target* -- Size stays as it is,
+// so the area is what changes. Steered by the readout itself, since each
+// page measures its footprint its own way (a puzzle's sub-area, a tile
+// grid); one step is usually exact, the rest absorb rounding.
+function tp3dApplyPrintScale(target) {
+    if (!tp3dScaleEditable() || !(target > 0) || !(TP3D_LAST_SCALE_DENOMINATOR > 0)) return false;
+    var start = { north: coords.north, south: coords.south, east: coords.east, west: coords.west };
+    var startCenter = shapeCenter ? { lat: shapeCenter.lat, lng: shapeCenter.lng } : null;
+    var wasCornerEditing = drawMode === 'corner' && rectLayer && map.hasLayer(rectLayer)
+        && rectLayer.editing && rectLayer.editing.enabled();
+    if (wasCornerEditing) rectLayer.editing.disable();
+    var tooLarge = false;
+    for (var i = 0; i < 6; i++) {
+        var current = TP3D_LAST_SCALE_DENOMINATOR;
+        if (!(current > 0)) break;
+        var f = target / current;
+        if (Math.abs(f - 1) < 1e-5) break;
+        var nw = map.project([coords.north, coords.west], 0);
+        var se = map.project([coords.south, coords.east], 0);
+        var cx = (nw.x + se.x) / 2, cy = (nw.y + se.y) / 2;
+        var x0 = cx + (nw.x - cx) * f, y0 = cy + (nw.y - cy) * f;
+        var x1 = cx + (se.x - cx) * f, y1 = cy + (se.y - cy) * f;
+        // Zoom 0 is 256 px for the whole world: past it the area would
+        // wrap around the globe or leave the Mercator range.
+        if (x1 - x0 > 256 || y0 < 0 || y1 > 256) { tooLarge = true; break; }
+        var a = map.unproject([x0, y0], 0), b = map.unproject([x1, y1], 0);
+        coords.north = a.lat; coords.west = a.lng; coords.south = b.lat; coords.east = b.lng;
+        if (shapeCenter) shapeCenter = { lat: (coords.north + coords.south) / 2, lng: (coords.east + coords.west) / 2 };
+        syncShapeAfterEdgeChange();
+        tp3dRefreshSizeReadout();
+    }
+    if (tooLarge) {
+        coords.north = start.north; coords.south = start.south; coords.east = start.east; coords.west = start.west;
+        shapeCenter = startCenter;
+        syncShapeAfterEdgeChange();
+        tp3dRefreshSizeReadout();
+    }
+    if (wasCornerEditing) bindLiveEdit(rectLayer);
+    saveState();
+    if (tooLarge) tp3dAlert('At this scale the area would be larger than the world map. Try a smaller scale or a smaller Size.', 'Scale');
+    return !tooLarge;
 }
 
 // *value* rounded to *digits* significant figures, as a plain string

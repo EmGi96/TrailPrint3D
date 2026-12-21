@@ -14,6 +14,7 @@
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 180 180'%3E%3Crect width='180' height='180' fill='%23404040'/%3E%3Cpolygon points='170,90 130,159 50,159 10,90 50,21 130,21' fill='none' stroke='%23fff' stroke-width='10'/%3E%3Cpolygon points='135,90 112.5,129 67.5,129 45,90 67.5,51 112.5,51' fill='%23fff'/%3E%3C/svg%3E">
     <style>
 __COMMON_CSS__
+        .premium-locked-row { opacity: 0.55; }
         #viewportColumn { flex: 1; min-width: 0; position: relative; }
         #viewport { position: absolute; inset: 0; }
         #viewport canvas { display: block; outline: none; }
@@ -226,6 +227,27 @@ __COMMON_CSS__
             <button class="element-mode-btn" data-handle="ROUND">Round</button>
             <button class="element-mode-btn" data-handle="FLAT">Flat</button>
         </div>
+
+        <!-- Ribbon Slots: the Medal Holder's ribbon slot through the border
+             above and below the map (hexagon and octagon only). -->
+        <div id="ribbonSection">
+            <hr class="sidebar-divider">
+            <label class="field-row clickable-label">
+                <span id="ribbonSlotsLabel" title="Cut the Medal Holder's ribbon slots through the border above and below the map">Ribbon Slots</span>
+                <input type="checkbox" id="ribbonSlots" class="plain-check">
+            </label>
+            <div id="ribbonFields" hidden>
+                <div class="field-row">
+                    <label for="cutoutWidth" title="Width of the ribbon slots">Cutout size (mm)</label>
+                    <input type="number" id="cutoutWidth" min="1" max="500" step="1" value="35">
+                </div>
+                <div class="field-row">
+                    <label for="slotHeight" title="Height of the ribbon slots">Slot height (mm)</label>
+                    <input type="number" id="slotHeight" min="0.4" max="20" step="0.1" value="3">
+                </div>
+                <div class="field-hint" id="ribbonHint"></div>
+            </div>
+        </div>
     </section>
 
     <section class="corner-panel corner-tr" aria-label="Text settings">
@@ -350,7 +372,11 @@ __COMMON_CSS__
         __SETTINGS_STATE_JS__
         const PREMIUM = SETTINGS_STATE.premium === true;
         const NUMBER_FIELDS = ['objSize', 'plateThickness', 'outerBorderSize', 'plateInsertValue',
-                               'plateBevel', 'tolerance', 'textSize', 'textSizeTitle'];
+                               'plateBevel', 'tolerance', 'textSize', 'textSizeTitle',
+                               'cutoutWidth', 'slotHeight'];
+        // Shapes with a flat top and bottom edge to put a ribbon slot along
+        // (backplate.RIBBON_SLOT_SHAPES).
+        const RIBBON_SLOT_SHAPES = ['HEXAGON', 'OCTAGON'];
 
         // Mirrors utils.shape_capabilities.TEXT_LAYOUTS_BY_SHAPE, minus
         // ON_MAP (a backplate has no map surface) -- backplate.LAYOUTS.
@@ -547,6 +573,7 @@ __COMMON_CSS__
         let sideSpots = [];          // job.sideSpots: each side's middle
         let shiftRange = [-10, 40];  // job.shiftRange: mm a side may move
         let borderWidth = 10;        // job.borderWidth: the border, mm
+        let ribbonSlotsCut = [];     // job.ribbonSlots: [{y, width, height, shrunk}] as cut
         let hoveredMarker = null;
 
         function styleMarker(m) {
@@ -603,6 +630,7 @@ __COMMON_CSS__
             });
             textSpots.forEach(function(s) {
                 if (hasText(s.field)) return;  // the text itself is clickable
+                if (s.locked) return;          // taken by a ribbon slot
                 if (s.face === 'side') {
                     const out = TEXT_BALL_R * 0.8;
                     addMarker(TEXT_BALL_R, s.x + Math.cos(s.angle) * out, s.y + Math.sin(s.angle) * out, s.z,
@@ -628,6 +656,8 @@ __COMMON_CSS__
             sideSpots = job.sideSpots || [];
             if (Array.isArray(job.shiftRange)) shiftRange = job.shiftRange;
             if (typeof job.borderWidth === 'number') borderWidth = job.borderWidth;
+            ribbonSlotsCut = job.ribbonSlots || [];
+            renderRibbon();
             renderShiftPanel();
             rebuildMarkers();
             refreshStatus(readParams());
@@ -638,7 +668,7 @@ __COMMON_CSS__
         function fieldNear(point) {
             let best = null, bestD = Infinity;
             textSpots.forEach(function(s) {
-                if (!hasText(s.field)) return;
+                if (!hasText(s.field) || s.locked) return;
                 const d = point.distanceTo(new THREE.Vector3(s.x, s.y, s.z));
                 if (d < bestD) { bestD = d; best = s.field; }
             });
@@ -931,6 +961,7 @@ __COMMON_CSS__
                 textFont: textFont,
                 textPlacement: document.getElementById('textPlacement').checked,
                 handleStyle: PREMIUM ? handleStyle : 'NONE',
+                ribbonSlots: PREMIUM && RIBBON_SLOT_SHAPES.indexOf(shape) !== -1 && document.getElementById('ribbonSlots').checked,
                 dovetails: Array.from(dovetails).sort(function(a, b) { return a - b; }),
                 sideShifts: sideShifts.slice(),
                 texts: JSON.parse(JSON.stringify(texts)),
@@ -951,6 +982,7 @@ __COMMON_CSS__
             if (typeof p.textFont === 'string') textFont = p.textFont;
             if (typeof p.textPlacement === 'boolean') document.getElementById('textPlacement').checked = p.textPlacement;
             if (typeof p.handleStyle === 'string') handleStyle = p.handleStyle;
+            document.getElementById('ribbonSlots').checked = PREMIUM && p.ribbonSlots === true;
             if (Array.isArray(p.dovetails)) dovetails = new Set(p.dovetails);
             sideShifts = Array.isArray(p.sideShifts)
                 ? p.sideShifts.map(function(v) { return isFinite(v) ? Number(v) : 0; }) : [];
@@ -966,6 +998,7 @@ __COMMON_CSS__
             renderShape();
             renderLayouts();
             renderHandles();
+            renderRibbon();
             renderShiftPanel();
         }
 
@@ -978,12 +1011,22 @@ __COMMON_CSS__
                     + ' mm — the pocket needs a floor under it.' };
             }
             // Room comes from the last built preview (Blender's own numbers).
-            const anyText = textSpots.some(function(s) { return hasText(s.field); });
+            const anyText = textSpots.some(function(s) { return hasText(s.field) && !s.locked; });
             const size = Math.max(p.textSize, p.textSizeTitle || 0);
             if (p.textLayout !== 'NONE' && anyText && textRoom > 0 && size > textRoom) {
                 return { level: 'warn', text: 'Text Size ' + size + ' mm is larger than the ' + textRoom.toFixed(1)
                     + (p.textLayout === 'FRONT_FACE' ? ' mm plate height' : ' mm border')
                     + ' — lower it or make the ' + (p.textLayout === 'FRONT_FACE' ? 'plate taller.' : 'border thicker.') };
+            }
+            // Ribbon slots as Blender could cut them (last preview).
+            if (p.ribbonSlots && ribbonSlotsCut.length < 2) {
+                return { level: 'warn', text: 'The border is too narrow for a ribbon slot'
+                    + (ribbonSlotsCut.length ? ' at one end' : '') + ' — make the border thicker.' };
+            }
+            const shrunk = p.ribbonSlots && ribbonSlotsCut.find(function(s) { return s.shrunk; });
+            if (shrunk) {
+                return { level: 'warn', text: 'Ribbon slots shrunk to ' + shrunk.width.toFixed(1) + ' × '
+                    + shrunk.height.toFixed(1) + ' mm to fit the border.' };
             }
             return null;
         }
@@ -1112,6 +1155,43 @@ __COMMON_CSS__
             });
         }
 
+        // ── Ribbon Slots ───────────────────────────────────────────────
+        // Offered for the hexagon and octagon only; while on, the text
+        // fields at the top and bottom are locked (the slots take them).
+        // Their text is kept, and comes back when the slots are turned off.
+        function renderRibbon() {
+            const offered = RIBBON_SLOT_SHAPES.indexOf(shape) !== -1;
+            if (!PREMIUM) {
+                // Premium, like the medal handle: shown locked; a click
+                // says why (see the change handler below).
+                document.getElementById('ribbonSlots').checked = false;
+                const label = document.getElementById('ribbonSlotsLabel');
+                label.textContent = '🔒 Ribbon Slots';
+                label.title = 'Ribbon slots are a Premium feature';
+                label.parentElement.classList.add('premium-locked-row');
+            }
+            document.getElementById('ribbonSection').hidden = !offered;
+            const on = offered && document.getElementById('ribbonSlots').checked;
+            document.getElementById('ribbonFields').hidden = !on;
+            const locked = on ? textSpots.filter(function(s) { return s.locked; }).map(function(s) { return s.label; }) : [];
+            document.getElementById('ribbonHint').textContent = locked.length
+                ? locked.join(' and ') + (locked.length > 1 ? ' are' : ' is') + ' locked: the slots take the top and bottom of the border.'
+                : '';
+            // An open editor for a field that just got locked closes.
+            if (on && editingField && textSpots.some(function(s) { return s.locked && s.field === editingField; })) {
+                closeTextEditor();
+            }
+        }
+        document.getElementById('ribbonSlots').addEventListener('change', function() {
+            if (!PREMIUM) {
+                this.checked = false;
+                tp3dToast('🔒 Ribbon slots require the Premium version', this);
+                return;
+            }
+            renderRibbon();
+            schedulePreview();
+        });
+
         // ── Shift Sides ────────────────────────────────────────────────
         function sideShift(i) { return sideShifts[i] || 0; }
         function setSideShift(i, value) {
@@ -1195,6 +1275,7 @@ __COMMON_CSS__
                 shape = btn.dataset.shape;
                 renderShape();
                 renderLayouts();
+                renderRibbon();
                 renderShiftPanel();
                 schedulePreview();
             });

@@ -734,6 +734,7 @@ function tp3dAllElementsOff(anySource) {
 function tp3dResetPrefetch() {
     if (typeof prefetchExcluded === 'undefined') return;
     prefetchExcluded = {};
+    prefetchKindsHidden = {};
     prefetchWanted = false;
     clearPrefetch();
     prefetchPersist();

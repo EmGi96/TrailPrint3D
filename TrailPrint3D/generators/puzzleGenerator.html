@@ -1324,6 +1324,7 @@
             sendScaleBbox.east += lngShift; sendScaleBbox.west += lngShift;
             var payload = {
                 excluded_ids: tp3dPrefetchExcludedIds(),
+                excluded_summary: tp3dPrefetchExcludedSummary(),
                 bbox: sendBbox,
                 scale_bbox: sendScaleBbox,
                 shapeRotation: TP3D_SHAPE_ROTATION_DEG,

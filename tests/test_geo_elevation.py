@@ -785,6 +785,42 @@ def test_fix_invalid_all_invalid_returns_unchanged():
     assert result == elevs
 
 
+def test_cache_size_status_for_the_settings_popup():
+    """GET /cache_size (the Settings popup's "Cache size"): the first ask
+    starts a background scan and returns at once; later asks get the total
+    (formatted like the sidebar's); invalidating makes it scan again. Uses
+    a temporary folder, never the real cache."""
+    import tempfile
+    import time
+
+    from TrailPrint3D.utils import elevation
+
+    elevation.invalidate_cached_cache_dir_size()
+    with tempfile.TemporaryDirectory() as folder:
+        os.makedirs(os.path.join(folder, "osm"))
+        with open(os.path.join(folder, "a.bin"), "wb") as f:
+            f.write(b"x" * 3000)
+        with open(os.path.join(folder, "osm", "b.json"), "wb") as f:
+            f.write(b"y" * 2000)
+        size, scanning = elevation.cache_size_status(folder)
+        assert size is None and scanning
+        for _ in range(100):
+            size, scanning = elevation.cache_size_status(folder)
+            if not scanning:
+                break
+            time.sleep(0.05)
+        assert size == 5000 and not scanning, (size, scanning)
+        assert elevation.format_cache_size(size) == "4.9 KB"
+        elevation.invalidate_cached_cache_dir_size()
+        size, scanning = elevation.cache_size_status(folder)
+        assert size is None and scanning
+        for _ in range(100):
+            if not elevation.cache_size_status(folder)[1]:
+                break
+            time.sleep(0.05)
+    elevation.invalidate_cached_cache_dir_size()
+
+
 # ===========================================================================
 if __name__ == "__main__":
     print("\n" + "=" * 60)
@@ -886,5 +922,6 @@ if __name__ == "__main__":
     _run("fix_invalid: invalid at end → left nbr",      test_fix_invalid_at_end_uses_left_neighbor)
     _run("fix_invalid: multiple bad values",             test_fix_invalid_multiple_bad_values)
     _run("fix_invalid: all invalid → unchanged",         test_fix_invalid_all_invalid_returns_unchanged)
+    _run("cache size: background scan for the popup",    test_cache_size_status_for_the_settings_popup)
 
     _assert_all_passed()

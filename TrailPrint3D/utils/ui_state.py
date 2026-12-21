@@ -369,6 +369,7 @@ _SETTINGS_ROW_FIELDS = {
     "trailStyle": ("trailStyle", str),
     "trailHeight": ("trailHeight", float),
     "overwritePathElevation": ("overwritePathElevation", bool),
+    "removePreviousModels": ("removePreviousModels", bool),
     "objSize": ("objSize", int),
     "resolution": ("num_subdivisions", int),
     "singleColorMode": ("singleColorMode", bool),
@@ -415,6 +416,9 @@ _SETTINGS_ROW_FIELDS = {
     "plateBevel": ("plateBevel", float),
     "shellWallThickness": ("shellWallThickness", float),
     "handleStyle": ("handleStyle", str),
+    "ribbonSlots": ("ribbonSlots", bool),
+    "ribbonCutoutWidth": ("ribbonCutoutWidth", float),
+    "ribbonSlotHeight": ("ribbonSlotHeight", float),
     # Settings popup's Map tab "Paint Trail" and Other tab texture
     # resolution -- mirror panels.py's "6. Appearance" box and the Advanced
     # box. "Paint Roads" sits on the Elements tab's Roads card instead, see
@@ -1118,6 +1122,9 @@ _RESET_SKIPPED_SETTINGS = frozenset(
         "plateBevel",
         "shellWallThickness",
         "handleStyle",
+        "ribbonSlots",
+        "ribbonCutoutWidth",
+        "ribbonSlotHeight",
     }
 )
 

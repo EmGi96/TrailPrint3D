@@ -915,6 +915,11 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
         default=True,
         description=_tip("Cast each point of the trail onto the Terrain Mesh"),
     )  # type: ignore
+    removePreviousModels: BoolProperty(
+        name=_("Remove Previous Models"),
+        default=True,
+        description=_tip("Take the earlier generated models out of the scene before generating a new one. Off: keep them"),
+    )  # type: ignore
     o_verticesPath: StringProperty(name=_("Path vertices "), default="")  # type: ignore
     o_verticesMap: StringProperty(name=_("Path Map "), default="")  # type: ignore
     o_mapScale: StringProperty(name=_("Map Scale"), default="")  # type: ignore
@@ -1164,6 +1169,29 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
             ),
         ],
         default="NONE",
+    )  # type: ignore
+    # Ribbon Slots -- the Post-processing page's Backplate tool: the Medal
+    # Holder's ribbon slot through a hexagon/octagon Solid Plate, above and
+    # below the map (plate.cut_ribbon_slots).
+    ribbonSlots: BoolProperty(
+        name=_("Ribbon Slots"),
+        default=False,
+        description=_tip("Cut a ribbon slot through the plate's border above and below the map "
+                         "(hexagon and octagon). The top and bottom text spots stay empty"),
+    )  # type: ignore
+    ribbonCutoutWidth: FloatProperty(
+        name=_("Cutout Size"),
+        default=35.0,
+        min=1.0,
+        max=1000.0,
+        description=_tip("Length of each ribbon slot (mm), shortened if the border is too narrow"),
+    )  # type: ignore
+    ribbonSlotHeight: FloatProperty(
+        name=_("Slot Height"),
+        default=3.0,
+        min=0.4,
+        max=20.0,
+        description=_tip("Height of each ribbon slot (mm), lowered if the border is too narrow"),
     )  # type: ignore
     shellWallThickness: FloatProperty(
         name=_("Shell Width"),

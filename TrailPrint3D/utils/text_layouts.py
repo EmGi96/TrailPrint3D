@@ -1003,6 +1003,22 @@ def fields_for_layout(layout, shape):
     ]
 
 
+# The layouts whose text sits on the plate's border, where Ribbon Slots
+# (plate.cut_ribbon_slots) take the top and bottom spots.
+RIBBON_SLOT_LAYOUTS = ("OUTER_EDGE", "FRONT_FACE")
+
+
+def ribbon_slot_fields(layout, shape):
+    """Property names of *layout*'s fields at the top and bottom (90/270
+    deg) -- the spots Ribbon Slots take, so no text is built there."""
+    table = {"OUTER_EDGE": OUTER_EDGE_FIELDS, "FRONT_FACE": FRONT_FACE_FIELDS}.get(layout, {})
+    return [
+        _FIELD_TO_PROP[row[0]]
+        for row in table.get(shape, [])
+        if row[0] in _FIELD_TO_PROP and int(round(row[1])) % 360 in (90, 270)
+    ]
+
+
 # ---------------------------------------------------------------------------
 # Dispatcher
 # ---------------------------------------------------------------------------

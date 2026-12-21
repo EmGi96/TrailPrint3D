@@ -1,22 +1,31 @@
 Version 4.1.0
 Upcoming
 
-Added: Post-processing page — a 3D view of your maps with every post-processing tool, its own undo, an exploded view, a land-cover reference plane, a Model Info panel with generation notes, a "My Maps" library to save and reopen maps, and Text/SVG support for Medal Holder and Backplate plates
-Added: Trees tool — places printable trees on the map's forests or by hand, in several crown shapes, and warns when crowns get too thin to print
+Added: Post-processing page — a 3D view of your maps with every post-processing tool, its own undo, an exploded view, a land-cover reference plane, a Model Info panel with generation notes (generation time, element source and elements disabled in the preview), a "My Maps" library to save and reopen maps, and Text/SVG support for Medal Holder and Backplate plates
+Added: Trees tool — places printable trees on the map's forests or by hand on maps of any scale, in several crown shapes, and warns when crowns get too thin to print
 Added: Snow tool — procedural snow cover based on height, slope and hollows, with adjustable coverage and patchiness
 Added: Pin tool on the Post-processing page, with an optional socket cut into the terrain
+Added: Holder tool on the Post-processing page — adds the matching map stand (hexagon, rectangle or circle), sized to the map or its plate
+Added: Ribbon Slots for hexagon and octagon backplates — the Medal Holder's ribbon slots cut through the border above and below the map, with the top and bottom text spots locked, in the Backplate Generator and the Post-processing page's Backplate tool (Premium)
+Added: Log in with Patreon in the add-on preferences to install and update Premium directly from Blender
 Added: Railways, and a new "Extras" element group (Ski Slopes & Lifts, Ski Areas, Beach / Sand, Golf Courses, Airport Runways, Sports Pitches / Tracks, City Walls), plus up to 5 custom elements defined by your own OSM tags
 Added: IGC file import in the Generator pages
 Added: Option to make the trail a mesh with a flat top instead of a curve object
 Added: Material Design Icons for text fields
 Added: Button to center the drawn area on the trail
 Added: Auto-Export toggle in the Generator pages
-Added: Path scale in the Generator pages' size readout
+Added: Path scale in the Generator pages' size readout, and a clickable print scale to type an exact scale (e.g. 1:50,000) that resizes the drawn area to match
+Added: Recent locations list in the Generator pages' location search
+Added: Cache size display in the Generator pages' Settings menu
+Added: Move handle in Multitile Extend mode to drag the whole area together with its extended tiles (Premium)
 Added: Level road tops in Paint and Multi Extruder Mode
 Added: Map Connectors are now part of the 3MF file for Multitile maps (Premium)
 Added: Fallback Overpass server and automatic retries with backoff when the Overpass API is overloaded, with clearer status messages while fetching
 Added: Update notice on the Post-processing page and a Discord invite link in the Generator pages
-Changed: Generating a new map replaces the previous generation in the scene instead of asking about overlapping maps — save a map to "My Maps" to keep it
+Changed: Generating a new map replaces the previous generation in the scene instead of asking about overlapping maps — save a map to "My Maps" to keep it, or turn off "Remove Previous Models" in the Settings menu
+Changed: Elements hidden in the prefetch preview's legend are now also left out of the generated map
+Changed: Bottom Mark on the Post-processing page uses the File name, numbered 001, 002… per tile on Multitile maps, and long names are shrunk to fit the map
+Changed: The progress window shows a download icon while OSM data downloads instead of a percentage that jumped from 0 to 100%
 Changed: Reworked Color Styles, with a new element paint order and improved default colors
 Changed: ESA WorldCover now works with Single and Multi Extruder Mode, prefetching and element smoothing
 Changed: Reworked Single and Multi Extruder support in the Puzzle Configurator
@@ -34,6 +43,8 @@ Fixed: Wrong filaments getting assigned for Multitile maps
 Fixed: Element smoothing not working properly in some cases
 Fixed: Text on the backplate being placed wrong when an offset was entered
 Fixed: Specific road types getting disabled in some modes
+Fixed: A single broken point in a GPX file stopping the whole import — it is now skipped
+Fixed: Multitile Extend mode offering already generated tiles again, and selected tiles drifting off the grid when the Size was changed (Premium)
 -----------------------------
 Version 4.0.1
 21.11.2026

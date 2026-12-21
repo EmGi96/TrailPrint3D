@@ -13,11 +13,17 @@ never matches them.
 """
 
 _excluded: frozenset = frozenset()
+# What the page said those ids are, per prefetch kind: {"FOREST": [off,
+# total, "Forest"]} (the legend's label last, the user's own name for a
+# custom slot) -- only for the Post-processing page's Model info
+# (stamp_generation_notes).
+_summary: dict = {}
 
 
-def set_excluded(keys) -> None:
-    global _excluded
+def set_excluded(keys, summary=None) -> None:
+    global _excluded, _summary
     _excluded = frozenset(str(k) for k in (keys or ()))
+    _summary = _clean_summary(summary)
 
 
 def clear_excluded() -> None:
@@ -26,6 +32,31 @@ def clear_excluded() -> None:
 
 def get_excluded() -> frozenset:
     return _excluded
+
+
+def get_excluded_summary() -> dict:
+    """{kind: [off, total, label]} of the elements switched off in the
+    preview for the running generation ({} when none, or from an older page)."""
+    return dict(_summary)
+
+
+def _clean_summary(summary) -> dict:
+    """Only well-formed entries: a kind name -> [off, total, label] with
+    0 < off <= total; the label falls back to the kind's name."""
+    if not isinstance(summary, dict):
+        return {}
+    clean = {}
+    for kind, counts in summary.items():
+        try:
+            off, total = int(counts[0]), int(counts[1])
+        except (TypeError, ValueError, IndexError, KeyError):
+            continue
+        if not (0 < off <= total and isinstance(kind, str) and 0 < len(kind) <= 40):
+            continue
+        label = counts[2] if len(counts) > 2 and isinstance(counts[2], str) else ""
+        label = " ".join(label.split())[:60] or kind.replace("_", " ").title()
+        clean[kind] = [off, total, label]
+    return clean
 
 
 def filter_excluded(data, excluded=None):

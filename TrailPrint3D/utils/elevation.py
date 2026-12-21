@@ -158,6 +158,25 @@ def get_cached_cache_dir_size(path=None):
     return value
 
 
+def cache_size_status(path=None):
+    """(bytes or None, scanning) for the generator pages' Settings popup --
+    the same cached total the sidebar shows, read from the picker server's
+    thread: starts a background rescan like get_cached_cache_dir_size, but
+    without its sidebar-redraw timer (bpy timers are main-thread only). The
+    page polls again while *scanning*."""
+    with _cache_size_lock:
+        value = _cache_size_state["value"]
+        stale = value is None or time.monotonic() - _cache_size_state["time"] > _CACHE_SIZE_TTL
+        start = stale and not _cache_size_state["running"]
+        if start:
+            _cache_size_state["running"] = True
+            gen = _cache_size_state["gen"]
+        running = _cache_size_state["running"]
+    if start:
+        threading.Thread(target=_cache_size_worker, args=(path, gen), daemon=True).start()
+    return value, running
+
+
 def invalidate_cached_cache_dir_size():
     """Force a rescan on the next panel draw (e.g. after clearing the cache)."""
     with _cache_size_lock:
@@ -292,6 +311,8 @@ def clear_api_cache():
     # Recreate the directory tree so save_elevation_cache() doesn't
     # silently fail trying to write into a path that no longer exists.
     const._ensure_dirs()
+    # The sidebar's and the Settings popup's "Cache size" rescan next time.
+    invalidate_cached_cache_dir_size()
 
 
 def get_cached_elevation(lat, lon, api_type="opentopodata"):

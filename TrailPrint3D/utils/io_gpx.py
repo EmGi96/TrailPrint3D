@@ -1,3 +1,4 @@
+import math
 import os
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
@@ -36,8 +37,15 @@ def _parse_points(points, point_type):
     lowestElevation = float("inf")
 
     for pt in points:
-        lat = float(pt.get("lat"))
-        lon = float(pt.get("lon"))
+        # A broken point (missing or unreadable coordinates, e.g. a GPS
+        # glitch) is skipped instead of failing the whole import.
+        try:
+            lat = float(pt.get("lat"))
+            lon = float(pt.get("lon"))
+        except (TypeError, ValueError):
+            continue
+        if not (math.isfinite(lat) and math.isfinite(lon)) or abs(lat) > 90 or abs(lon) > 180:
+            continue
 
         ele = None
         time = None
@@ -49,7 +57,13 @@ def _parse_points(points, point_type):
             elif tag == "time":
                 time = c
 
-        elevation = float(ele.text) if ele is not None else 0.0
+        # Missing or unreadable elevation: 0, like a point without one.
+        try:
+            elevation = float(ele.text) if ele is not None else 0.0
+        except (TypeError, ValueError):
+            elevation = 0.0
+        if not math.isfinite(elevation):
+            elevation = 0.0
 
         try:
             timestamp = (

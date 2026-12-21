@@ -167,6 +167,18 @@ var SETTINGS_MODAL_OTHER_FIELDS = [
       ] }
 ];
 
+// Other tab, Scene card: whether generating takes the earlier generations
+// out of the scene first (utils/scene.py generation_collection).
+var REMOVE_PREVIOUS_MODELS_FIELD = {
+    key: 'removePreviousModels', source: 'SETTINGS_STATE', endpoint: 'update_setting',
+    label: 'Remove Previous Models', type: 'checkbox', default: true,
+    title: 'Take the earlier generated models out of the scene before generating a new one',
+    previewCaption: [
+        'When enabled, the models generated before are taken out of the Blender scene each time you generate, so only the new one is left. Maps you saved stay in My Maps.',
+        'Disable it to keep the earlier models in the scene next to the new one.'
+    ]
+};
+
 // The texture only exists in Paint mode (panels.py only offers "Create a
 // texture" there), and a SingleColorMode trail is its own object, so neither
 // it nor the roads can go into the texture then -- mirrors the `enabled`
@@ -1536,6 +1548,10 @@ function tp3dBuildOtherTab() {
     });
     wrap.appendChild(appearance.card);
 
+    var sceneSection = tp3dBuildSection('Scene', 'settings-grid-2');
+    sceneSection.grid.appendChild(tp3dBuildFieldRow(REMOVE_PREVIOUS_MODELS_FIELD));
+    wrap.appendChild(sceneSection.card);
+
     var advancedSection = tp3dBuildSection('Advanced Element Settings', 'settings-grid-2');
     advancedSection.grid.appendChild(tp3dBuildFieldRow(COASTLINE_SIMPLIFY_FIELD));
     advancedSection.grid.appendChild(tp3dBuildFieldRow(ROAD_MIN_WIDTH_FIELD));
@@ -2069,6 +2085,37 @@ function tp3dBuildDemPathRow() {
     return row;
 }
 
+// Fills *el* with the cache size Blender last measured. While it's still
+// being measured (the first time, or after Clear Cache), asks again each
+// second; the answer itself is cached on the Blender side (rescanned at most
+// once a minute), so asking is cheap.
+function tp3dRefreshCacheSize(el) {
+    clearTimeout(el._tp3dCachePoll);
+    fetch('/cache_size', { cache: 'no-store' })
+        .then(function(r) { return r.json(); })
+        .then(function(reply) {
+            if (reply.text) el.textContent = 'Cache size: ' + reply.text;
+            if (reply.scanning || !reply.text) {
+                el._tp3dCachePoll = setTimeout(function() { tp3dRefreshCacheSize(el); }, 1000);
+            }
+        })
+        .catch(function() { el.textContent = 'Cache size: unknown'; });
+}
+
+// Asks for the size now and every 30 s while the line is on screen (the
+// popup open on the Other tab), so it follows downloads made meanwhile.
+function tp3dWatchCacheSize(el) {
+    var visible;
+    function tick() {
+        if (!document.body.contains(el) && el._tp3dCacheWatchStarted) return;
+        visible = el.offsetParent !== null;
+        if (visible) tp3dRefreshCacheSize(el);
+        el._tp3dCacheWatchStarted = true;
+        setTimeout(tick, visible ? 30000 : 1000);
+    }
+    setTimeout(tick, 0);
+}
+
 // Clear Cache -- same as the sidebar's tp3d.clear_cache button. Sent as the
 // 'clearCache' key of /update_setting so Blender deletes the files on its
 // own main thread (utils.ui_state.apply_setting_update), not the server's.
@@ -2079,6 +2126,12 @@ function tp3dBuildClearCacheRow() {
 
     var label = document.createElement('label');
     label.textContent = 'Cached API Data';
+    // "Cache size: 1.2 GB" under it, like the sidebar's (GET /cache_size).
+    var size = document.createElement('span');
+    size.className = 'tp3d-cache-size';
+    size.textContent = 'Cache size: …';
+    label.appendChild(size);
+    tp3dWatchCacheSize(size);
     row.appendChild(tp3dWithPreview(label, null, [
         'Clear Cache',
         'Deletes all downloaded data saved on your computer (elevation, map elements, satellite images).',
@@ -2093,6 +2146,9 @@ function tp3dBuildClearCacheRow() {
         tp3dSendMapField({ key: 'clearCache', endpoint: 'update_setting' }, true);
         btn.disabled = true;
         btn.textContent = 'Cleared ✓';
+        // Blender deletes the files on its next timer tick; ask again after.
+        size.textContent = 'Cache size: …';
+        setTimeout(function() { tp3dRefreshCacheSize(size); }, 1500);
         setTimeout(function() {
             btn.disabled = false;
             btn.textContent = 'Clear Cache';
