@@ -111,11 +111,15 @@ var SETTINGS_MODAL_TRAIL_FIELDS = [
           title: 'Round: a tube lying half in the terrain. Extruded: a strip standing on the terrain with a level top across its width',
           // Same order and identifiers as props.py's `trailStyle` EnumProperty.
           options: [['ROUND', 'Round'], ['EXTRUDED', 'Extruded']],
+          preview: 'https://trailprint3d.com/images/howto/TrailStyle.webp',
+          previewCaption: 'Round: a tube lying half in the terrain. Extruded: a strip with a flat top.',
           enabledWhen: tp3dTrailIsNormal },
         { key: 'trailHeight', source: 'SETTINGS_STATE', endpoint: 'update_setting',
           label: 'Trail Height', type: 'number', step: 0.05, min: 0.05, max: 10, decimals: 2,
           title: 'How far the extruded trail rises above the highest terrain point across its width (mm). '
               + 'With Snap Trail to Terrain off, this is the minimum: where the trail\'s own elevation is higher, it rises to that',
+          preview: 'https://trailprint3d.com/images/howto/TrailHeight.webp',
+          previewCaption: 'How far the extruded trail rises above the terrain (mm).',
           enabledWhen: function() {
               return tp3dTrailIsNormal() && MAP_TAB_CONTROL_VALUES.trailStyle === 'EXTRUDED';
           } }
@@ -633,7 +637,8 @@ function tp3dBuildSkiDifficultyField() {
     var checkbox = tp3dBuildCheckboxField({
         key: 'elXSkiDifficulty',
         label: 'Color Ski Slopes by Difficulty',
-        title: 'Green novice, blue easy, red intermediate, black advanced/expert, orange freeride/extreme. Slopes without a difficulty stay blue'
+        title: 'Green novice, blue easy, red intermediate, black advanced/expert, orange freeride/extreme. Slopes without a difficulty stay blue',
+        preview: 'https://trailprint3d.com/images/howto/SkiSlopeColorByDifficulty.webp'
     });
     var checklist = document.createElement('div');
     checklist.className = 'card-checklist';
@@ -655,7 +660,9 @@ function tp3dBuildExtrasSingleExtruderField() {
     var wrap = tp3dBuildCheckboxField({
         key: 'elXSingleExtruder',
         label: 'Single Extruder Lines',
-        title: 'Print the lines (ski slopes, ski lifts, cross-country trails, runways, city walls, custom lines) as separate pieces inserted into their cutout in the map -- also in Paint and Multi Extruder Mode. Saves filament slots when they bring many colors (e.g. ski slopes by difficulty). Areas keep the Element Print Mode'
+        title: 'Print the lines (ski slopes, ski lifts, cross-country trails, runways, city walls, custom lines) as separate pieces inserted into their cutout in the map -- also in Paint and Multi Extruder Mode. Saves filament slots when they bring many colors (e.g. ski slopes by difficulty). Areas keep the Element Print Mode',
+        preview: 'https://trailprint3d.com/images/howto/SkiSlopeSEM.webp',
+        previewCaption: 'The lines (here ski slopes and lifts) as separate pieces that sit in a cutout in the map.'
     });
     var input = wrap.querySelector('input');
     var label = input.closest('label') || wrap;

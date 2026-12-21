@@ -417,7 +417,12 @@ function tp3dShapeExtraNumberRow(parent, key, labelText, opts) {
     var input = document.createElement('input');
     input.type = 'number';
     input.step = opts.step;
-    if (opts.min != null) input.min = opts.min;
+    // The arrows step from min: one off the step's grid (Slot Height's 0.4
+    // with 0.5 steps) would give 3.4, 3.9... -- then it's only clamped below,
+    // and the arrows step from 0 (3.5, 4).
+    if (opts.min != null && Math.abs(opts.min / opts.step - Math.round(opts.min / opts.step)) < 1e-9) {
+        input.min = opts.min;
+    }
     if (opts.max != null) input.max = opts.max;
     if (SETTINGS_STATE[key] != null) input.value = SETTINGS_STATE[key];
     input.addEventListener('change', function() {

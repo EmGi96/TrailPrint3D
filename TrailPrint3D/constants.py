@@ -17,7 +17,7 @@ from bpy.app.translations import (
 )
 
 ADDON_NAME = "TrailPrint3D"
-ADDON_VERSION = (3, 9, 9)
+ADDON_VERSION = (4, 1, 0)
 
 GENERATION_SNAPSHOT_PROPERTY = "_tp3d_generation_snapshot"
 GENERATION_SNAPSHOT_VERSION = 1
