@@ -1,0 +1,21 @@
+{
+  "name": "tp3d-blender-premium",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler d1 migrations apply tp3d-blender-premium-stats --local && wrangler dev --var LOCAL_DEV_UNLOCK_PREMIUM:1",
+    "deploy": "wrangler d1 migrations apply tp3d-blender-premium-stats --remote && wrangler deploy",
+    "typecheck": "tsc --noEmit",
+    "upload": "node scripts/upload.mjs",
+    "stats": "node scripts/stats.mjs"
+  },
+  "devDependencies": {
+    "fflate": "^0.8.3",
+    "typescript": "^5.9.0",
+    "wrangler": "^4.175.0"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true,
+    "workerd@1.20261216.1": true
+  }
+}

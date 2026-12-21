@@ -136,11 +136,16 @@ def _draw_header_and_update_banner(layout, props):
         col = box.column(align=True)
         col.scale_y = 1.3
         if temp.PREMIUMVERSION:
-            col.operator(
-                "tp3d.open_premium_update",
-                text=_("Get Update"),
-                icon="URL",
-            )
+            from . import patreon_login
+
+            if patreon_login.logged_in():
+                col.operator(
+                    "tp3d.install_premium", text=_("Download & Install"), icon="IMPORT"
+                )
+            else:
+                col.operator(
+                    "tp3d.patreon_login", text=_("Log in with Patreon"), icon="URL"
+                ).install_after = True
         else:
             col.operator(
                 "tp3d.install_update", text=_("Download & Install"), icon="IMPORT"
@@ -152,6 +157,21 @@ def _draw_header_and_update_banner(layout, props):
         row = layout.row(align=True)
         row.operator("tp3d.open_website", text=_("Patreon"), icon="URL")
         row.operator("tp3d.open_thangs", text=_("Thangs"), icon="URL")
+        # Patrons install Premium right here (patreon_login.py).
+        from . import patreon_login
+
+        if patreon_login.logged_in():
+            layout.operator(
+                "tp3d.install_premium", text=_("Install Premium"), icon="IMPORT"
+            )
+        elif patreon_login.status == "waiting":
+            layout.label(text=_("Waiting for the Patreon login..."), icon="TIME")
+        else:
+            layout.operator(
+                "tp3d.patreon_login",
+                text=_("Patron? Log in to install Premium"),
+                icon="USER",
+            )
     layout.operator("tp3d.join_discord", text=_("Join our Discord"), icon="URL")
     version_str = ".".join(str(x) for x in const.ADDON_VERSION)
     if temp.PREMIUMVERSION:

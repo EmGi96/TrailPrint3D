@@ -751,6 +751,7 @@ __COMMON_CSS__
                 <div class="tool-body">
                     <div class="file-pick"><span class="file-name" id="sv_name">No SVG chosen</span>
                         <button type="button" class="small-btn" id="sv_pick">Choose SVG…</button>
+                        <button type="button" class="small-btn" id="sv_icon">Icon library…</button>
                         <input type="file" id="sv_file" accept=".svg,image/svg+xml" hidden></div>
                     <div class="slider-row">
                         <div class="slider-top"><label for="sv_scale">Scale</label>
@@ -838,7 +839,7 @@ __COMMON_CSS__
             <span class="compare-label compare-after">Now</span>
         </div>
         <!-- Top centre of the 3D view, like the 2D map's .map-top-actions on
-             the other generators. Upgrade is removed again in Premium (below). -->
+             the other generators. In Premium, Upgrade becomes a "✓ Premium" badge (below). -->
         <div class="view-top-actions">
             <button type="button" id="tutorialBtn" class="tutorial-btn view-tutorial-btn" title="Interactive step-by-step tutorials">Tutorials</button>
             <button type="button" id="upgradeBtn" class="upgrade-btn" data-upgrade-panel title="Compare Free and Premium">★ Upgrade</button>
@@ -1027,10 +1028,17 @@ __COMMON_CSS__
         var PORT = __PORT__;
         var TP3D_SHAPE_EXTRAS_PREMIUM = !!SETTINGS_STATE.premium;
         // This page is shared by both versions: the Upgrade button is only
-        // for the free one (removed, so picker_ui.js finds no [data-upgrade-panel]).
+        // for the free one. Premium gets the generators' "✓ Premium" badge in
+        // its place (not a [data-upgrade-panel], so picker_ui.js leaves it be).
         if (TP3D_SHAPE_EXTRAS_PREMIUM) {
             var tp3dUpgradeBtn = document.getElementById('upgradeBtn');
-            if (tp3dUpgradeBtn) tp3dUpgradeBtn.remove();
+            if (tp3dUpgradeBtn) {
+                var tp3dBadge = document.createElement('span');
+                tp3dBadge.className = 'upgrade-btn premium-badge';
+                tp3dBadge.title = 'Premium is active';
+                tp3dBadge.textContent = '✓ Premium';
+                tp3dUpgradeBtn.replaceWith(tp3dBadge);
+            }
         }
         __SHAPE_EXTRAS_JS__
     </script>
@@ -1088,6 +1096,39 @@ __COMMON_CSS__
         scene.add(headLight.target);
 
         const camera = new THREE.PerspectiveCamera(35, 1, 1, 10000);
+        // While a placing tool is open (Text, SVG, 2D Heightmap, Pin) the 3D
+        // view is orthographic, so a position on screen is the same position
+        // on the map wherever it is in the view, also near the edges. The
+        // page's one camera stays (it's used all over the page): its
+        // projection is switched, and it says it's orthographic, so three.js'
+        // picking (Raycaster), OrbitControls (pan / zoom) and the shaders
+        // take their orthographic paths. The orthographic view is as big as
+        // the perspective one at the orbit target.
+        let tp3dOrtho = false;
+        const tp3dPerspectiveProjection = camera.updateProjectionMatrix.bind(camera);
+        camera.updateProjectionMatrix = function() {
+            if (!tp3dOrtho) return tp3dPerspectiveProjection();
+            const dist = camera.position.distanceTo(controls.target);
+            const h = Math.max(1e-3, dist * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)));
+            camera.top = h; camera.bottom = -h; camera.left = -h * camera.aspect; camera.right = h * camera.aspect;
+            const z = camera.zoom || 1;
+            camera.projectionMatrix.makeOrthographic(camera.left / z, camera.right / z, camera.top / z, camera.bottom / z, camera.near, camera.far);
+            camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+        };
+        function tp3dSetOrtho(on) {
+            if (on === tp3dOrtho) return;
+            if (!on && camera.zoom !== 1) {
+                // Back to perspective at the size it was zoomed to.
+                const offset = camera.position.clone().sub(controls.target);
+                camera.position.copy(controls.target).addScaledVector(offset, 1 / camera.zoom);
+            }
+            tp3dOrtho = on;
+            camera.isPerspectiveCamera = !on;
+            camera.isOrthographicCamera = on;
+            camera.zoom = 1;
+            camera.updateProjectionMatrix();
+            controls.update();
+        }
         const controls = new OrbitControls(camera, renderer.domElement);
         controls.enableDamping = true;
         controls.dampingFactor = 0.12;
@@ -1143,6 +1184,7 @@ __COMMON_CSS__
         }
 
         function frame(direction) {
+            camera.zoom = 1;  // a new framing starts unzoomed (the orthographic view zooms the camera)
             const box = modelBox();
             if (box.isEmpty()) return;
             const focusBox = mapBox();
@@ -1492,7 +1534,7 @@ __COMMON_CSS__
             updateSummary();
             updateBottomMarkUI();
             updateTreesUI();
-            document.querySelector('[data-apply="snow"]').disabled = !info.maps.some(function(m) { return !m.snow && !m.recessReason && tileEnabled(m.name); });
+            document.querySelector('[data-apply="snow"]').disabled = !info.maps.some(function(m) { return !m.snow && !m.snowReason && tileEnabled(m.name); });
             updateBackplateUI();
             if (openTool === 'dovetails') autoSelectDovetailSides();
             updateBackplateTextUI();
@@ -2188,7 +2230,7 @@ __COMMON_CSS__
             updateContourUI();
             updateBottomMarkUI();
             updateTreesUI();
-            document.querySelector('[data-apply="snow"]').disabled = !info.maps.some(function(m) { return !m.snow && !m.recessReason && tileEnabled(m.name); });
+            document.querySelector('[data-apply="snow"]').disabled = !info.maps.some(function(m) { return !m.snow && !m.snowReason && tileEnabled(m.name); });
             updateDovetailUI();
             updateBackplateUI();
             updateBackplateTextUI();
@@ -2274,6 +2316,7 @@ __COMMON_CSS__
 
         function setOpenTool(name) {
             openTool = name;
+            tp3dSetOrtho(!!PLACEMENT_TOOLS[name]);
             // Tools place things at the parts' real positions.
             if (name) { setExploded(false); setCompare(false); }
             if (name !== 'snow') clearThresholdPlane();
@@ -2766,10 +2809,12 @@ __COMMON_CSS__
 
         // ── Single / Multi Extruder maps ───────────────────────────────
         // Their elements sit as pieces in recesses cut into the map, so
-        // Contour Lines and Snow don't fit them: greyed out when every map
+        // Contour Lines doesn't fit them: greyed out when every map
         // shown was generated that way (post_process.recess_elements_reason).
+        // Snow is greyed out only on Single Extruder maps: on Multi Extruder ones it paints
+        // the terrain and the shells' tops (post_process.snow_reason).
         // Trees still go on them, standing on the forest pieces.
-        const RECESS_GATED_TOOLS = {contour_lines: 'recessReason', snow: 'recessReason'};
+        const RECESS_GATED_TOOLS = {contour_lines: 'recessReason', snow: 'snowReason'};
         function updateRecessGate() {
             const maps = info.maps;
             Object.keys(RECESS_GATED_TOOLS).forEach(function(name) {
@@ -4377,12 +4422,39 @@ __COMMON_CSS__
             });
         }
         $('sv_pick').addEventListener('click', function() { $('sv_file').click(); });
+        // "Icon library…" opens the icon picker the Backplate texts use
+        // (picker_ui.js: built-in icons and the Material Design Icons). The
+        // picked icon becomes a small SVG file and goes the same way as a
+        // chosen file (/upload_svg).
+        $('sv_icon').addEventListener('click', function() {
+            tp3dLoadMdiIcons().then(function() {
+                tp3dOpenTextIconPicker(placements.sv.icon || null, function(id) {
+                    if (!id || id === 'no') return;
+                    // The picker's own drawing of it, as a standalone, filled SVG.
+                    let markup = tp3dTextIconSvg(id, 'icon');
+                    if (!markup) return setStatus('Could not load that icon.', 'error');
+                    markup = markup.replace('<svg ', '<svg xmlns="http://www.w3.org/2000/svg" ').replace(/fill="currentColor"/g, 'fill="#000"');
+                    const name = tp3dTextIconLabel(id) + '.svg';
+                    const file = new File([markup], name, { type: 'image/svg+xml' });
+                    uploadFile(file, '/upload_svg').then(function(res) {
+                        placements.sv.path = res.path;
+                        placements.sv.name = name;
+                        placements.sv.icon = id;
+                        $('sv_name').textContent = name;
+                        $('sv_name').title = name;
+                        saveState();
+                        requestShape('sv');
+                    }).catch(function() { setStatus('Could not hand the SVG to Blender.', 'error'); });
+                });
+            });
+        });
         $('sv_file').addEventListener('change', function() {
             const file = this.files[0];
             if (!file) return;
             uploadFile(file, '/upload_svg').then(function(res) {
                 placements.sv.path = res.path;
                 placements.sv.name = file.name;
+                placements.sv.icon = null;  // a chosen file is no icon from the library
                 $('sv_name').textContent = file.name;
                 $('sv_name').title = file.name;
                 saveState();
@@ -5077,7 +5149,9 @@ __COMMON_CSS__
         // and not dismissed. Polled until Blender's version check is done.
         (function() {
             const banner = $('updateBanner'), text = $('updateText'), action = $('updateAction');
-            let timer = null, premium = false;
+            // What the button does: install, or (Premium without a Patreon
+            // login, see patreon_login.py) log in first.
+            let timer = null, next = 'install';
             function post(a) {
                 return fetch(BASE + '/update_action', { method: 'POST', headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ action: a }) }).catch(function() {});
@@ -5086,8 +5160,9 @@ __COMMON_CSS__
                 const st = u.status;
                 banner.hidden = !(st === 'update_available' || st === 'installing' || st === 'installed');
                 if (banner.hidden) return;
-                premium = !!u.premium;
-                action.disabled = st !== 'update_available';
+                const needsLogin = !!u.premium && !u.loggedIn;
+                next = needsLogin ? 'login' : 'install';
+                action.disabled = st !== 'update_available' || (needsLogin && !!u.loginWaiting);
                 action.hidden = st === 'installed';
                 if (st === 'installed') {
                     text.innerHTML = '';
@@ -5100,8 +5175,9 @@ __COMMON_CSS__
                 }
                 text.textContent = 'Update available: v' + u.version;
                 action.textContent = st === 'installing' ? 'Installing…'
-                    : (u.premium ? 'Get Update' : 'Download & Install');
-                action.title = u.premium ? 'Open the Patreon post for this update'
+                    : !needsLogin ? 'Download & Install'
+                    : (u.loginWaiting ? 'Waiting for Patreon login…' : 'Log in with Patreon');
+                action.title = needsLogin ? 'Log in with your Patreon account in the browser to install Premium updates'
                     : 'Download and install the new version. Blender must be restarted afterwards.';
             }
             function poll() {
@@ -5110,14 +5186,15 @@ __COMMON_CSS__
                     .then(function(u) {
                         render(u);
                         // Keep asking while the check (or an install) is running.
-                        const busy = u.status === 'checking' || u.status === 'installing';
+                        const busy = u.status === 'checking' || u.status === 'installing' || !!u.loginWaiting;
                         timer = setTimeout(poll, busy ? 3000 : 60000);
                     })
                     .catch(function() { timer = setTimeout(poll, 10000); });
             }
             action.addEventListener('click', function() {
-                if (!premium) { action.disabled = true; action.textContent = 'Installing…'; }
-                post(premium ? 'open' : 'install').then(function() { clearTimeout(timer); timer = setTimeout(poll, 1500); });
+                action.disabled = true;
+                action.textContent = next === 'install' ? 'Installing…' : 'Waiting for Patreon login…';
+                post(next).then(function() { clearTimeout(timer); timer = setTimeout(poll, 1500); });
             });
             $('updateClose').addEventListener('click', function() {
                 banner.hidden = true;

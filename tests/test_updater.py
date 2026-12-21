@@ -98,6 +98,7 @@ def _reset_updater_state(updater):
     updater.premium_error_message = ""
     updater._latest_release_zip_url = None
     updater._pending_install_zip = None
+    updater._pending_is_premium = False
 
 
 def _lower_version_str(const):
@@ -713,6 +714,189 @@ def test_install_timer_clears_pending_zip_global_before_running():
 
 
 # ---------------------------------------------------------------------------
+# Patreon login (patreon_login.py) and the Premium download
+# ---------------------------------------------------------------------------
+
+def _login_env():
+    """patreon_login with its token file in a fresh temp folder."""
+    from TrailPrint3D import patreon_login
+    folder = tempfile.mkdtemp(prefix="tp3d_login_")
+    fake_bpy = MagicMock()
+    fake_bpy.utils.user_resource.return_value = folder
+    patreon_login._cached = None
+    patreon_login.status = "idle"
+    return patreon_login, fake_bpy, folder
+
+
+def _future_token(seconds=3600):
+    return f"a1.{int(time.time()) + seconds}.{'x' * 43}"
+
+
+def _callback(url, **params):
+    import urllib.error
+    import urllib.parse
+    import urllib.request
+    q = urllib.parse.urlparse(url).query
+    port, nonce = urllib.parse.parse_qs(q)["addon"][0].split(".", 1)
+    params.setdefault("nonce", nonce)
+    target = f"http://127.0.0.1:{port}/patreon_callback?" + urllib.parse.urlencode(params)
+    try:
+        with urllib.request.urlopen(target, timeout=5) as r:
+            return r.status, r.read().decode("utf-8")
+    except urllib.error.HTTPError as e:
+        return e.code, ""
+
+
+def _wait_status(module, not_value="waiting", timeout=5):
+    end = time.time() + timeout
+    while module.status == not_value and time.time() < end:
+        time.sleep(0.05)
+
+
+def test_patreon_login_round_trip_saves_token_and_logout_forgets_it():
+    patreon_login, fake_bpy, folder = _login_env()
+    token = _future_token()
+    with patch.dict(sys.modules, {"bpy": fake_bpy}):
+        url = patreon_login.start_login(open_browser=False)
+        assert url.startswith(patreon_login.SITE + "/login?addon=") and "&edition=" in url
+        assert patreon_login.status == "waiting"
+        code, body = _callback(url, result="ok", token=token)
+        assert code == 200 and "Logged in" in body
+        _wait_status(patreon_login)
+        assert patreon_login.status == "ok"
+        assert patreon_login.token() == token
+        patreon_login._cached = None  # read back from the file
+        assert patreon_login.token() == token
+        assert patreon_login.expires_at() == int(token.split(".")[1])
+        patreon_login.logout()
+        assert patreon_login.token() is None
+        assert not os.path.exists(os.path.join(folder, "trailprint3d_patreon_login.txt"))
+
+
+def test_patreon_login_ignores_wrong_nonce_and_reports_not_patron():
+    patreon_login, fake_bpy, _ = _login_env()
+    with patch.dict(sys.modules, {"bpy": fake_bpy}):
+        url = patreon_login.start_login(open_browser=False)
+        code, _ = _callback(url, nonce="wrong-nonce-wrong-nonce", result="ok", token=_future_token())
+        assert code == 404
+        assert patreon_login.status == "waiting"
+        assert patreon_login.token() is None
+        code, body = _callback(url, result="not_patron")
+        assert code == 200 and "no active Premium membership" in body
+        _wait_status(patreon_login)
+        assert patreon_login.status == "not_patron"
+        assert patreon_login.token() is None
+
+
+def test_patreon_login_rejects_malformed_token():
+    patreon_login, fake_bpy, _ = _login_env()
+    with patch.dict(sys.modules, {"bpy": fake_bpy}):
+        url = patreon_login.start_login(open_browser=False)
+        _callback(url, result="ok", token="v1.9999999999.not-an-addon-token-xxxxxxx")
+        _wait_status(patreon_login)
+        assert patreon_login.status == "error"
+        assert patreon_login.token() is None
+
+
+def test_patreon_login_expired_token_is_not_logged_in():
+    patreon_login, fake_bpy, folder = _login_env()
+    with open(os.path.join(folder, "trailprint3d_patreon_login.txt"), "w", encoding="utf-8") as f:
+        f.write(_future_token(-10))
+    with patch.dict(sys.modules, {"bpy": fake_bpy}):
+        assert patreon_login.token() is None
+        assert patreon_login.logged_in() is False
+
+
+def _addon_zip(version, premium=True):
+    import zipfile
+    path = os.path.join(tempfile.mkdtemp(prefix="tp3d_zip_"), "addon.zip")
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("TrailPrint3D/blender_manifest.toml", f'id = "trailprint3d"\nversion = "{version}"\n')
+        if premium:
+            z.writestr("TrailPrint3D/premium/operators_pe.py", "")
+    with open(path, "rb") as f:
+        return f.read()
+
+
+def _zip_response(data, status_code=200):
+    r = MagicMock()
+    r.status_code = status_code
+    r.raise_for_status.side_effect = None
+    r.iter_content.return_value = iter([data])
+    return r
+
+
+def test_premium_download_sends_token_and_schedules_install():
+    from TrailPrint3D import constants as const
+    from TrailPrint3D import updater
+    _reset_updater_state(updater)
+    newer = (const.ADDON_VERSION[0] + 1, 0, 0)
+    fake_bpy = MagicMock()
+    with patch("TrailPrint3D.updater.requests.get",
+               return_value=_zip_response(_addon_zip("%d.%d.%d" % newer))) as mget, \
+         patch.dict(sys.modules, {"bpy": fake_bpy}):
+        version = updater.download_and_install_premium("a1.1.tok", premium_installed=True)
+    assert version == newer
+    args, kwargs = mget.call_args
+    assert args[0].endswith("/download")
+    assert kwargs["headers"]["Authorization"] == "Bearer a1.1.tok"
+    assert updater._pending_is_premium is True
+    assert fake_bpy.app.timers.register.call_args[0][0] is updater._install_timer
+    os.remove(updater._pending_install_zip)
+    updater._pending_install_zip = None
+
+
+def test_premium_download_expired_login():
+    from TrailPrint3D import updater
+    _reset_updater_state(updater)
+    with patch("TrailPrint3D.updater.requests.get", return_value=_zip_response(b"", 403)), \
+         patch.dict(sys.modules, {"bpy": MagicMock()}):
+        try:
+            updater.download_and_install_premium("a1.1.tok", premium_installed=True)
+        except updater.PremiumDownloadError as e:
+            assert e.login_expired
+        else:
+            raise AssertionError("expected PremiumDownloadError")
+    assert updater._pending_install_zip is None
+
+
+def test_premium_download_same_version_is_no_update_but_installs_over_free():
+    from TrailPrint3D import constants as const
+    from TrailPrint3D import updater
+    _reset_updater_state(updater)
+    same = "%d.%d.%d" % const.ADDON_VERSION
+    with patch("TrailPrint3D.updater.requests.get", return_value=_zip_response(_addon_zip(same))), \
+         patch.dict(sys.modules, {"bpy": MagicMock()}):
+        try:
+            updater.download_and_install_premium("a1.1.tok", premium_installed=True)
+        except updater.PremiumDownloadError as e:
+            assert not e.login_expired
+        else:
+            raise AssertionError("expected PremiumDownloadError")
+        assert updater._pending_install_zip is None
+    with patch("TrailPrint3D.updater.requests.get", return_value=_zip_response(_addon_zip(same))), \
+         patch.dict(sys.modules, {"bpy": MagicMock()}):
+        assert updater.download_and_install_premium("a1.1.tok", premium_installed=False) == const.ADDON_VERSION
+    os.remove(updater._pending_install_zip)
+    updater._pending_install_zip = None
+
+
+def test_premium_download_rejects_free_zip():
+    from TrailPrint3D import updater
+    _reset_updater_state(updater)
+    with patch("TrailPrint3D.updater.requests.get",
+               return_value=_zip_response(_addon_zip("99.0.0", premium=False))), \
+         patch.dict(sys.modules, {"bpy": MagicMock()}):
+        try:
+            updater.download_and_install_premium("a1.1.tok", premium_installed=False)
+        except updater.PremiumDownloadError:
+            pass
+        else:
+            raise AssertionError("expected PremiumDownloadError")
+    assert updater._pending_install_zip is None
+
+
+# ---------------------------------------------------------------------------
 if __name__ == "__main__":
     print("\n" + "=" * 60)
     print("  TrailPrint3D auto-updater tests")
@@ -769,5 +953,16 @@ if __name__ == "__main__":
     _run("install timer: non-FINISHED result -> error status",   test_install_timer_non_finished_result_sets_error_status)
     _run("install timer: exception during install -> error",     test_install_timer_exception_during_install_sets_error_and_cleans_up)
     _run("install timer: clears pending zip global",             test_install_timer_clears_pending_zip_global_before_running)
+
+
+    # Patreon login + Premium download
+    _run("patreon login: round trip saves token, logout forgets", test_patreon_login_round_trip_saves_token_and_logout_forgets_it)
+    _run("patreon login: wrong nonce ignored, not_patron shown", test_patreon_login_ignores_wrong_nonce_and_reports_not_patron)
+    _run("patreon login: malformed token rejected",              test_patreon_login_rejects_malformed_token)
+    _run("patreon login: expired token -> logged out",            test_patreon_login_expired_token_is_not_logged_in)
+    _run("premium download: token sent, install scheduled",       test_premium_download_sends_token_and_schedules_install)
+    _run("premium download: 403 -> login expired",                test_premium_download_expired_login)
+    _run("premium download: same version only over free",         test_premium_download_same_version_is_no_update_but_installs_over_free)
+    _run("premium download: free zip rejected",                   test_premium_download_rejects_free_zip)
 
     _assert_all_passed()

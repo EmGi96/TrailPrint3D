@@ -73,28 +73,49 @@ class SnowSurface:
     normals, hollows, noise, face adjacency) cached as they're first
     needed."""
 
-    def __init__(self, map_obj, depsgraph, height_range=None):
+    def __init__(self, map_obj, depsgraph, height_range=None, shells=(), covers=()):
+        """*shells*: Multi Extruder element shells seated in the map's
+        recesses -- read as part of the same surface, so the snow runs on
+        across their edges and Coverage % is taken over the map and its
+        shells together. *owner* says which object each face is on (0 the
+        map, i the i-th shell). *covers*: every piece lying on or in the
+        map (shells, roads, buildings, the trail...): map faces right
+        under one of them -- recess floors, ground under a road -- can't
+        be seen and get no snow."""
         self.name = map_obj.name
         self.origin = np.array(map_obj.matrix_world.translation, dtype=np.float64)
-        evaluated = map_obj.evaluated_get(depsgraph)
-        mesh = evaluated.to_mesh()
-        try:
-            mesh.calc_loop_triangles()
-            n = len(mesh.loop_triangles)
-            tris = np.empty(n * 3, dtype=np.int64)
-            mesh.loop_triangles.foreach_get("vertices", tris)
-            # The polygon each triangle belongs to -- what the face-material
-            # paint recolors.
-            self.poly = np.empty(n, dtype=np.int64)
-            mesh.loop_triangles.foreach_get("polygon_index", self.poly)
-            self.poly_count = len(mesh.polygons)
-            co = np.empty(len(mesh.vertices) * 3, dtype=np.float64)
-            mesh.vertices.foreach_get("co", co)
-        finally:
-            evaluated.to_mesh_clear()
-        mw = np.array(map_obj.matrix_world, dtype=np.float64)
-        co = co.reshape(-1, 3) @ mw[:3, :3].T + mw[:3, 3]
-        tris = tris.reshape(-1, 3)
+        objects = [map_obj, *shells]
+        all_co, all_tris, polys, owners, self.poly_counts = [], [], [], [], []
+        offset = 0
+        for index, obj in enumerate(objects):
+            evaluated = obj.evaluated_get(depsgraph)
+            mesh = evaluated.to_mesh()
+            try:
+                mesh.calc_loop_triangles()
+                n = len(mesh.loop_triangles)
+                tris = np.empty(n * 3, dtype=np.int64)
+                mesh.loop_triangles.foreach_get("vertices", tris)
+                # The polygon each triangle belongs to -- what the face-material
+                # paint recolors.
+                poly = np.empty(n, dtype=np.int64)
+                mesh.loop_triangles.foreach_get("polygon_index", poly)
+                self.poly_counts.append(len(mesh.polygons))
+                co = np.empty(len(mesh.vertices) * 3, dtype=np.float64)
+                mesh.vertices.foreach_get("co", co)
+            finally:
+                evaluated.to_mesh_clear()
+            mw = np.array(obj.matrix_world, dtype=np.float64)
+            co = co.reshape(-1, 3) @ mw[:3, :3].T + mw[:3, 3]
+            all_co.append(co)
+            all_tris.append(tris.reshape(-1, 3) + offset)
+            polys.append(poly)
+            owners.append(np.full(n, index, dtype=np.int32))
+            offset += len(co)
+        co = np.concatenate(all_co) if all_co else np.empty((0, 3))
+        tris = np.concatenate(all_tris) if all_tris else np.empty((0, 3), dtype=np.int64)
+        self.poly = np.concatenate(polys) if polys else np.empty(0, dtype=np.int64)
+        self.owner = np.concatenate(owners) if owners else np.empty(0, dtype=np.int32)
+        self.poly_count = self.poly_counts[0]
         # Weld by position, so faces that only share a location still count
         # as neighbours.
         _unique, inverse = np.unique(np.round(co, 4), axis=0, return_inverse=True)
@@ -118,6 +139,8 @@ class SnowSurface:
         self.wall = (np.abs(normals[:, 2]) < WALL_NORMAL_Z) & touches_bottom
         # Terrain: the upward-facing surface, without the side walls.
         self.terrain = ~self.wall & (normals[:, 2] > 0.0)
+        if covers:
+            self.terrain &= ~self._covered_by(covers, depsgraph)
         # Smoothing when none is given: a few of the terrain's own
         # triangles wide (sqrt(2 * area) ~ the grid spacing).
         spacing = float(np.sqrt(2.0 * np.median(self.areas[self.terrain]))) if self.terrain.any() else 1.0
@@ -135,6 +158,45 @@ class SnowSurface:
         self._adjacency = None
 
     # -- grid blur (smoothing, hollows) -----------------------------------
+
+    def _covered_by(self, covers, depsgraph, reach=20.0):
+        """Map terrain faces with one of *covers* right above them (within
+        *reach* mm): hidden under a shell, road or building."""
+        from mathutils import Vector  # type: ignore
+        from mathutils.bvhtree import BVHTree  # type: ignore
+
+        hidden = np.zeros(len(self.tris), dtype=bool)
+        # Every cover in one tree: one ray per face, however many pieces.
+        verts, faces = [], []
+        for obj in covers:
+            evaluated = obj.evaluated_get(depsgraph)
+            mesh = evaluated.to_mesh()
+            try:
+                mw = obj.matrix_world
+                base = len(verts)
+                verts.extend(mw @ v.co for v in mesh.vertices)
+                faces.extend(tuple(base + i for i in p.vertices) for p in mesh.polygons)
+            finally:
+                evaluated.to_mesh_clear()
+        if not faces:
+            return hidden
+        tree = BVHTree.FromPolygons(verts, faces)
+        # Only faces inside the covers' footprint can be under one.
+        xy = np.array([(v.x, v.y) for v in verts])
+        lo, hi = xy.min(axis=0) - 1e-3, xy.max(axis=0) + 1e-3
+        c = self.centroids
+        candidates = (self.terrain & (self.owner == 0)
+                      & (c[:, 0] >= lo[0]) & (c[:, 0] <= hi[0]) & (c[:, 1] >= lo[1]) & (c[:, 1] <= hi[1]))
+        up = Vector((0.0, 0.0, 1.0))
+        for face in np.nonzero(candidates)[0].tolist():
+            if tree.ray_cast(Vector(c[face]) + up * 1e-3, up, reach)[0] is not None:
+                hidden[face] = True
+        return hidden
+
+    def part(self, covered, owner):
+        """*covered* on the faces of one object only (0 the map, i the
+        i-th shell)."""
+        return covered & (self.owner == owner)
 
     def _grid(self, radius):
         """(cell, nx, ny, ix, iy) of an XY grid over the faces' centres."""
@@ -480,18 +542,19 @@ def paint_snow_into_texture(map_obj, surface, covered):
     return int(snow.sum())
 
 
-def paint_snow_onto_faces(map_obj, surface, covered):
+def paint_snow_onto_faces(map_obj, surface, covered, owner=0):
     """Give the covered faces of a map colored by face materials the snow
     material -- a white Color by Height band (it can be stacked on and
     recolored like one). Faces in a protected role's material stay.
-    Returns the number of faces painted."""
+    *owner*: which of the surface's objects *map_obj* is (0 the map, i the
+    i-th Multi Extruder shell). Returns the number of faces painted."""
     from .. import operators
     from .color_styles import material_role
 
     mesh = map_obj.data
-    if surface.poly_count != len(mesh.polygons):
+    if surface.poly_counts[owner] != len(mesh.polygons):
         return 0  # the mesh changed since the surface was read
-    polys = np.unique(surface.poly[covered])
+    polys = np.unique(surface.poly[surface.part(covered, owner)])
     if not len(polys):
         return 0
     index = np.empty(len(mesh.polygons), dtype=np.int32)

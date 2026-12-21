@@ -132,7 +132,8 @@ def _compute_half_width(
 ) -> tuple[float, bool]:
     """Return ``(half_width, was_clamped)``.  The caller owns the warning side-effect."""
     width_m = highway_default_width("residential")
-    half_width = (width_m * 0.5) * 0.2 * scale_hor * 0.02 * multiplier
+    # Widen Thin Roads (enforce_min) keeps every road at least 0.4 mm wide.
+    half_width = (width_m * 0.5) * 0.2 * scale_hor * 0.01 * multiplier
     if enforce_min and half_width < 0.2:
         return 0.2, True
     return half_width, False

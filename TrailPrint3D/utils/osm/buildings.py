@@ -393,7 +393,14 @@ def _add_stadium_bowl(
     """Bowl-shaped stadium: the outermost tier is at full eave height and each
     inward tier steps down, giving a recessed-seating silhouette rather than a
     flat-topped block. Returns False if the footprint is too small/thin to inset
-    at all (caller falls back to a plain prism)."""
+    at all (caller falls back to a plain prism).
+
+    Built as one closed shell: a floor under the whole footprint, the outer
+    walls, a cap per tier, and one riser between each tier and the next lower
+    one. Separate per-tier prisms would touch along their shared walls and
+    floors, which leaves non-manifold edges in the export."""
+    if poly.geom_type != "Polygon" or len(poly.interiors):
+        return False
     total_rise = max(z_eave - z_floor, 0.1)
     minx, miny, maxx, maxy = poly.bounds
     span = max(maxx - minx, maxy - miny)
@@ -410,6 +417,7 @@ def _add_stadium_bowl(
             candidate is None
             or candidate.is_empty
             or candidate.geom_type != "Polygon"
+            or len(candidate.interiors)
             or candidate.area < current.area * 0.05
         ):
             break
@@ -421,36 +429,66 @@ def _add_stadium_bowl(
 
     n_actual = len(rings) - 1
     actual_tier_rise = total_rise / n_actual
+    field_top = z_floor + actual_tier_rise * 0.1
 
-    # Each annulus: outer = rings[i], inner = rings[i+1].
-    # Top height DECREASES inward — bowl, not ziggurat.
+    # Triangulate everything first, so a failure leaves b_verts untouched.
+    ext_rings = []
+    for r in rings:
+        ext, _ = _poly_rings(r)
+        if ext is None:
+            return False
+        ext_rings.append(ext)
+    outer_ec = g2d._cdt_triangulate(poly, ext_rings[0], [])
+    field_ec = g2d._cdt_triangulate(rings[-1], ext_rings[-1], [])
+    if outer_ec is None or field_ec is None:
+        return False
+    tier_ecs = []
+    for i in range(n_actual):
+        band = g2d.Polygon(ext_rings[i], [ext_rings[i + 1]])
+        ec = g2d._cdt_triangulate(band, ext_rings[i], [ext_rings[i + 1]])
+        if ec is None:
+            return False
+        tier_ecs.append(ec)
+
+    # Welded output: one vertex per (x, y, z), so caps, walls and risers
+    # share their edges.
+    vert_index = {}
+
+    def vid(x, y, z):
+        key = (round(x, 6), round(y, 6), round(z, 6))
+        idx = vert_index.get(key)
+        if idx is None:
+            idx = len(b_verts)
+            b_verts.append((x, y, z))
+            vert_index[key] = idx
+        return idx
+
+    def cap(ec, z, up):
+        verts2d, tris, _ = ec
+        ids = [vid(x, y, z) for x, y in verts2d]
+        for ia, ib, ic in tris:
+            if up:
+                b_faces.append([ids[ia], ids[ib], ids[ic]])
+            else:
+                b_faces.append([ids[ic], ids[ib], ids[ia]])
+
+    def wall(ring, z_low, z_high):
+        rn = len(ring)
+        for i in range(rn):
+            (ax, ay), (bx, by) = ring[i], ring[(i + 1) % rn]
+            b_faces.append(
+                [vid(ax, ay, z_low), vid(bx, by, z_low), vid(bx, by, z_high), vid(ax, ay, z_high)]
+            )
+
+    cap(outer_ec, z_floor, up=False)  # floor under the whole stadium
+    wall(ext_rings[0], z_floor, z_eave)  # outer walls
+    cap(field_ec, field_top, up=True)  # the open playing field
     for i in range(n_actual):
         z_top = z_eave - i * actual_tier_rise
-        ext_o, holes_o = _poly_rings(rings[i])
-        ext_i, _ = _poly_rings(rings[i + 1])
-        if ext_o is None or ext_i is None:
-            return i > 0
-        annulus_holes = (holes_o or []) + [ext_i]
-        _annulus_poly = g2d.Polygon(ext_o, annulus_holes)
-        ec = g2d._cdt_triangulate(_annulus_poly, ext_o, annulus_holes)
-        if ec is None:
-            return i > 0
-        verts2d_a, cap_tris_a, _ = ec
-        _extrude_prism(
-            ext_o, annulus_holes, verts2d_a, cap_tris_a, z_floor, z_top, b_verts, b_faces
-        )
-
-    # Innermost area (the open playing field): thin floor slab.
-    ext_c, holes_c = _poly_rings(rings[-1])
-    if ext_c is not None:
-        ec = g2d._cdt_triangulate(rings[-1], ext_c, holes_c)
-        if ec is not None:
-            verts2d_c, cap_tris_c, _ = ec
-            _extrude_prism(
-                ext_c, holes_c, verts2d_c, cap_tris_c,
-                z_floor, z_floor + actual_tier_rise * 0.1,
-                b_verts, b_faces,
-            )
+        cap(tier_ecs[i], z_top, up=True)
+        # The riser down to the next tier (or the field).
+        z_lower = z_eave - (i + 1) * actual_tier_rise if i + 1 < n_actual else field_top
+        wall(ext_rings[i + 1], z_lower, z_top)
 
     return True
 
@@ -500,9 +538,11 @@ def _append_building(
     z_ground = float(zs.min())
     z_floor = z_ground + z_min_offset
     z_eave = float(zs.max()) + z_offset
-
-    if z_min_offset > 1e-4:
-        _extrude_prism(ext, holes, verts2d, cap_tris, z_ground, z_floor, b_verts, b_faces)
+    # One continuous shell from the ground to the roof: a part that starts
+    # above the ground (min_height) is filled down to it. A separate pedestal
+    # under it would touch the part's own floor and leave non-manifold edges.
+    # z_floor still sets where the walls end and the roof starts.
+    z_base = z_ground
 
     rs = (roof_shape or "flat").strip().lower()
     bt = (building_type or "").strip().lower()
@@ -516,7 +556,7 @@ def _append_building(
     # from 417-362=55 up to the correct peak at 417).
     wall_top = max(z_floor, z_eave - rh_default)
 
-    if bt in ("stadium", "grandstand") and _add_stadium_bowl(poly, z_floor, z_eave, rh_default, rs, b_verts, b_faces):
+    if bt in ("stadium", "grandstand") and _add_stadium_bowl(poly, z_base, z_eave, rh_default, rs, b_verts, b_faces):
         return
     # _add_stadium_bowl returned False (footprint too small/thin to inset) -- fall through to normal building.
 
@@ -526,7 +566,7 @@ def _append_building(
             holes,
             verts2d,
             cap_tris,
-            z_floor,
+            z_base,
             wall_top,
             rh_default,
             rs,
@@ -543,7 +583,7 @@ def _append_building(
         cy = poly.centroid.y
         apex_idx = base + n2
         for vx, vy in verts2d:
-            b_verts.append((vx, vy, z_floor))
+            b_verts.append((vx, vy, z_base))
         b_verts.append((cx, cy, z_eave))
         for ia, ib, ic in cap_tris:
             b_faces.append([base + ic, base + ib, base + ia])  # floor
@@ -564,7 +604,7 @@ def _append_building(
         cx = poly.centroid.x
         cy = poly.centroid.y
         for vx, vy in verts2d:
-            b_verts.append((vx, vy, z_floor))
+            b_verts.append((vx, vy, z_base))
         eave_base = len(b_verts)
         for vx, vy in verts2d:
             b_verts.append((vx, vy, wall_top))
@@ -597,7 +637,7 @@ def _append_building(
             verts2d, wall_top, roof_height, roof_angle, roof_direction
         )
         _add_height_field_roof(
-            ext, holes, verts2d, cap_tris, z_floor, heights, b_verts, b_faces
+            ext, holes, verts2d, cap_tris, z_base, heights, b_verts, b_faces
         )
         return
 
@@ -609,14 +649,14 @@ def _append_building(
                 verts2d, axes, wall_top, roof_height, roof_angle, hip
             )
             _add_height_field_roof(
-                ext, holes, verts2d, cap_tris, z_floor, heights, b_verts, b_faces
+                ext, holes, verts2d, cap_tris, z_base, heights, b_verts, b_faces
             )
             return
         # footprint isn't rectangular enough for a clean ridge -- fall through
         # to a flat cap below rather than producing a distorted roof.
 
     # Flat roof: also the fallback for any roof shape not modeled above.
-    _extrude_prism(ext, holes, verts2d, cap_tris, z_floor, z_eave, b_verts, b_faces)
+    _extrude_prism(ext, holes, verts2d, cap_tris, z_base, z_eave, b_verts, b_faces)
 
 
 def buildings_geometry_for_polygon(piece_polygon, buildings_data):
@@ -825,6 +865,8 @@ def create_buildings(
     # coloring/roads), so a duplicate would be a real overlapping
     # double-height volume, not just wasted work.
     _seen_element_ids = set()
+    # Way ids that are the outline of a building relation (see below).
+    _building_relation_ways = set()
 
     _maxcntr = len(_tile_sources)
     _fetch_failed = not _tile_sources  # area too big to fetch at all
@@ -902,6 +944,34 @@ def create_buildings(
             e["id"]: e for e in data["elements"] if e["type"] == "way"
         }
 
+        # Outline ways of building relations. A relation and a tagged way
+        # that is also its outline must not both be extruded: coincident
+        # shells make non-manifold geometry. Every tile that returns such a
+        # way also returns its relation (a relation is in a bbox when one of
+        # its members is), so collecting them per tile is enough. Building
+        # parts stay separate volumes and are kept.
+        for element in data["elements"]:
+            if element["type"] != "relation":
+                continue
+            members = [
+                m for m in element.get("members", [])
+                if m.get("type") == "way" and m.get("role", "") in ("outer", "")
+            ]
+            rel_tags = element.get("tags") or next(
+                (
+                    ways_by_id[m["ref"]].get("tags", {})
+                    for m in members
+                    if m["ref"] in ways_by_id
+                ),
+                {},
+            )
+            if "building" not in rel_tags or "building:part" in rel_tags:
+                continue
+            for m in members:
+                way = ways_by_id.get(m["ref"])
+                if way is None or "building:part" not in way.get("tags", {}):
+                    _building_relation_ways.add(m["ref"])
+
         _t0 = time.time()
         _tile_total = max(1, len(data["elements"]))
 
@@ -964,6 +1034,13 @@ def create_buildings(
 
             is_part = "building:part" in tags
             if not is_part and "building" not in tags:
+                continue
+            # Built through its relation instead (see _building_relation_ways).
+            if (
+                element["type"] == "way"
+                and not is_part
+                and element["id"] in _building_relation_ways
+            ):
                 continue
 
             def ring_xy(ids):

@@ -1627,24 +1627,40 @@ def generation_notes(map_obj):
         if not any(n["text"] == text for n in notes):
             notes.append({"kind": kind, "text": text})
 
-    # What the popup said, errors first.
+    # What the popup said, errors first. The flat-terrain hint is left out:
+    # on the finished map it only repeats what the 3D view shows.
+    flat_hint = "Terrain seems to be really flat. If not intended, increase Elevation scale"
+    skipped = {flat_hint, _rpt(flat_hint)}
     warnings = recorded.get("warnings") or []
     for wanted in ("error", "warn", "ok"):
         for entry in warnings:
-            if len(entry) == 2 and entry[1] == wanted:
+            if len(entry) == 2 and entry[1] == wanted and str(entry[0]) not in skipped:
                 add("info" if wanted == "ok" else wanted, str(entry[0]))
-    # Elements that were switched on but didn't make it onto the map.
+    # Elements that were switched on but didn't make it onto the map: one
+    # line for all empty ones and one for all failed ones.
+    empty, failed = [], []
     for entry in recorded.get("elements") or []:
         if len(entry) != 2:
             continue
         key, status = entry
         name = _rpt(_NOTE_ELEMENT_NAMES.get(key, str(key).capitalize()))
         if status == "empty":
-            add("warn", _rpt("No {} found in this area").format(name))
+            empty.append(name)
         elif status == "filtered":
             add("warn", _rpt("{} found, but all of it was below the minimum size").format(name))
         elif status == "failed":
-            add("error", _rpt("{} could not be downloaded").format(name))
+            failed.append(name)
+
+    def name_list(names, word):
+        """"A, B or C" / "A, B and C"."""
+        if len(names) < 2:
+            return "".join(names)
+        return "{} {} {}".format(", ".join(names[:-1]), word, names[-1])
+
+    if empty:
+        add("warn", _rpt("No {} found in this area").format(name_list(empty, _rpt("or"))))
+    if failed:
+        add("error", _rpt("{} could not be downloaded").format(name_list(failed, _rpt("and"))))
 
     # Settings that change how the map looks. Whether elements were built at
     # all comes from the run itself (stamp_generation_notes), not the map's
@@ -1779,6 +1795,8 @@ def map_info(context, map_obj, companions, index, tree_data=None):
         # Contour Lines and Snow (recess_elements_reason), else None. Trees
         # go on those maps too, standing on the forest pieces.
         "recessReason": recess_elements_reason(map_obj),
+        # Procedural Snow also goes on Multi Extruder maps (snow_reason).
+        "snowReason": snow_reason(map_obj),
         # Too large a map for trees (they'd be too small to see): the page
         # says so once for the whole map instead of per tile.
         "treesTooSmall": bool(ground_mm_per_meter(map_obj) is not None
@@ -3426,7 +3444,10 @@ class PostProcessSession:
                 if height_range is not None:
                     offset = map_obj.matrix_world.translation.z
                     height_range = (height_range[0] + offset, height_range[1] + offset)
-            surface = SnowSurface(map_obj, context.evaluated_depsgraph_get(), height_range)
+            shells, covers = snow_shells(map_obj, find_companions(context, [map_obj]))
+            surface = SnowSurface(map_obj, context.evaluated_depsgraph_get(), height_range,
+                                  shells=shells, covers=covers)
+            surface.shell_names = [s.name for s in shells]
             self._snow_surfaces[map_obj.name] = surface
         return surface
 
@@ -3462,7 +3483,7 @@ class PostProcessSession:
         from .utils.snow import shared_cover_threshold
 
         surfaces = [self._snow_surface(context, piece) for piece in self.maps(context)
-                    if not recess_elements_reason(piece)]
+                    if not snow_reason(piece)]
         if not surfaces:
             return None
         threshold = shared_cover_threshold(surfaces, p)
@@ -3483,7 +3504,7 @@ class PostProcessSession:
                 messages.append({"level": "WARNING", "text": _rpt(
                     "{name}: already has snow -- undo it to make it again.").format(name=map_obj.name)})
                 continue
-            recess = recess_elements_reason(map_obj)
+            recess = snow_reason(map_obj)
             if recess:
                 messages.append({"level": "WARNING", "text": f"{map_obj.name}: {recess}"})
                 continue
@@ -3502,9 +3523,19 @@ class PostProcessSession:
             surface = self._snow_surface(context, map_obj)
             covered = surface.cover(p, threshold)
             if state == "texture":
-                painted = paint_snow_into_texture(map_obj, surface, covered)
+                painted = paint_snow_into_texture(map_obj, surface, surface.part(covered, 0))
             else:
                 painted = paint_snow_onto_faces(map_obj, surface, covered)
+            # A Multi Extruder map: the tops of its element shells too.
+            for owner, name in enumerate(getattr(surface, "shell_names", []), start=1):
+                shell = bpy.data.objects.get(name)
+                if shell is None or not surface.part(covered, owner).any():
+                    continue
+                if operators._paint_texture_state(shell.data) == "texture":
+                    count = paint_snow_into_texture(shell, surface, surface.part(covered, owner))
+                else:
+                    count = paint_snow_onto_faces(shell, surface, covered, owner)
+                painted += count
             if not painted:
                 messages.append({"level": "WARNING", "text": _rpt(
                     "{name}: no snow on this map -- lower the snow threshold, raise the max slope or the coverage."
@@ -3529,7 +3560,7 @@ class PostProcessSession:
                 entry["problem"] = _rpt("Already has snow")
                 result.append(entry)
                 continue
-            recess = recess_elements_reason(map_obj)
+            recess = snow_reason(map_obj)
             if recess:
                 entry["problem"] = recess
                 result.append(entry)
@@ -4081,6 +4112,19 @@ def recess_elements_reason(map_obj):
     found (WorldCover areas only, nothing on the spot...) or Map Elements
     off, the map is plain. The trail's recess doesn't count, as before.
     Puzzle pieces (their elements may be joined into them) go by the mode."""
+    kind = _recess_kind(map_obj)
+    if kind == "EXTRAS_SEM":
+        return _rpt("Not for maps with the Extras in Single Extruder Mode")
+    if kind == "SINGLECOLORMODE_REMESH":
+        return _rpt("Not for maps generated in Single Extruder Mode")
+    if kind == "MULTI_EXTRUDER":
+        return _rpt("Not for maps generated in Multi Extruder Mode")
+    return None
+
+
+def _recess_kind(map_obj):
+    """recess_elements_reason's verdict as a code: None (a plain map),
+    "EXTRAS_SEM", "SINGLECOLORMODE_REMESH" or "MULTI_EXTRUDER"."""
     from .utils.metadata import read_generation_notes
 
     if not bool(read_generation_notes(map_obj).get("elementsOn", True)):
@@ -4093,12 +4137,49 @@ def recess_elements_reason(map_obj):
             return None
         mode = piece.get("elementMode")
         if piece.get("LineKind") and map_obj.get("elementMode") != mode:
-            return _rpt("Not for maps with the Extras in Single Extruder Mode")
-    if mode == "SINGLECOLORMODE_REMESH":
-        return _rpt("Not for maps generated in Single Extruder Mode")
-    if mode == "MULTI_EXTRUDER":
-        return _rpt("Not for maps generated in Multi Extruder Mode")
-    return None
+            return "EXTRAS_SEM"
+    return mode if mode in _RECESS_FILL_MODES else None
+
+
+def snow_reason(map_obj):
+    """Why Procedural Snow can't go on *map_obj*, or None. Unlike Contour
+    Lines it goes on Multi Extruder maps: the snow is painted onto the
+    terrain and onto the tops of the element shells in its recesses
+    (snow_shells). Not on Multi Extruder puzzle pieces, whose shells may
+    be joined into them."""
+    if _recess_kind(map_obj) == "MULTI_EXTRUDER" and "PuzzleRow" not in map_obj:
+        return None
+    return recess_elements_reason(map_obj)
+
+
+# Multi Extruder shells snow never covers (snow.PROTECTED_ROLES).
+_SNOW_PROTECTED_KINDS = {"WATER", "ROADS", "BUILDINGS", "TRAIL"}
+
+
+def snow_shells(map_obj, companions):
+    """(shells, covers) for a Multi Extruder map. shells: the element shells
+    seated in its recesses that snow goes on (forest, scree, glacier, ...,
+    not water); covers: every piece lying in or on it (shells, roads,
+    buildings, the trail), whose map faces underneath can't be seen."""
+    from .utils.osm.extras import EXTRA_KIND_NAMES
+
+    if _recess_kind(map_obj) != "MULTI_EXTRUDER" or "PuzzleRow" in map_obj:
+        return [], []
+    box = [_world_bounds(map_obj)]
+    pieces = _ELEMENT_KINDS | set(EXTRA_KIND_NAMES) | {"BUILDINGS", "TRAIL"}
+    shells, covers = [], []
+    for obj in companions:
+        if obj.type != "MESH" or obj == map_obj or obj.get("IsMountainPiece"):
+            continue
+        if obj.get("Object type") not in pieces:
+            continue
+        if getattr(obj.get("PARENT"), "name", None) != map_obj.name and not _centre_on(obj, box):
+            continue
+        covers.append(obj)
+        if (obj.get("elementMode") == "MULTI_EXTRUDER" and _fills_map_recess(obj)
+                and obj.get("Object type") not in _SNOW_PROTECTED_KINDS):
+            shells.append(obj)
+    return shells, covers
 
 
 def _recess_element_piece(map_obj):

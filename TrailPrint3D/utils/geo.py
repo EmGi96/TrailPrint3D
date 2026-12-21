@@ -212,6 +212,18 @@ def haversine(lat1, lon1, lat2, lon2):
     return distance
 
 
+def limit_size_km(min_lat, min_lon, max_lat, max_lon):
+    """The map's longest side in km: what the element size limits
+    (const.*_MAXSIZE) are compared with, so "forest up to 150 km" means a map
+    up to 150 km across, not 150 km corner to corner. The width is measured
+    along the middle latitude."""
+    mid_lat = (min_lat + max_lat) / 2
+    return max(
+        haversine(mid_lat, min_lon, mid_lat, max_lon),
+        haversine(min_lat, min_lon, max_lat, min_lon),
+    )
+
+
 def calculate_total_length(points) -> float:
     #Calculates the total path length in kilometers.
     if len(points) < 2:

@@ -313,7 +313,13 @@ class TP3D_AddonPreferences(bpy.types.AddonPreferences):
                 col = box.column()
                 col.scale_y = 1.3
                 if temp.PREMIUMVERSION:
-                    col.operator("tp3d.open_premium_update", text=_("Get v{latest_str} on Patreon").format(latest_str=latest_str), icon='URL')
+                    from . import patreon_login
+                    if patreon_login.logged_in():
+                        col.operator("tp3d.install_premium", text=_("Download & Install v{latest_str}").format(latest_str=latest_str), icon='IMPORT')
+                        box.label(text=_("Blender must be restarted after installing."), icon='INFO')
+                    else:
+                        col.operator("tp3d.patreon_login", text=_("Log in with Patreon to install v{latest_str}").format(latest_str=latest_str), icon='URL').install_after = True
+                        box.operator("tp3d.open_premium_update", text=_("What's new (Patreon post)"), icon='URL', emboss=False)
                 else:
                     col.operator("tp3d.install_update", text=_("Download & Install v{latest_str}").format(latest_str=latest_str), icon='IMPORT')
                     box.label(text=_("Blender must be restarted after installing."), icon='INFO')
@@ -322,11 +328,17 @@ class TP3D_AddonPreferences(bpy.types.AddonPreferences):
                 row.label(text=_("Current version: v{current_str}").format(current_str=current_str), icon='INFO')
                 row.operator("tp3d.check_update", text=_("Check for Updates"), icon='FILE_REFRESH')
 
+        elif status == "installed":
+            box.label(text=_("Update installed. Please restart Blender to apply."), icon='CHECKMARK')
+
         elif status == "error":
             row = box.row(align=True)
             msg = error_message[:60] + ("..." if len(error_message) > 60 else "")
             row.label(text=_("Check failed: {msg}").format(msg=msg), icon='CANCEL')
             row.operator("tp3d.check_update", text=_("Retry"), icon='FILE_REFRESH')
+
+        if const.ENABLE_UPDATE_CHECKER:
+            draw_patreon_login(layout.box(), premium=bool(temp.PREMIUMVERSION))
 
         layout.separator()
 
@@ -417,3 +429,40 @@ def get_default_slicer_profile():
     if name not in {item[0] for item in _slicer_profile_items_uncached()}:
         return None
     return name
+
+
+def draw_patreon_login(box, premium):
+    """The Patreon login (patreon_login.py): log in, then install Premium
+    (free version) or update it (Premium version) right from Blender."""
+    import time
+
+    from . import patreon_login
+
+    box.label(text=_("Patreon (Premium):"), icon='FUND')
+    expiry = patreon_login.expires_at()
+    if expiry:
+        row = box.row(align=True)
+        until = time.strftime("%Y-%m-%d", time.localtime(expiry))
+        row.label(text=_("Logged in until {date}").format(date=until), icon='CHECKMARK')
+        row.operator("tp3d.patreon_logout", text=_("Log out"))
+        if not premium:
+            col = box.column()
+            col.scale_y = 1.3
+            col.operator("tp3d.install_premium", text=_("Install Premium"), icon='IMPORT')
+            box.label(text=_("Blender must be restarted after installing."), icon='INFO')
+        return
+    state = patreon_login.status
+    if state == "waiting":
+        box.label(text=_("Waiting for the Patreon login in your browser..."), icon='TIME')
+    elif state == "not_patron":
+        box.label(text=_("This Patreon account has no active Premium membership."), icon='ERROR')
+    elif state in ("error", "timeout"):
+        box.label(text=_("The Patreon login did not work. Please try again."), icon='CANCEL')
+    elif not premium:
+        box.label(text=_("Patrons can install Premium right here."), icon='INFO')
+    else:
+        box.label(text=_("Log in to install Premium updates right here."), icon='INFO')
+    col = box.column()
+    col.scale_y = 1.3
+    col.operator("tp3d.patreon_login", text=_("Log in with Patreon"), icon='URL')
+    box.operator("wm.url_open", text=_("Privacy"), icon='LOCKED', emboss=False).url = patreon_login.PRIVACY_URL

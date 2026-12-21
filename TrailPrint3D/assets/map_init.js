@@ -7,6 +7,47 @@
 // file) IS read immediately at load time, so every including page must place
 // its own __DEM_BOUNDS_JS__ placeholder before __MAP_INIT_JS__.
 var map = L.map('map', { doubleClickZoom: false }).setView([46.57, 7.98], 11);
+
+// Leaflet puts a string tooltip in as HTML. File, trail and place names are
+// user content: escape them first, so a crafted name can't run code.
+function tp3dEscapeHtml(text) {
+    return String(text).replace(/[&<>"']/g, function(c) {
+        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+}
+
+// An imported SVG made safe to put into the page with innerHTML: the first
+// <svg> in *text* without scripts, event handlers, comments or links to
+// anything but its own elements and embedded bitmaps ('' if there is none).
+// DOMParser documents are inert, so nothing in the file runs while cleaning.
+// Parsed as HTML, like the innerHTML it stands in for, so files that aren't
+// strict XML still work.
+var TP3D_SVG_BLOCKED = ['script', 'foreignobject', 'iframe', 'object', 'embed', 'audio', 'video',
+    'animate', 'animatemotion', 'animatetransform', 'set', 'handler', 'listener', 'noscript',
+    'noembed', 'noframes', 'xmp', 'style', 'title', 'desc'];
+function tp3dSafeSvg(text) {
+    var doc = new DOMParser().parseFromString(String(text == null ? '' : text), 'text/html');
+    var svg = doc.querySelector('svg');
+    if (!svg) return '';
+    // Comments can change how the serialized SVG is parsed again (mXSS).
+    var walker = doc.createTreeWalker(svg, NodeFilter.SHOW_COMMENT);
+    var comments = [];
+    while (walker.nextNode()) comments.push(walker.currentNode);
+    comments.forEach(function(c) { c.remove(); });
+    function safeLink(value) {
+        var v = value.replace(/[\s\u0000-\u001f]/g, '').toLowerCase();
+        return v.charAt(0) === '#' || (v.indexOf('data:image/') === 0 && v.indexOf('data:image/svg') !== 0);
+    }
+    [svg].concat(Array.from(svg.querySelectorAll('*'))).forEach(function(el) {
+        if (TP3D_SVG_BLOCKED.indexOf(el.localName.toLowerCase()) >= 0) { el.remove(); return; }
+        Array.from(el.attributes).forEach(function(attr) {
+            var name = attr.name.toLowerCase();
+            var link = name === 'href' || /:href$/.test(name) || name === 'src' || name === 'action' || name === 'formaction';
+            if (name.indexOf('on') === 0 || (link && !safeLink(attr.value))) el.removeAttribute(attr.name);
+        });
+    });
+    return svg.outerHTML;
+}
 new ResizeObserver(function() { map.invalidateSize({ pan: false }); }).observe(map.getContainer());
 
 // The draw/shape/mode toggle panels, coord search box and legend are plain
@@ -152,7 +193,7 @@ function drawDemFootprint(footprint, tooltip) {
     }).addTo(tp3dDemLayer);
     L.polygon(footprint, {
         color: '#1e9e55', weight: 3, opacity: 1, dashArray: '8 6', fill: false, interactive: false
-    }).addTo(tp3dDemLayer).bindTooltip(tooltip, { sticky: true });
+    }).addTo(tp3dDemLayer).bindTooltip(tp3dEscapeHtml(tooltip), { sticky: true });
 }
 
 function tp3dShowDemCoverage(coverage, focus) {

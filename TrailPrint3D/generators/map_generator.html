@@ -190,7 +190,7 @@
             }
             listEl.style.display = 'block';
             clearBtn.style.display = 'block';
-            listEl.innerHTML = '<div class="gpx-item-name" title="' + gpxNames[0] + '">+ ' + gpxNames[0] + '</div>'
+            listEl.innerHTML = '<div class="gpx-item-name" title="' + tp3dEscapeHtml(gpxNames[0]) + '">+ ' + tp3dEscapeHtml(gpxNames[0]) + '</div>'
                 + '<div style="color:#888; font-style:italic; margin-top:2px;">'
                 + 'Upload Multiple GPX files with the Premium Version</div>';
         }
@@ -232,7 +232,7 @@
             }
             listEl.style.display = 'block';
             clearBtn.style.display = 'block';
-            listEl.innerHTML = '<div class="gpx-item-name" title="' + geojsonNames[0] + '">+ ' + geojsonNames[0] + '</div>'
+            listEl.innerHTML = '<div class="gpx-item-name" title="' + tp3dEscapeHtml(geojsonNames[0]) + '">+ ' + tp3dEscapeHtml(geojsonNames[0]) + '</div>'
                 + '<div style="color:#888; font-style:italic; margin-top:2px;">'
                 + 'Upload Multiple GeoJSON files with the Premium Version</div>';
         }
@@ -254,7 +254,7 @@
             // Same per-item "-" remove affordance the GPX/GeoJSON lists use
             // (only ever one item here -- a single tile has one outline
             // shape -- so no <details> collapsing is needed).
-            listEl.innerHTML = '<div class="gpx-item"><span class="gpx-item-name" title="' + svgShapeName + '">+ ' + svgShapeName + '</span>'
+            listEl.innerHTML = '<div class="gpx-item"><span class="gpx-item-name" title="' + tp3dEscapeHtml(svgShapeName) + '">+ ' + tp3dEscapeHtml(svgShapeName) + '</span>'
                 + '<button type="button" class="gpx-remove-btn" title="Remove this SVG shape">-</button></div>';
         }
 
@@ -488,7 +488,7 @@
                             color: '#9b59b6', weight: 2.5, opacity: 0.95, dashArray: '6 4',
                             fill: true, fillOpacity: 0.15, fillColor: '#9b59b6'
                         }, m.polygon, m.rotation);
-                        if (m.name) layer.bindTooltip(m.name, { sticky: true });
+                        if (m.name) layer.bindTooltip(tp3dEscapeHtml(m.name), { sticky: true });
                         existingMapsLayer.addLayer(layer);
                     });
                 })
@@ -508,7 +508,7 @@
                         var layer = L.polyline(t.points, {
                             color: '#9b59b6', weight: 2.5, opacity: 0.85, dashArray: '6 4'
                         });
-                        if (t.name) layer.bindTooltip(t.name, { sticky: true });
+                        if (t.name) layer.bindTooltip(tp3dEscapeHtml(t.name), { sticky: true });
                         existingTrailsLayer.addLayer(layer);
                     });
                 })
@@ -793,13 +793,14 @@
                             // Auto-place a shape centered on the trail's bounding
                             // box, sized so the shape's own outline covers every
                             // trail point (trail ~80% of it), and fit to that
-                            // instead. Only when no area is drawn yet -- an
-                            // existing one (including one restored from the
-                            // previous session) is kept, but moved onto the
-                            // trail's center (same size) when this is the first
-                            // trail. Skipped for a GeoJSON boundary, which is
-                            // the tile outline instead.
-                            if (coords === null && geojsonPaths.length === 0) {
+                            // instead. Also when this trail replaces an earlier
+                            // one: the old area belonged to the old trail.
+                            // For the first trail an existing area (including
+                            // one restored from the previous session) is kept,
+                            // but moved onto the trail's center (same size).
+                            // Skipped for a GeoJSON boundary, which is the
+                            // tile outline instead.
+                            if ((coords === null || !firstTrail) && geojsonPaths.length === 0) {
                                 placeShapeAroundBounds(gpxLayer.getBounds(), 0.8, tp3dLayerLatLngs(gpxLayer));
                             } else if (firstTrail && coords && geojsonPaths.length === 0) {
                                 tp3dCenterShapeOnTrail();
@@ -860,7 +861,7 @@
                     var layer = L.geoJSON(parsed, {
                         style: { color: '#2a8adf', weight: 2.5, opacity: 0.9, fill: true, fillOpacity: 0.12, fillColor: '#2a8adf' }
                     });
-                    layer.bindTooltip(file.name, { sticky: true });
+                    layer.bindTooltip(tp3dEscapeHtml(file.name), { sticky: true });
                     geojsonLayer.addLayer(layer);
                     fetch('http://127.0.0.1:' + PORT + '/upload_geojson', {
                         method: 'POST',
@@ -1054,7 +1055,7 @@
             try {
                 host = document.createElement('div');
                 host.style.cssText = 'position:absolute;left:-99999px;top:0;width:400px;height:400px;visibility:hidden;pointer-events:none';
-                host.innerHTML = svgText;
+                host.innerHTML = tp3dSafeSvg(svgText);
                 var svg = host.querySelector('svg');
                 if (!svg) return svgText;
                 document.body.appendChild(host);
@@ -1245,7 +1246,7 @@
 
             // No "remove overlapping maps?" prompt: every generation clears
             // the earlier ones itself (utils/scene.py generation_collection).
-            sendPayload(payload);
+            tp3dCheckAreaSize(payload).then(function(go) { if (go) sendPayload(payload); });
         };
 
         function sendPayload(payload) {

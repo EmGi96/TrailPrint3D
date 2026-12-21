@@ -16,13 +16,16 @@ document.getElementById('coordSearchToggle').addEventListener('click', function(
     }
 });
 document.getElementById('coordSearchToggle').setAttribute('aria-expanded', 'false');
-document.getElementById('coordSearchBody').addEventListener('keydown', function(event) {
-    if (event.key !== 'Escape') return;
+function tp3dCloseLocationPanel() {
     document.getElementById('coordSearchBody').classList.remove('open');
     var toggle = document.getElementById('coordSearchToggle');
     toggle.classList.remove('active');
     toggle.setAttribute('aria-expanded', 'false');
-    toggle.focus();
+    return toggle;
+}
+document.getElementById('coordSearchBody').addEventListener('keydown', function(event) {
+    if (event.key !== 'Escape') return;
+    tp3dCloseLocationPanel().focus();
 });
 
 function tp3dLocationError(message, inputs) {
@@ -68,6 +71,10 @@ function flyToLocation(lat, lon, zoom) {
     marker.on('click', function() { fadeOutMarker(marker); });
     searchMarker = marker;
     map.flyTo([lat, lon], zoom);
+    // A place found, coordinates entered or a recent location picked closes
+    // the panel, like Escape. Only reached on success: errors keep it open
+    // with their message.
+    tp3dCloseLocationPanel();
 }
 
 function goToCoords() {

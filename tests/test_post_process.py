@@ -2965,8 +2965,9 @@ def test_trees_on_forest_element_objects():
 
 
 def test_trees_on_multi_extruder_forest_shells():
-    """Multi and Single Extruder maps take trees (Contour Lines and Snow
-    still don't); the forest pieces then print in the base color."""
+    """Multi and Single Extruder maps take trees (Contour Lines still
+    doesn't, Snow only on Multi Extruder ones); the forest pieces then
+    print in the base color."""
     m = _terrain_map("MemTrees")
     m["Horizontal Scale"] = 1000.0
     m["latitude"] = 0.0
@@ -2983,7 +2984,8 @@ def test_trees_on_multi_extruder_forest_shells():
 
     session = _session([m])
     entry = session.info(bpy.context)["maps"][0]
-    assert entry["recessReason"], entry  # Contour Lines / Snow stay off
+    assert entry["recessReason"], entry  # Contour Lines stays off
+    assert entry["snowReason"] is None, entry  # Snow goes on Multi Extruder maps
     assert entry["treesReason"] is None, entry["treesReason"]
     result = session.handle(bpy.context, {"kind": "apply", "action": "trees",
                                           "params": {"size": 8, "spacing": 12, "shape": "round"}})
@@ -3102,6 +3104,80 @@ def test_trees_keep_out_of_recesses_of_seated_pieces():
 
 
 # ── Procedural Snow ──────────────────────────────────────────────────────
+
+
+def _mem_shell(map_obj, name, kind, rgb, x_range, y_range, depth=1.0):
+    """A Multi Extruder shell like generation makes: the map's top faces in
+    the box, lowered *depth* mm into a recess cut into the map, with a
+    shell of that thickness filling it, its top at the old terrain."""
+    def inside(co):
+        return x_range[0] <= co.x <= x_range[1] and y_range[0] <= co.y <= y_range[1]
+
+    mesh = map_obj.data
+    top = [p for p in mesh.polygons if p.normal.z > 0.2 and all(inside(mesh.vertices[i].co) for i in p.vertices)]
+    bm = bmesh.new()
+    verts = {}
+    for p in top:
+        corners = []
+        for i in p.vertices:
+            if i not in verts:
+                verts[i] = bm.verts.new(mesh.vertices[i].co.copy())
+            corners.append(verts[i])
+        bm.faces.new(corners)
+    ret = bmesh.ops.extrude_face_region(bm, geom=list(bm.faces))
+    for v in [e for e in ret["geom"] if isinstance(e, bmesh.types.BMVert)]:
+        v.co.z -= depth
+    bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
+    shell_mesh = bpy.data.meshes.new(name)
+    bm.to_mesh(shell_mesh)
+    bm.free()
+    shell_mesh.materials.append(_material(kind, rgb))
+    shell = bpy.data.objects.new(name, shell_mesh)
+    bpy.context.scene.collection.objects.link(shell)
+    shell.location = map_obj.location
+    shell["Object type"] = kind
+    shell["elementMode"] = "MULTI_EXTRUDER"
+    shell["PARENT"] = map_obj
+    # The recess: the map's surface under the shell goes down by its depth.
+    for i in {i for p in top for i in p.vertices}:
+        mesh.vertices[i].co.z -= depth
+    mesh.update()
+    bpy.context.view_layer.update()
+    return shell, [p.index for p in top]
+
+
+def test_snow_on_multi_extruder_map_and_its_shells():
+    """Multi Extruder maps take snow: on the terrain and on the tops of the
+    element shells in its recesses, as one surface; water shells and the
+    recess floors hidden under the shells stay as they are."""
+    m = _terrain_map("MemSnow")
+    m["elementMode"] = "MULTI_EXTRUDER"
+    forest, under_forest = _mem_shell(m, "MemSnow_FOREST", "FOREST", (0.05, 0.3, 0.05), (-14, 2), (-10, 10))
+    water, under_water = _mem_shell(m, "MemSnow_WATER", "WATER", (0.1, 0.3, 0.8), (4, 14), (-6, 6))
+
+    session = _session([m])
+    entry = session.info(bpy.context)["maps"][0]
+    assert entry["recessReason"] and entry["snowReason"] is None, entry
+    params = dict(_SNOW_PAGE, coverage=100, snowline=0, patchiness=0)
+    preview = session.handle(bpy.context, {"kind": "preview", "action": "snow", "params": params})["preview"]
+    assert preview["snow"][0]["faces"] > 0, preview
+
+    result = session.handle(bpy.context, {"kind": "apply", "action": "snow", "params": params})
+    assert "Snow applied" in _messages_text(result), _messages_text(result)
+    assert _snow_faces(m), "no snow on the terrain"
+    snowed_forest = _snow_faces(forest)
+    assert snowed_forest, "no snow on the forest shell"
+    assert all(p.normal.z > 0 for p in snowed_forest), "snow only on the shell's top"
+    assert not _snow_faces(water), "snow painted over a water shell"
+    snowed_map = {p.index for p in _snow_faces(m)}
+    assert not snowed_map & set(under_forest), "snow on the recess floor under the forest shell"
+    assert not snowed_map & set(under_water), "snow on the recess floor under the water shell"
+    assert m.get("Snow") is True
+
+    session.undo(bpy.context)
+    m = bpy.context.scene.objects["MemSnow"]
+    forest = bpy.context.scene.objects["MemSnow_FOREST"]
+    assert not _snow_faces(m) and not _snow_faces(forest) and not m.get("Snow")
 
 
 _SNOW = {"coverage": 40, "snowline": 50, "softness": 20, "maxSlope": 45, "slopeSoftness": 10,

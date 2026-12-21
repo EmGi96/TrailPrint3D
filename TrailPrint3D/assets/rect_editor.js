@@ -895,16 +895,120 @@ function bindCornerDrag(layer) {
 var drawArmed = false;
 var cancelCenterDraw = null; // set while armCenterDraw's mousedown listener is pending
 
+// Pan / Draw area: two buttons in the map toolbar that show which tool is
+// on. Kept in step with every way the draw tool starts or ends -- the D
+// shortcut, Escape (leaflet-draw's own cancel), finishing a shape, a mode
+// switch -- not only with clicks on the buttons themselves.
+var tp3dDrawButton = document.getElementById('drawBtn');
+var tp3dPanButton = null;
+if (tp3dDrawButton) {
+    tp3dPanButton = document.createElement('button');
+    tp3dPanButton.type = 'button';
+    tp3dPanButton.id = 'panBtn';
+    tp3dPanButton.className = tp3dDrawButton.className;
+    tp3dPanButton.title = 'Pan map';
+    tp3dPanButton.setAttribute('aria-label', 'Pan map');
+    tp3dPanButton.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 12V5.5a1.75 1.75 0 0 1 3.5 0V10 3.75a1.75 1.75 0 0 1 3.5 0V10 5a1.75 1.75 0 0 1 3.5 0v6-3a1.75 1.75 0 0 1 3.5 0v6a8 8 0 0 1-8 8c-3 0-5-1.6-6.5-4L3 12.5c-1.2-2 1.3-3.7 2.8-2L7 12Z"/></svg>';
+    tp3dDrawButton.before(tp3dPanButton);
+    tp3dDrawButton.title = 'Draw area';
+    tp3dDrawButton.setAttribute('aria-label', 'Draw area');
+    tp3dDrawButton.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" stroke-dasharray="1 3.5" pathLength="72"/></svg>';
+    tp3dPanButton.addEventListener('click', disarmDraw);
+    // One map toolbar (picker_common.css #drawActions): Pan / Draw area, the
+    // corner / center draw modes, then Delete / Go to a location.
+    var tp3dModeToggle = document.getElementById('drawModeToggle');
+    var tp3dDeleteButton = document.getElementById('deleteBtn');
+    if (tp3dModeToggle && tp3dDeleteButton) tp3dDeleteButton.before(tp3dModeToggle);
+    var tp3dCoordSearch = document.getElementById('coordSearch');
+    if (tp3dCoordSearch) tp3dDrawButton.parentElement.appendChild(tp3dCoordSearch);
+}
+function tp3dShowDrawTool(active) {
+    if (!tp3dPanButton) return;
+    tp3dPanButton.classList.toggle('active', !active);
+    tp3dDrawButton.classList.toggle('active', active);
+    tp3dPanButton.setAttribute('aria-pressed', String(!active));
+    tp3dDrawButton.setAttribute('aria-pressed', String(active));
+}
+tp3dShowDrawTool(false);
+
+// "Draw a shape to begin." / "Draw a rectangle to begin." in #status get
+// the Draw area button's icon, and a click on them picks the Draw area tool
+// like that button does. The pages keep setting the plain text; it is
+// turned into the hint here, so other status texts replace it as before.
+(function() {
+    var status = document.getElementById('status');
+    if (!status || !tp3dDrawButton) return;
+    var HINTS = ['Draw a shape to begin.', 'Draw a rectangle to begin.'];
+    function decorate() {
+        if (status.querySelector('.tp3d-draw-hint')) return;
+        var text = status.textContent.trim();
+        if (HINTS.indexOf(text) < 0) return;
+        var hint = document.createElement('button');
+        hint.type = 'button';
+        hint.className = 'tp3d-draw-hint';
+        hint.title = 'Draw area';
+        var icon = tp3dDrawButton.querySelector('svg');
+        if (icon) {
+            icon = icon.cloneNode(true);
+            icon.setAttribute('aria-hidden', 'true');
+            hint.appendChild(icon);
+        }
+        var label = document.createElement('span');
+        label.textContent = text;
+        hint.appendChild(label);
+        status.replaceChildren(hint);
+    }
+    new MutationObserver(decorate).observe(status, { childList: true, characterData: true, subtree: true });
+    decorate();
+    status.addEventListener('click', function() {
+        if (status.querySelector('.tp3d-draw-hint')) tp3dDrawButton.click();
+    });
+})();
+
+map.on('draw:drawstop', function() {
+    drawArmed = false;
+    tp3dShowDrawTool(false);
+});
+
+// Generate on an area too big for some switched-on elements (their size
+// limits, picker_server /size_check): ask first. Resolves true to generate --
+// with payload.ignore_size_limits set when the user includes them anyway --
+// or false to generate nothing (the dialog closed).
+function tp3dCheckAreaSize(payload) {
+    return fetch('http://127.0.0.1:' + PORT + '/size_check', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+    })
+        .then(function(r) { return r.ok ? r.json() : null; })
+        .catch(function() { return null; })
+        .then(function(check) {
+            if (!check || !check.limited || !check.limited.length) return true;
+            var message = 'This area (about ' + check.mapKm + ' km across) is larger than the size limit of these map elements:\n'
+                + check.limited.map(function(n) { return '  \u2022 ' + n; }).join('\n')
+                + '\n\nLeft out, the map is generated without them. Included, generating can take much longer and need a lot of memory.'
+                + '\n\nThe limits can be changed in the add-on preferences (OSM size limits).';
+            return tp3dConfirm(message, 'Large area', 'Include them', 'Leave them out').then(function(answer) {
+                if (answer === true) payload.ignore_size_limits = true;
+                return answer !== null;
+            });
+        });
+}
+
 function armDraw() {
     disarmDraw();
     drawArmed = true;
+    tp3dShowDrawTool(true);
     if (drawMode === 'center') {
         armCenterDraw();
     } else {
         map.removeControl(drawControl);
         drawControl = makeDrawControl();
         map.addControl(drawControl);
+        // The click is delayed: by then the draw may have been cancelled,
+        // switched to center mode or re-armed with a newer control. Only
+        // the arm that is still current may start leaflet-draw's tool.
+        var pendingControl = drawControl;
         setTimeout(function() {
+            if (!drawArmed || drawMode !== 'corner' || drawControl !== pendingControl) return;
             var rb = document.querySelector('.leaflet-draw-draw-rectangle');
             if (rb) rb.click();
         }, 50);
@@ -914,6 +1018,7 @@ function armDraw() {
 function disarmDraw() {
     if (!drawArmed) return;
     drawArmed = false;
+    tp3dShowDrawTool(false);
     if (cancelCenterDraw) {
         cancelCenterDraw();
         cancelCenterDraw = null;
@@ -940,6 +1045,7 @@ function armCenterDraw() {
             previewDrawnRect(centerDrawBounds(center, e2.latlng));
         }
         function onUp(e3) {
+            tp3dShowDrawTool(false);
             map.off('mousemove', onMove);
             map.off('mouseup', onUp);
             map.dragging.enable();
@@ -1104,7 +1210,7 @@ function computeSvgAspectFromMarkup(svgText) {
     document.body.appendChild(container);
     var aspect = 1;
     try {
-        container.innerHTML = svgText;
+        container.innerHTML = tp3dSafeSvg(svgText);
         var svgEl = container.querySelector('svg');
         if (svgEl && typeof svgEl.getBBox === 'function') {
             var bbox = svgEl.getBBox();

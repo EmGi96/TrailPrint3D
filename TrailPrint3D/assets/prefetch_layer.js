@@ -419,7 +419,7 @@ function prefetchShowTip(feat) {
     var source = prefetchIsLandcoverId(feat.id) ? 'ESA WorldCover area' : feat.id;
     prefetchTip.innerHTML = st.label + (feat.name ? ': ' + prefetchEscape(feat.name) : '')
         + (off ? ' (disabled)' : '')
-        + '<br><small>' + source + ' — click to ' + (off ? 'enable' : 'disable')
+        + '<br><small>' + prefetchEscape(source) + ' — click to ' + (off ? 'enable' : 'disable')
         + (feat.links ? ', Alt+click to ' + (off ? 'enable' : 'disable') + ' the connected road' : '') + '</small>';
     prefetchTip.style.display = 'block';
 }

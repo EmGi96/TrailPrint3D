@@ -698,12 +698,12 @@ _pending_update_actions: 'queue.Queue[str]' = queue.Queue()
 def refresh_update_state() -> None:
     """Rebuild the /update_status snapshot from updater + preferences.
     Main thread only."""
-    from . import addon_preferences, temp, updater
+    from . import addon_preferences, patreon_login, temp, updater
 
-    if _update_state.get('status') == 'installing':
-        if updater.status not in ('installed', 'error'):
-            return
     premium = bool(temp.PREMIUMVERSION)
+    if _update_state.get('status') == 'installing':
+        if (updater.premium_status if premium else updater.status) not in ('installed', 'error'):
+            return
     if premium:
         status, latest = updater.premium_status, updater.premium_latest_version
     else:
@@ -716,7 +716,11 @@ def refresh_update_state() -> None:
         except (AttributeError, KeyError):
             pass
     _update_state.clear()
+    # Premium installs with the Patreon login (patreon_login.py): the notice
+    # offers to log in first.
     _update_state.update(status=status, version=version, premium=premium,
+                         loggedIn=patreon_login.logged_in(),
+                         loginWaiting=patreon_login.status == 'waiting',
                          current='.'.join(str(x) for x in const.ADDON_VERSION))
 
 
@@ -736,10 +740,16 @@ def process_update_actions() -> None:
             addon_preferences.get_prefs().dismissed_update_version = version
         elif action == 'open':
             bpy.ops.tp3d.open_premium_update()
+        elif action == 'login':
+            bpy.ops.tp3d.patreon_login(install_after=True)
         elif action == 'install':
             # Blocks this tick while the zip downloads, like the sidebar's
             # button; the install itself runs on a timer afterwards.
-            bpy.ops.tp3d.install_update()
+            from . import temp
+            if temp.PREMIUMVERSION:
+                bpy.ops.tp3d.install_premium()
+            else:
+                bpy.ops.tp3d.install_update()
         refresh_update_state()
 
 
@@ -2329,6 +2339,23 @@ class _Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(b'ok')
             return
+        if self.path == '/size_check':
+            # Generate on an area too big for some switched-on elements: which
+            # ones their size limit would leave out (the page asks first, see
+            # tp3dCheckAreaSize in rect_editor.js).
+            length = int(self.headers.get('Content-Length', 0))
+            try:
+                payload = json.loads(self.rfile.read(length))
+            except json.JSONDecodeError:
+                payload = None
+            resp = json.dumps(_size_check(payload, self.element_states_json,
+                                          getattr(self, 'element_source', None))).encode('utf-8')
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(resp)))
+            self.end_headers()
+            self.wfile.write(resp)
+            return
         if self.path == '/prefetch':
             length = int(self.headers.get('Content-Length', 0))
             body = self.rfile.read(length)
@@ -2367,7 +2394,7 @@ class _Handler(BaseHTTPRequestHandler):
                 action = json.loads(self.rfile.read(length)).get('action')
             except (json.JSONDecodeError, AttributeError):
                 action = None
-            if action in ('dismiss', 'install', 'open'):
+            if action in ('dismiss', 'install', 'open', 'login'):
                 if action == 'install':
                     _update_state['status'] = 'installing'
                 _pending_update_actions.put(action)
@@ -2916,6 +2943,50 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(b'ok')
         threading.Thread(target=self.server.shutdown, daemon=True).start()
+
+
+# Element chip key (ELEMENT_STATES) -> its size limit and its name in the
+# "Large area" warning. Only limits that leave a whole element out.
+_SIZE_CHECK_ELEMENTS = (
+    ("forest", "FOREST_MAXSIZE", "Forest"),
+    ("water", "WATER_MAXSIZE", "Water"),
+    ("scree", "SCREE_MAXSIZE", "Scree"),
+    ("city", "CITY_MAXSIZE", "City areas"),
+    ("greenspace", "GREENSPACE_MAXSIZE", "Green spaces"),
+    ("farmland", "FARMLAND_MAXSIZE", "Farmland"),
+    ("glacier", "GLACIER_MAXSIZE", "Glaciers"),
+    ("buildings", "BUILDINGS_MAXSIZE", "Buildings"),
+    ("roads", "ROADS_MAXSIZE", "Roads"),
+    ("extras", "EXTRAS_MAXSIZE", "Extras"),
+)
+
+
+def _size_check(payload, element_states_json: bytes, element_source) -> dict:
+    """{"mapKm", "limited": ["Buildings (up to 30 km)", ...]} for a generate
+    payload: the switched-on OSM elements its area is too large for. Runs on
+    the server thread: reads only the page-state snapshot and the limits
+    (plain module state), never bpy."""
+    from .utils.geo import limit_size_km
+    from .utils.osm.prefetch import tile_bbox
+
+    if not isinstance(payload, dict) or (element_source or 'OSM') != 'OSM':
+        return {'limited': []}
+    bounds = payload.get('bounds') or payload.get('bbox')
+    if not isinstance(bounds, dict):
+        return {'limited': []}
+    shape = payload.get('type') or ('exact' if payload.get('bbox') else 'rectangle')
+    try:
+        box = tile_bbox(bounds, shape, payload.get('shapeRotation') or 0)
+        map_km = limit_size_km(box[0], box[1], box[2], box[3])
+        states = json.loads(element_states_json.decode('utf-8'))
+    except (KeyError, TypeError, ValueError):
+        return {'limited': []}
+    limited = []
+    for key, limit_name, label in _SIZE_CHECK_ELEMENTS:
+        limit = getattr(const, limit_name)
+        if states.get(key) and map_km > limit:
+            limited.append(f"{label} (up to {limit:g} km)")
+    return {'mapKm': round(map_km), 'limited': limited}
 
 
 def start_picker(result_path: str, existing_maps: list | None = None, existing_trails: list | None = None,

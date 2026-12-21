@@ -4,6 +4,7 @@ import os
 import re
 import tempfile
 import threading
+import zipfile
 
 import requests
 
@@ -18,6 +19,7 @@ _GITHUB_RELEASES_API_URL = (
 
 _latest_release_zip_url = None  # populated by _check_worker from the release asset URL
 _pending_install_zip = None     # set by download_and_install; consumed by _install_timer
+_pending_is_premium = False     # the pending zip is Premium: errors go to premium_status
 
 _NORMAL_VERSION_URL = "https://trailprint3d.com/normal_version.html"
 _PREMIUM_VERSION_URL = "https://trailprint3d.com/premium_version.html"
@@ -139,9 +141,10 @@ def _install_timer():
     so our extension's RNA types are no longer on the call stack when
     package_install_files unregisters/re-registers us.
     """
-    global _pending_install_zip, status, error_message
+    global _pending_install_zip, status, error_message, premium_status, premium_error_message
     import bpy
     path = _pending_install_zip
+    premium = _pending_is_premium
     _pending_install_zip = None
     if not path or not os.path.exists(path):
         print(f"TrailPrint3D updater: no pending zip found at {path!r}")
@@ -154,11 +157,16 @@ def _install_timer():
         )
         print(f"TrailPrint3D updater: package_install_files result: {result}")
         if 'FINISHED' not in result:
-            status = "error"
-            error_message = f"Install operator returned {result}"
+            message = f"Install operator returned {result}"
+            if premium:
+                premium_status, premium_error_message = "error", message
+            else:
+                status, error_message = "error", message
     except RuntimeError as e:
-        status = "error"
-        error_message = str(e)
+        if premium:
+            premium_status, premium_error_message = "error", str(e)
+        else:
+            status, error_message = "error", str(e)
         print(f"TrailPrint3D updater: install exception: {e}")
     finally:
         try:
@@ -176,7 +184,7 @@ def download_and_install():
 
     Returns (success: bool, error_msg: str | None).
     """
-    global _pending_install_zip
+    global _pending_install_zip, _pending_is_premium
     import bpy
 
     zip_url = _latest_release_zip_url
@@ -192,8 +200,79 @@ def download_and_install():
             f.writelines(resp.iter_content(chunk_size=32768))
 
         _pending_install_zip = install_zip
+        _pending_is_premium = False
         bpy.app.timers.register(_install_timer, first_interval=0.5)
         return True, None
 
     except (requests.RequestException, OSError) as e:
         return False, str(e)
+
+
+class PremiumDownloadError(Exception):
+    """A Premium download that failed for a reason worth telling the user."""
+
+    def __init__(self, message, login_expired=False):
+        super().__init__(message)
+        self.login_expired = login_expired
+
+
+def _zip_version(path):
+    """(version tuple, has premium/) of an addon zip, from its manifest."""
+    with zipfile.ZipFile(path) as z:
+        names = set(z.namelist())
+        manifest = z.read("TrailPrint3D/blender_manifest.toml").decode("utf-8")
+    m = re.search(r'^version\s*=\s*"(\d+)\.(\d+)\.(\d+)"', manifest, re.MULTILINE)
+    if not m:
+        raise ValueError("no version in blender_manifest.toml")
+    return tuple(int(x) for x in m.groups()), "TrailPrint3D/premium/operators_pe.py" in names
+
+
+def download_and_install_premium(token, premium_installed):
+    """
+    Download the latest Premium zip with the Patreon login *token*
+    (patreon_login.py) and schedule its installation like download_and_install.
+    *premium_installed*: an older or the same Premium version is no update.
+
+    Returns the installed version tuple. Raises PremiumDownloadError.
+    """
+    global _pending_install_zip, _pending_is_premium
+    import bpy
+
+    from . import patreon_login
+
+    install_zip = os.path.join(tempfile.gettempdir(), "TrailPrint3D_premium_update.zip")
+    try:
+        resp = requests.get(patreon_login.DOWNLOAD_URL, timeout=120, stream=True,
+                            headers={"Authorization": f"Bearer {token}"})
+        if resp.status_code in (401, 403):
+            raise PremiumDownloadError("Your Patreon login has expired. Please log in again.", login_expired=True)
+        if resp.status_code == 503:
+            raise PremiumDownloadError("No Premium version is available for download right now. Please try again later.")
+        resp.raise_for_status()
+        with open(install_zip, "wb") as f:
+            f.writelines(resp.iter_content(chunk_size=32768))
+        version, has_premium = _zip_version(install_zip)
+    except (requests.RequestException, OSError, ValueError, KeyError, zipfile.BadZipFile) as e:
+        _remove_quietly(install_zip)
+        raise PremiumDownloadError(f"Download failed: {e}") from e
+    except PremiumDownloadError:
+        _remove_quietly(install_zip)
+        raise
+    if not has_premium:
+        _remove_quietly(install_zip)
+        raise PremiumDownloadError("The download is not a Premium version.")
+    if premium_installed and version <= const.ADDON_VERSION:
+        _remove_quietly(install_zip)
+        raise PremiumDownloadError("The newest Premium version is not available for download yet. Please try again later.")
+
+    _pending_install_zip = install_zip
+    _pending_is_premium = True
+    bpy.app.timers.register(_install_timer, first_interval=0.5)
+    return version
+
+
+def _remove_quietly(path):
+    try:
+        os.remove(path)
+    except OSError:
+        pass

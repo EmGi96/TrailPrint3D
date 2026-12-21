@@ -1100,7 +1100,7 @@ def compute_and_store_tile_bounds(gen_or_obj):
     """
     from .geo import (  # deferred to avoid circular import at load time
         convert_to_geo,
-        haversine,
+        limit_size_km,
     )
     gen = gen_or_obj if isinstance(gen_or_obj, GenerationContext) else None
     obj = gen.runtime.mapObject if gen is not None else gen_or_obj
@@ -1126,12 +1126,11 @@ def compute_and_store_tile_bounds(gen_or_obj):
     num_subdivisions = bpy.context.scene.tp3d.num_subdivisions
     disable_cache = bpy.context.scene.tp3d.disableCache
 
-    realdist1 = haversine(minLat, minLon, maxLat, maxLon)
-    realdist2 = haversine(minLat, minLon, maxLat, maxLon)
+    map_km = limit_size_km(minLat, minLon, maxLat, maxLon)
 
-    bpy.context.scene.tp3d["sMapInKm"] = max(realdist1, realdist2)
+    bpy.context.scene.tp3d["sMapInKm"] = map_km
     if gen is not None:
-        gen.runtime.mapKm = max(realdist1, realdist2)
+        gen.runtime.mapKm = map_km
         gen.runtime.tbMinLat = minLat
         gen.runtime.tbMaxLat = maxLat
         gen.runtime.tbMinLon = minLon

@@ -1,0 +1,22 @@
+// TrailPrint3D Premium for Blender (src/index.ts): Patreon login and the
+// Premium download, on its own address. Independent of the web app.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "tp3d-blender-premium",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "premium.trailprint3d.com", "custom_domain": true }],
+  // The Premium addon zips. Private: no public access. Filled by `npm run upload -- <zip>`.
+  "r2_buckets": [{ "binding": "FILES", "bucket_name": "tp3d-blender-premium" }],
+  // Daily login and download totals (migrations/). Read with `npm run stats`.
+  "d1_databases": [
+    {
+      "binding": "STATS",
+      "database_name": "tp3d-blender-premium-stats",
+      "database_id": "5e2d02b5-9f83-46ee-8965-1cd28245ef21",
+      "migrations_dir": "migrations"
+    }
+  ]
+}

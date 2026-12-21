@@ -7,6 +7,7 @@
 
 import json
 import pathlib
+import random
 import re
 import socket
 import sys
@@ -571,6 +572,57 @@ def _load_icons(color='white'):
     return icons
 
 
+# ── "Did you know?" hints ─────────────────────────────────────────────────────
+# Shown below the progress bar while a map generates, one at a time in a
+# random order. Plain text, short enough for two lines of the card (about 110
+# characters).
+
+_PROGRESS_HINTS = [
+    "You can prefetch the map elements before generating, then click single ones on the map to leave them out.",
+    "Hover over Water in the element list to choose which kinds of water your map gets.",
+    "For very large areas, switch the element source to ESA WorldCover. It is faster, but has no roads or buildings.",
+    "Import a GPX file from Komoot, Strava or your GPS watch to put your own trail on the map.",
+    "A GeoJSON file gives your map a real outline, like a country, region or national park border.",
+    "Any SVG file can be the outline of your map: a logo, an animal, a star\u2026",
+    'With "Draw from a center point" the center of your shape stays put while you resize it.',
+    "Switch the map background on the bottom left to Satellite or Topographic to find your area more easily.",
+    "Click Save in Post-processing to keep a map in My Maps and open it again later.",
+    "Export as 3MF to keep the colors. STL files don't hold them.",
+    "Have your own elevation data? Load a GeoTIFF file under Settings \u25b8 Other \u25b8 Elevation source.",
+    "Every page has step-by-step tutorials: look for the Tutorials button.",
+    "Join our Discord server and share your maps, ask questions, stay updated or just hang out.",
+]
+
+_HINT_SECONDS = 9
+
+# Across the whole card, below the bar. A fixed height keeps the window from
+# jumping when the next hint is longer or shorter.
+_HINT_CSS = (
+    "#hint{margin-top:10px;padding-top:8px;border-top:1px solid #252525;min-height:50px;"
+    "font-size:11px;line-height:1.45;color:#858585;transition:opacity .4s}"
+    "#hint.out{opacity:0}"
+    "#hint b{display:block;font-size:10px;font-weight:600;color:#f27a0d;letter-spacing:.03em;margin-bottom:1px}"
+)
+
+
+def _hint_script():
+    hints = list(_PROGRESS_HINTS)
+    random.shuffle(hints)
+    return (
+        "<script>(function(){"
+        "var H=" + json.dumps(hints).replace("<", "\\u003c") + ",i=0;"
+        "var el=document.createElement('div');el.id='hint';"
+        "var k=document.createElement('b');k.textContent='Did you know?';"
+        "var t=document.createElement('span');t.textContent=H[0];"
+        "el.append(k,t);document.getElementById('card').appendChild(el);fitWindow();"
+        "setInterval(function(){"
+        "el.className='out';"
+        "setTimeout(function(){i=(i+1)%H.length;t.textContent=H[i];el.className='';fitWindow();},400);"
+        "}," + str(_HINT_SECONDS * 1000) + ");"
+        "})();</script>"
+    )
+
+
 # ── HTTP + browser window ─────────────────────────────────────────────────────
 
 def _serve(json_path, port, embedded=False):
@@ -583,6 +635,8 @@ def _serve(json_path, port, embedded=False):
     page = _HTML.replace('__PORT__', str(port)).replace('__ICONS__', icons_js)
     if embedded:
         page = page.replace('</style>', '.x{display:none}\n</style>', 1)
+    page = page.replace('</style>', _HINT_CSS + '\n</style>', 1)
+    page = page.replace('</body>', _hint_script() + '\n</body>', 1)
     html = page.encode('utf-8')
 
     cancel_path = json_path.parent / 'trailprint_cancel.flag'

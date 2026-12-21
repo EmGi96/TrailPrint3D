@@ -687,6 +687,13 @@ button.element-chip:active { background: rgba(255,255,255,0.16); }
     background: rgba(26,26,26,0.85); border: 1px solid var(--border); border-radius: 4px; padding: 6px; }
 #drawActions .shape-btn.icon-btn { width: 32px; height: 32px; padding: 0; display: flex; align-items: center; justify-content: center; }
 .shape-btn.active { background: var(--accent); border-color: var(--accent); }
+/* "Draw a shape to begin." with the Draw area icon (rect_editor.js). */
+#status:has(.tp3d-draw-hint) { cursor: pointer; }
+#status:has(.tp3d-draw-hint):hover { outline: 1px solid var(--accent); }
+.tp3d-draw-hint { display: flex; align-items: center; gap: 10px; width: 100%; padding: 0; border: 0;
+    background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.tp3d-draw-hint svg { flex: none; width: 18px; height: 18px; color: var(--accent); }
+.tp3d-draw-hint:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 2px; }
 /* left/z-index/look shared by every page; each page's own <style> adds just
    a `top` offset (170px -- right below #drawActions -- on every page now that
    #shapeToggle lives in the sidebar). */
@@ -1096,6 +1103,8 @@ input[type=range] { min-width: 0; min-height: var(--control-height); }
     color: #f2c14e; font-size: 13px; font-weight: 600; font-family: inherit; white-space: nowrap; cursor: pointer;
     box-shadow: 0 2px 8px rgba(0,0,0,0.35); }
 .upgrade-btn:hover, .upgrade-btn:focus-visible { background: #e0a526; color: #1a1a1a; }
+/* Premium pages: the same spot shows "✓ Premium" -- a label, not a button. */
+.upgrade-btn.premium-badge, .upgrade-btn.premium-badge:hover { display: inline-block; background: rgba(26,26,26,0.88); color: #f2c14e; cursor: default; }
 .upgrade-box { width: 30rem; }
 .upgrade-thanks { margin: 0; padding: 10px 12px; border: 1px solid #e0a526; border-radius: 6px;
     background: rgba(224,165,38,0.1); font-size: 0.8125rem; line-height: 1.5; color: var(--text-primary); }
@@ -1185,8 +1194,35 @@ input[aria-invalid=true] { border-color: var(--danger); }
 #map .leaflet-control-zoom a.leaflet-disabled {
     background: var(--surface-field); color: var(--text-muted); border-color: var(--border); cursor: not-allowed;
 }
-#map #drawActions { top: 104px; }
-#map #drawModeToggle { top: 198px; }
+/* The map toolbar (rect_editor.js moves the draw modes and the location
+   search into #drawActions): a two-column panel in the top left -- Pan /
+   Draw area, the draw modes between two lines, Delete / Go to a location.
+   Zoom is the mouse wheel; Leaflet's +/- buttons would sit where it is. */
+#map .leaflet-control-zoom { display: none !important; }
+#map div#drawActions {
+    top: 10px; left: 10px; display: grid; grid-template-columns: repeat(2, 44px);
+    gap: 4px; padding: 5px; background: var(--surface-panel); border: 0;
+    border-radius: 12px; box-shadow: 0 3px 12px rgba(0,0,0,.25);
+}
+#map #drawModeToggle {
+    position: static; grid-column: 1 / -1; flex-direction: row; gap: 4px;
+    padding: 4px 0; background: transparent; border: solid var(--border);
+    border-width: 1px 0; border-radius: 0;
+}
+#map #drawActions button:is(.icon-btn, #coordSearchToggle) {
+    width: 44px; height: 44px; border: 0; border-radius: 8px;
+    background: transparent; color: var(--text-primary);
+}
+#map #drawActions button:is(.icon-btn, #coordSearchToggle):hover { background: var(--surface-raised); }
+#map #drawActions button:is(.icon-btn, #coordSearchToggle):is(.active, [aria-pressed="true"]) {
+    background: var(--accent); color: white;
+}
+#map #drawActions button svg { width: 21px; height: 21px; }
+#map #coordSearch { position: relative; top: auto; right: auto; }
+/* Multi Tile Generator, Extend mode: nothing to draw, only the location search. */
+#map #drawActions.extend-mode > :not(#coordSearch) { display: none !important; }
+#map #drawActions.extend-mode { grid-template-columns: 44px; }
+#map #coordSearchBody { position: absolute; top: 50px; left: -48px; }
 
 @media (max-width: 70rem) {
     /* Narrow modals: the guide starts hidden (.guide-hidden, set from JS).

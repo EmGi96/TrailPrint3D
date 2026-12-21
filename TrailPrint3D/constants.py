@@ -17,7 +17,7 @@ from bpy.app.translations import (
 )
 
 ADDON_NAME = "TrailPrint3D"
-ADDON_VERSION = (4, 1, 0)
+ADDON_VERSION = (3, 9, 9)
 
 GENERATION_SNAPSHOT_PROPERTY = "_tp3d_generation_snapshot"
 GENERATION_SNAPSHOT_VERSION = 1
@@ -80,9 +80,43 @@ def set_osm_size_limit(name, value):
     _osm_size_limits[name] = value
 
 
+# Limits that leave an element out above them. The coastline ones only switch
+# where the ocean comes from (Overpass or the water-polygon dataset), so they
+# stay in force even when the user generates past the size warning.
+_SKIP_SIZE_LIMITS = frozenset(OSM_SIZE_LIMIT_DEFAULTS) - {
+    "COASTLINE_MAXSIZE",
+    "COASTLINE_WATERPOLY_MAXSIZE",
+}
+_ignore_size_limits = False
+
+
+class ignored_size_limits:
+    """Context manager: while active (*on* True), every limit that would
+    leave an element out reads as unlimited -- the Generator pages' "Large
+    area" warning, answered with "Generate anyway". Restores the limits on
+    exit, also when the generation fails."""
+
+    def __init__(self, on=True):
+        self._on = bool(on)
+        self._before = False
+
+    def __enter__(self):
+        global _ignore_size_limits
+        self._before = _ignore_size_limits
+        _ignore_size_limits = self._on or self._before
+        return self
+
+    def __exit__(self, *exc):
+        global _ignore_size_limits
+        _ignore_size_limits = self._before
+        return False
+
+
 def __getattr__(name):
     # PEP 562 module __getattr__ -- only reached for names not defined above,
     # i.e. the OSM size limits.
+    if _ignore_size_limits and name in _SKIP_SIZE_LIMITS:
+        return float("inf")
     try:
         return _osm_size_limits[name]
     except KeyError:

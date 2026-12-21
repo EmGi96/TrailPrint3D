@@ -17,6 +17,7 @@ from bpy.app.translations import pgettext_iface as _
 from bpy.app.translations import pgettext_rpt as _rpt
 from bpy.app.translations import pgettext_tip as _tip
 from bpy.props import (  # type: ignore
+    BoolProperty,
     BoolVectorProperty,
     CollectionProperty,
     IntProperty,
@@ -3605,7 +3606,7 @@ def _redraw_all_areas():
     """Timer callback: keep redrawing until the update check finishes."""
     import bpy
 
-    from . import updater
+    from . import patreon_login, updater
 
     try:
         for window in bpy.context.window_manager.windows:
@@ -3616,6 +3617,7 @@ def _redraw_all_areas():
     return (
         0.5
         if updater.status == "checking" or updater.premium_status == "checking"
+        or patreon_login.status == "waiting"
         else None
     )
 
@@ -3978,6 +3980,101 @@ class TP3D_OT_install_update(bpy.types.Operator):
         return {"FINISHED"}
 
 
+class TP3D_OT_patreon_login(bpy.types.Operator):
+    bl_idname = "tp3d.patreon_login"
+    bl_label = _("Log in with Patreon")
+    bl_description = _tip(
+        "Log in with your Patreon account in the browser to install and update TrailPrint3D Premium"
+    )
+
+    # Set by the update notices' login buttons: install Premium as soon as
+    # the login succeeds, so the user doesn't have to click a second time.
+    install_after: BoolProperty(default=False, options={"HIDDEN", "SKIP_SAVE"})  # type: ignore
+
+    def execute(self, context):
+        global _install_after_login
+        from . import patreon_login
+
+        try:
+            patreon_login.start_login()
+        except OSError as e:
+            self.report({"ERROR"}, _rpt("Could not start the Patreon login: {err}").format(err=e))
+            return {"CANCELLED"}
+        self.report({"INFO"}, _rpt("Log in with Patreon in your browser, then come back to Blender."))
+        bpy.app.timers.register(_redraw_all_areas, first_interval=0.5)
+        # A new login replaces a waiting one, and so does its choice here.
+        _install_after_login = self.install_after
+        if self.install_after and not bpy.app.timers.is_registered(_install_when_logged_in):
+            bpy.app.timers.register(_install_when_logged_in, first_interval=0.5)
+        return {"FINISHED"}
+
+
+_install_after_login = False  # the latest login was started from an update notice
+
+
+def _install_when_logged_in():
+    """Timer: once the login started from an update notice succeeds, install
+    Premium right away. Stops when the login ends either way."""
+    global _install_after_login
+    from . import patreon_login
+
+    if patreon_login.status == "waiting":
+        return 0.5
+    if _install_after_login and patreon_login.status == "ok" and patreon_login.logged_in():
+        _install_after_login = False
+        bpy.ops.tp3d.install_premium()
+    _install_after_login = False
+    return None
+
+
+class TP3D_OT_patreon_logout(bpy.types.Operator):
+    bl_idname = "tp3d.patreon_logout"
+    bl_label = _("Log out")
+    bl_description = _tip("Forget the Patreon login on this computer")
+
+    def execute(self, context):
+        from . import patreon_login
+
+        patreon_login.logout()
+        _redraw_all_areas()
+        return {"FINISHED"}
+
+
+class TP3D_OT_install_premium(bpy.types.Operator):
+    bl_idname = "tp3d.install_premium"
+    bl_label = _("Install Premium")
+    bl_description = _tip(
+        "Download and install the latest TrailPrint3D Premium version. Blender must be restarted afterward"
+    )
+
+    def execute(self, context):
+        from . import patreon_login, temp, updater
+
+        token = patreon_login.token()
+        if not token:
+            bpy.ops.tp3d.patreon_login(install_after=True)
+            return {"CANCELLED"}
+        self.report({"INFO"}, _rpt("Downloading Premium, please wait..."))
+        try:
+            version = updater.download_and_install_premium(token, bool(temp.PREMIUMVERSION))
+        except updater.PremiumDownloadError as e:
+            if e.login_expired:
+                patreon_login.logout()
+            updater.premium_status, updater.premium_error_message = "error", str(e)
+            self.report({"ERROR"}, _rpt(str(e)))
+            _redraw_all_areas()
+            return {"CANCELLED"}
+        updater.premium_status = "installed"
+        updater.premium_latest_version = version
+        self.report(
+            {"INFO"},
+            _rpt("Premium v{version} installed. Please restart Blender to apply.").format(
+                version=".".join(str(x) for x in version)),
+        )
+        _redraw_all_areas()
+        return {"FINISHED"}
+
+
 # ---------------------------------------------------------------------------
 # Map/puzzle picker shared helpers
 #
@@ -4302,8 +4399,11 @@ class TP3D_OT_puzzle_configurator(bpy.types.Operator):
 
             gen = utils.generation_collection(context, "puzzle", "Jigsaw Puzzle", history_id=data.get("history_id"))
             with gen:
-                # IGC trails are always extruded.
-                with igc_trail_generation(data.get("gpx_paths")):
+                # IGC trails are always extruded. ignore_size_limits: "Generate
+                # anyway" on the page's Large area warning.
+                with igc_trail_generation(data.get("gpx_paths")), const.ignored_size_limits(
+                    bool(data.get("ignore_size_limits"))
+                ):
                     self._apply_puzzle_result(context, data)
         except Exception as exc:
             import traceback
@@ -5035,8 +5135,12 @@ class TP3D_OT_map_generator(bpy.types.Operator):
             from .props import igc_trail_generation  # deferred
 
             with utils.generation_collection(context, "map", "Map", history_id=data.get("history_id")):
-                # IGC trails are always extruded.
-                with igc_trail_generation(data.get("gpx_paths")):
+                # IGC trails are always extruded. "Generate anyway" on the
+                # page's Large area warning (picker_server /size_check):
+                # this map gets every element, whatever its size limit.
+                with igc_trail_generation(data.get("gpx_paths")), const.ignored_size_limits(
+                    bool(data.get("ignore_size_limits"))
+                ):
                     self._apply_result(context, data)
             succeeded = True
         except Exception as exc:

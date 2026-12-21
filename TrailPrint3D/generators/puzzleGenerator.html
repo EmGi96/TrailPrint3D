@@ -354,7 +354,7 @@
             }
             listEl.style.display = 'block';
             clearBtn.style.display = 'block';
-            listEl.innerHTML = '<div class="gpx-name-clip" title="' + gpxNames[0].replace(/"/g, '&quot;') + '">+ ' + gpxNames[0] + '</div>'
+            listEl.innerHTML = '<div class="gpx-name-clip" title="' + tp3dEscapeHtml(gpxNames[0]) + '">+ ' + tp3dEscapeHtml(gpxNames[0]) + '</div>'
                 + '<div style="color:#888; font-style:italic; margin-top:2px;">'
                 + 'Multiple trails can be imported in the Premium version.</div>';
         }
@@ -1350,6 +1350,22 @@
                     textSize: parseFloat(document.getElementById('holderTextSizeInput').value) || 0
                 }
             };
+            // Ask first when the area is too large for some elements
+            // (tp3dCheckAreaSize, rect_editor.js), then run this handler again
+            // past the check with the answer.
+            if (!window.tp3dSizeChecked) {
+                tp3dCheckAreaSize(payload).then(function(go) {
+                    if (!go) return;
+                    window.tp3dSizeChecked = true;
+                    window.tp3dIgnoreSizeLimits = !!payload.ignore_size_limits;
+                    try { document.getElementById('send').onclick(); } finally {
+                        window.tp3dSizeChecked = false;
+                        window.tp3dIgnoreSizeLimits = false;
+                    }
+                });
+                return;
+            }
+            if (window.tp3dIgnoreSizeLimits) payload.ignore_size_limits = true;
             document.getElementById('send').disabled = true;
             document.getElementById('status').textContent = 'Sending to Blender...';
             // Keep this window: it shows the progress, then turns into the

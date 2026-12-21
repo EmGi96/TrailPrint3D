@@ -91,7 +91,7 @@ def plan_prefetch(tp3d, payload):
     dict for run_prefetch(), or {"error": str} if nothing can be prefetched.
     """
     from ...props import any_road_active, get_road_active
-    from ..geo import haversine
+    from ..geo import limit_size_km
     from ..ui_state import coloring_elements
     from .fetch_utils import OsmFetchSettings
     from .roads import TIER_TAGS
@@ -128,7 +128,7 @@ def plan_prefetch(tp3d, payload):
     # resolve to these same cache files later.
     bbox_snap.register(tile_tasks)
 
-    map_km = haversine(min_lat, min_lon, max_lat, max_lon)
+    map_km = limit_size_km(min_lat, min_lon, max_lat, max_lon)
     fetch_settings = OsmFetchSettings(
         disable_cache=tp3d.disableCache,
         api_retries=tp3d.apiRetries,

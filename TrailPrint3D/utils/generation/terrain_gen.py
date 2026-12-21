@@ -542,6 +542,9 @@ def _rg_prepare_trail_coords(gen: GenerationContext):
     Also writes the real-world map scale to the scene property store.
     """
 
+    _MAX_SEGMENT_STEPS = 4000  # 1 m of print at _MAX_TRAIL_SEG_BU
+    _MAX_TRAIL_POINTS = 250_000
+
     def _subdivide_long_segments(coords, max_xy_dist, depsgraph=None):
         """Split trail segments longer than max_xy_dist Blender units to prevent clipping through hills.
 
@@ -558,7 +561,10 @@ def _rg_prepare_trail_coords(gen: GenerationContext):
             dx, dy = x2 - x1, y2 - y1
             dist_xy = math.sqrt(dx * dx + dy * dy)
             if dist_xy > max_xy_dist:
-                n = math.ceil(dist_xy / max_xy_dist)
+                # Capped: a real trail never gets near it, but a broken GPS
+                # point thousands of km away would otherwise insert (and
+                # raycast) millions of points.
+                n = min(_MAX_SEGMENT_STEPS, math.ceil(dist_xy / max_xy_dist))
                 for j in range(1, n):
                     t = j / n
                     xi, yi = x1 + t * dx, y1 + t * dy
@@ -583,6 +589,11 @@ def _rg_prepare_trail_coords(gen: GenerationContext):
     _MAX_TRAIL_SEG_BU = 0.25
     _depsgraph = bpy.context.evaluated_depsgraph_get()
 
+    def _finite(coords):
+        """Drops points that don't map to the plane (a broken GPS fix past a
+        pole, a missing coordinate): they would turn into NaN/inf vertices."""
+        return [c for c in coords if all(math.isfinite(v) for v in c)]
+
     # Select coordinate set: trail_map uses the flat/synthetic path, not the GPX trail
     coordinates = (
         gen.runtime.flatCoordinates
@@ -591,7 +602,7 @@ def _rg_prepare_trail_coords(gen: GenerationContext):
     ) or []
 
     # --- Main path: convert → simplify → deduplicate → subdivide ---
-    blender_coords = convert_to_blender_coordinates_batch(coordinates)
+    blender_coords = _finite(convert_to_blender_coordinates_batch(coordinates))
 
     if bpy.app.debug:
         # Log average slope using the pre-processed per-segment coords when available
@@ -624,7 +635,7 @@ def _rg_prepare_trail_coords(gen: GenerationContext):
         gen.runtime.blenderPathSegs = [
             _subdivide_long_segments(
                 separate_duplicate_xy(
-                    simplify_curve(convert_to_blender_coordinates_batch(path), 0.12),
+                    simplify_curve(_finite(convert_to_blender_coordinates_batch(path)), 0.12),
                     0.05,
                 ),
                 _MAX_TRAIL_SEG_BU,
@@ -641,7 +652,7 @@ def _rg_prepare_trail_coords(gen: GenerationContext):
             [
                 _subdivide_long_segments(
                     separate_duplicate_xy(
-                        simplify_curve(convert_to_blender_coordinates_batch(seg), 0.12),
+                        simplify_curve(_finite(convert_to_blender_coordinates_batch(seg)), 0.12),
                         0.05,
                     ),
                     _MAX_TRAIL_SEG_BU,
@@ -653,6 +664,17 @@ def _rg_prepare_trail_coords(gen: GenerationContext):
         ]
     else:
         gen.runtime.blenderPathSegsByFile = None
+
+    _n_points = len(gen.runtime.blenderCoords or [])
+    _n_points = max(
+        _n_points,
+        sum(len(seg) for seg in gen.runtime.blenderPathSegs or []),
+        sum(len(seg) for f in gen.runtime.blenderPathSegsByFile or [] for seg in f),
+    )
+    if _n_points > _MAX_TRAIL_POINTS:
+        raise GenerationError(
+            _rpt("GPX trail has too many points. Simplify the track and try again.")
+        )
 
     # --- Store real-world map scale ---
     if len(coordinates) >= 2:
