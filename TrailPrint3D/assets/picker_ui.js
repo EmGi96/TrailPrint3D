@@ -1083,15 +1083,10 @@ var TP3D_GENERATOR_ICONS = (function() {
                     var here = panel.querySelector('.tp3d-generator-tile.current') || panel.querySelector('.tp3d-generator-tile');
                     if (here) here.focus();
                 });
-                // The button is the heading now: drop the "TrailPrint3D" brand
-                // line above it (and its line break).
+                // Top utility bar: keep the "TrailPrint3D" brand link on the left,
+                // and place compact tools (language selector + Discord invite) on the right.
+                // Below it, the generator switcher button spans the full sidebar width.
                 var heading = label.parentElement;
-                if (heading) {
-                    heading.querySelectorAll(':scope > .brand-link, :scope > br').forEach(function(el) { el.remove(); });
-                }
-                // The Discord invite sits to the right of the switch.
-                var row = document.createElement('div');
-                row.className = 'tp3d-generator-row';
                 var discord = document.createElement('a');
                 discord.className = 'tp3d-discord-link';
                 discord.href = TP3D_DISCORD_URL;
@@ -1100,7 +1095,33 @@ var TP3D_GENERATOR_ICONS = (function() {
                 discord.title = 'Join the TrailPrint3D Discord';
                 discord.setAttribute('aria-label', 'Join the TrailPrint3D Discord');
                 discord.innerHTML = TP3D_DISCORD_ICON;
-                row.append(button, discord);
+
+                if (heading) {
+                    var brand = heading.querySelector(':scope > .brand-link');
+                    var existingTranslate = heading.querySelector(':scope > .tp3d-translate');
+                    heading.querySelectorAll(':scope > br').forEach(function(el) { el.remove(); });
+                    var bar = document.createElement('div');
+                    bar.className = 'tp3d-header-bar';
+                    if (brand) {
+                        bar.appendChild(brand);
+                    } else {
+                        var brandFallback = document.createElement('span');
+                        brandFallback.className = 'brand-link';
+                        brandFallback.textContent = 'TrailPrint3D';
+                        bar.appendChild(brandFallback);
+                    }
+                    var tools = document.createElement('div');
+                    tools.className = 'tp3d-header-tools';
+                    if (existingTranslate) tools.appendChild(existingTranslate);
+                    tools.appendChild(discord);
+                    bar.appendChild(tools);
+                    heading.prepend(bar);
+                }
+
+                var row = document.createElement('div');
+                row.className = 'tp3d-generator-row';
+                row.append(button);
+                if (!heading) row.append(discord);
                 label.replaceWith(row);
                 if (heading) buildModeSwitch(heading, menu);
             })

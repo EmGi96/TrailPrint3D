@@ -12,6 +12,9 @@ A Blender addon that turns GPS trails and geographic data into 3D-printable mini
 
 ### Generator Pages
 Most of the work happens in browser-based Generator pages that open from the **Quick Access** buttons in Blender's top bar. You draw the map area on a 2D map, adjust the settings and click **Generate**.
+
+Use the language selector above the generator menu to switch between English, Simplified Chinese and Spanish. The picker remembers your selection across sessions. Browsers with built-in translation may offer additional languages.
+
 - **Map Generator** — a single map around one GPX/IGC trail, or around several trails <sup>_Premium_</sup>
 - **Multi Tile Generator** <sup>_Premium_</sup> — arrange several map tiles side by side; import a GeoJSON border to build multi-tile maps with custom outlines, such as a country
 - **Puzzle Configurator** — turn a map into an interlocking jigsaw puzzle with configurable rows and columns; hexagonal and concentric-ring pieces <sup>_Premium_</sup>
