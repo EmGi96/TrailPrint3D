@@ -621,6 +621,14 @@ document.addEventListener('keydown', function(event) {
     }
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
     else init();
+
+    // macOS keeps the browser running in the Dock after its last window closes.
+    var pickerPage = document.querySelector('meta[name="tp3d-picker-page"]');
+    if (pickerPage && navigator.sendBeacon) {
+        window.addEventListener('pagehide', function(event) {
+            if (!event.persisted) navigator.sendBeacon('/picker_closed', pickerPage.content);
+        });
+    }
 })();
 
 // Generator switcher: the header's generator name ("Map Generator", ...)

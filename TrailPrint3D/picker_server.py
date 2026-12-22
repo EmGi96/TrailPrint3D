@@ -1217,6 +1217,48 @@ _active_url: str | None = None
 _embedded_progress_port: int | None = None
 _STATE_PATH = pathlib.Path(tempfile.gettempdir()) / 'trailprint_picker_state.json'
 
+
+_picker_proc: sp.Popen | None = None
+_picker_page_id: str | None = None
+_picker_lock = threading.Lock()
+
+
+def _picker_page_meta() -> str:
+    """Give each macOS document its own close token, including on reload."""
+    global _picker_page_id
+    if sys.platform != 'darwin':
+        return ''
+    with _picker_lock:
+        _picker_page_id = uuid.uuid4().hex
+        return f'<meta name="tp3d-picker-page" content="{_picker_page_id}">'
+
+
+def close_picker_browser(page_id: str | None = None) -> None:
+    """Terminate only the isolated app launched by this Blender instance."""
+    global _picker_proc, _picker_page_id
+    with _picker_lock:
+        if page_id is not None and page_id != _picker_page_id:
+            return
+        proc, _picker_proc = _picker_proc, None
+        _picker_page_id = None
+    if proc is not None and proc.poll() is None:
+        try:
+            proc.terminate()
+        except OSError as exc:
+            print(f"[TP3D picker] Could not close the browser: {exc}")
+
+
+def _schedule_browser_close(page_id: str) -> None:
+    # On reload pagehide may arrive before OR after the replacement GET.
+    # A new document invalidates the old token either way.
+    with _picker_lock:
+        if not page_id or page_id != _picker_page_id:
+            return
+    timer = threading.Timer(1.0, close_picker_browser, args=(page_id,))
+    timer.daemon = True
+    timer.start()
+
+
 # Per-generator generation history (assets/history_panel.js's right-hand
 # drawer) -- one JSON file per picker page, keyed by html_path.stem the same
 # way _STATE_PATH is keyed for the multi-page-aware state_path below (see
@@ -2240,6 +2282,7 @@ class _Handler(BaseHTTPRequestHandler):
             return
         body = (
             self.html_path.read_text(encoding='utf-8')
+            .replace('<head>', '<head>' + _picker_page_meta(), 1)
             # Addon version in the browser tab/window title of every generator
             # page. Done first, before any token is filled in, so only the
             # page's own <head> <title> is touched, never an injected one.
@@ -2287,6 +2330,13 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def _do_post(self):
+        if self.path == '/picker_closed' and sys.platform == 'darwin':
+            length = int(self.headers.get('Content-Length', 0))
+            if length == 32:
+                _schedule_browser_close(self.rfile.read(length).decode('ascii', errors='replace'))
+            self.send_response(204)
+            self.end_headers()
+            return
         if self.path in ('/pick_export_folder', '/open_export_folder'):
             length = int(self.headers.get('Content-Length', 0))
             self.rfile.read(length)
@@ -3091,7 +3141,7 @@ def start_picker(result_path: str, existing_maps: list | None = None, existing_t
     """
     global _active_server, _pending_toggles, _pending_settings, _pending_advanced_settings, _pending_prefetch
     global _pending_model_previews, _pending_3mf_install, _pending_color_styles, _pending_slicer_profiles
-    global _pending_post_process
+    global _pending_post_process, _picker_page_id, _picker_proc
     if _active_server is not None:
         try:
             _active_server.shutdown()
@@ -3200,6 +3250,13 @@ def start_picker(result_path: str, existing_maps: list | None = None, existing_t
     url = f'http://127.0.0.1:{port}/'
     global _active_url
     _active_url = url
+    if sys.platform == 'darwin':
+        if open_browser:
+            close_picker_browser()
+        else:
+            # Invalidate a pending close while switching generators.
+            with _picker_lock:
+                _picker_page_id = None
     if not open_browser:
         # The open window navigates here, and Chromium swaps in a taskbar
         # icon made from the new page's favicon -- put the crisp one back.
@@ -3213,12 +3270,16 @@ def start_picker(result_path: str, existing_maps: list | None = None, existing_t
         # Popen just forwards the URL to that existing process via IPC, and
         # window-size/window-position (along with most other switches) are
         # silently dropped since they only apply to a process's initial launch.
-        # Sweep leftover profile dirs from prior launches whose cleanup thread
-        # never got to run (e.g. Blender was closed before the browser was).
-        for stale in pathlib.Path(tempfile.gettempdir()).glob('trailprint_picker_profile_*'):
-            shutil.rmtree(stale, ignore_errors=True)
+        if sys.platform == 'darwin':
+            # A previous picker may still be shutting down and removing its profile.
+            profile_dir = pathlib.Path(tempfile.mkdtemp(prefix='trailprint_picker_profile_'))
+        else:
+            # Sweep leftover profile dirs from prior launches whose cleanup thread
+            # never got to run (e.g. Blender was closed before the browser was).
+            for stale in pathlib.Path(tempfile.gettempdir()).glob('trailprint_picker_profile_*'):
+                shutil.rmtree(stale, ignore_errors=True)
 
-        profile_dir = pathlib.Path(tempfile.gettempdir()) / f'trailprint_picker_profile_{port}'
+            profile_dir = pathlib.Path(tempfile.gettempdir()) / f'trailprint_picker_profile_{port}'
         # --disable-features=Translate doesn't reliably suppress Edge's own
         # "translate this page?" prompt, so seed the fresh profile's own
         # Preferences file: disabling the translate feature outright, and
@@ -3256,6 +3317,10 @@ def start_picker(result_path: str, existing_maps: list | None = None, existing_t
              '--disable-sync'],
             stdout=sp.DEVNULL, stderr=sp.DEVNULL,
         )
+
+        if sys.platform == 'darwin':
+            with _picker_lock:
+                _picker_proc = proc
 
         def _cleanup_profile():
             import time
