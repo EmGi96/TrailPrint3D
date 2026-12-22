@@ -3213,12 +3213,9 @@ def start_picker(result_path: str, existing_maps: list | None = None, existing_t
         # Popen just forwards the URL to that existing process via IPC, and
         # window-size/window-position (along with most other switches) are
         # silently dropped since they only apply to a process's initial launch.
-        # Sweep leftover profile dirs from prior launches whose cleanup thread
-        # never got to run (e.g. Blender was closed before the browser was).
-        for stale in pathlib.Path(tempfile.gettempdir()).glob('trailprint_picker_profile_*'):
-            shutil.rmtree(stale, ignore_errors=True)
-
-        profile_dir = pathlib.Path(tempfile.gettempdir()) / f'trailprint_picker_profile_{port}'
+        # Windows may still lock the previous profile when the port is reused.
+        # Leave other instances' profiles to their own cleanup threads.
+        profile_dir = pathlib.Path(tempfile.mkdtemp(prefix=f'trailprint_picker_profile_{port}_'))
         # --disable-features=Translate doesn't reliably suppress Edge's own
         # "translate this page?" prompt, so seed the fresh profile's own
         # Preferences file: disabling the translate feature outright, and
@@ -3264,9 +3261,7 @@ def start_picker(result_path: str, existing_maps: list | None = None, existing_t
             # it re-execs/forks the real browser process and exits almost
             # immediately, well before the actual window (and its lock on
             # profile_dir) is gone. Retry for a while so the directory still
-            # gets removed promptly in the common case; if the window stays
-            # open longer than that, the stale-dir sweep on the next launch
-            # will catch it instead.
+            # gets removed promptly in the common case.
             for _ in range(30):
                 shutil.rmtree(profile_dir, ignore_errors=True)
                 if not profile_dir.exists():
