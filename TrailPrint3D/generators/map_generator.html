@@ -767,7 +767,7 @@
                         drawGpxTrkSegs(gpxDoc);
                         fetch('http://127.0.0.1:' + PORT + '/upload_gpx', {
                             method: 'POST',
-                            headers: { 'Content-Type': 'application/gpx+xml', 'X-Filename': file.name },
+                            headers: { 'Content-Type': 'application/gpx+xml', 'X-Filename': encodeURIComponent(file.name) },
                             body: event.target.result
                         })
                         .then(function(r) { return r.json(); })
@@ -865,7 +865,7 @@
                     geojsonLayer.addLayer(layer);
                     fetch('http://127.0.0.1:' + PORT + '/upload_geojson', {
                         method: 'POST',
-                        headers: { 'Content-Type': 'application/geo+json', 'X-Filename': file.name },
+                        headers: { 'Content-Type': 'application/geo+json', 'X-Filename': encodeURIComponent(file.name) },
                         body: event.target.result
                     })
                     .then(function(r) { return r.json(); })
@@ -960,7 +960,7 @@
                 var aspect = computeSvgAspectFromMarkup(svgText);
                 fetch('http://127.0.0.1:' + PORT + '/upload_svg', {
                     method: 'POST',
-                    headers: { 'Content-Type': 'image/svg+xml', 'X-Filename': file.name },
+                    headers: { 'Content-Type': 'image/svg+xml', 'X-Filename': encodeURIComponent(file.name) },
                     body: svgText
                 })
                 .then(function(r) { return r.json(); })

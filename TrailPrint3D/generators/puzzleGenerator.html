@@ -1153,7 +1153,7 @@
                         if (drawGpxXmlOnMap(event.target.result) === null) { tp3dAlert('Error parsing ' + file.name); return; }
                         fetch('http://127.0.0.1:' + PORT + '/upload_gpx', {
                             method: 'POST',
-                            headers: { 'Content-Type': 'application/gpx+xml', 'X-Filename': file.name },
+                            headers: { 'Content-Type': 'application/gpx+xml', 'X-Filename': encodeURIComponent(file.name) },
                             body: event.target.result
                         })
                         .then(function(r) { return r.json(); })
