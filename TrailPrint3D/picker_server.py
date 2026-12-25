@@ -1191,6 +1191,8 @@ _MULTITILE_TUTORIALS_JS_PATH = _ASSETS_DIR / 'multitile_tutorials.js'
 _EXPORT_FOLDER_JS_PATH = _ASSETS_DIR / 'export_folder.js'
 _THREEMF_PROMO_JS_PATH = _ASSETS_DIR / 'threemf_promo.js'
 _TRANSLATE_JS_PATH = _ASSETS_DIR / 'translate.js'
+_I18N_DIR = _ASSETS_DIR / 'i18n'
+_I18N_CODE_RE = re.compile(r'^[A-Za-z0-9-]{2,16}$')
 
 _element_icons_js_cache: str | None = None
 
@@ -1442,6 +1444,90 @@ def _mark_tutorial_complete(tutorial_id: str) -> dict:
 _DEFAULTS_DIR = pathlib.Path(const.generator_defaults_dir)
 _DEFAULTS_MAX_ENTRIES = 200
 _DEFAULTS_NAME_MAX = 60
+
+# Persisted Web UI language choice (see assets/translate.js). Stored alongside
+# tutorials_completed.json so it survives the ephemeral --user-data-dir browser
+# profiles that start_picker() creates on every launch.
+_I18N_LANG_PATH = _TUTORIAL_PROGRESS_PATH.parent / 'picker_language.json'
+
+
+def _read_i18n_lang() -> str:
+    try:
+        data = json.loads(_I18N_LANG_PATH.read_text(encoding='utf-8'))
+        lang = data.get('lang', '') if isinstance(data, dict) else ''
+        if not isinstance(lang, str):
+            return ''
+        return lang if (lang == '' or _I18N_CODE_RE.fullmatch(lang)) else ''
+    except (OSError, ValueError):
+        return ''
+
+
+def _write_i18n_lang(lang: str) -> str:
+    cleaned = lang.strip() if isinstance(lang, str) else ''
+    if cleaned and not _I18N_CODE_RE.fullmatch(cleaned):
+        cleaned = ''
+    try:
+        _I18N_LANG_PATH.parent.mkdir(parents=True, exist_ok=True)
+        _I18N_LANG_PATH.write_text(json.dumps({'lang': cleaned}), encoding='utf-8')
+    except OSError as e:
+        print(f"[TP3D picker] Failed to write language preference {_I18N_LANG_PATH}: {e}")
+    return cleaned
+
+
+def _list_i18n_manifest() -> dict:
+    """Discover bundled JSON translation catalogs in assets/i18n/*.json."""
+    source_meta: dict = {
+        'code': 'en',
+        'label': 'English',
+        'short': 'EN',
+        'browserTranslationTag': ' (Browser translation)',
+        'originalLabel': '\u21a9 English (original)',
+        'selectTitle': 'Switch language',
+        'selectAriaLabel': 'Switch language',
+    }
+    languages: list[dict] = []
+    if _I18N_DIR.is_dir():
+        for path in sorted(_I18N_DIR.glob('*.json')):
+            code = path.stem
+            if not _I18N_CODE_RE.fullmatch(code):
+                continue
+            try:
+                raw = json.loads(path.read_text(encoding='utf-8'))
+            except (OSError, ValueError):
+                continue
+            if not isinstance(raw, dict):
+                continue
+            meta = raw.get('_meta') if isinstance(raw.get('_meta'), dict) else {}
+            entry = {
+                'code': str(meta.get('code') or code),
+                'label': str(meta.get('label') or code),
+                'short': str(meta.get('short') or code.upper()),
+                'browserTranslationTag': str(meta.get('browserTranslationTag') or source_meta['browserTranslationTag']),
+                'originalLabel': str(meta.get('originalLabel') or source_meta['originalLabel']),
+                'selectTitle': str(meta.get('selectTitle') or source_meta['selectTitle']),
+                'selectAriaLabel': str(meta.get('selectAriaLabel') or source_meta['selectAriaLabel']),
+            }
+            if code.lower() == 'en':
+                source_meta.update(entry)
+            else:
+                languages.append(entry)
+    return {
+        'sourceMeta': source_meta,
+        'languages': languages,
+        'savedLang': _read_i18n_lang(),
+    }
+
+
+def _read_i18n_catalog(code: str) -> bytes | None:
+    if not _I18N_CODE_RE.fullmatch(code):
+        return None
+    path = _I18N_DIR / f'{code}.json'
+    if not path.is_file():
+        return None
+    try:
+        return path.read_bytes()
+    except OSError:
+        return None
 
 
 _FONT_TYPES = {'.ttf': 'font/ttf', '.otf': 'font/otf', '.ttc': 'font/collection', '.woff': 'font/woff'}
@@ -2186,6 +2272,29 @@ class _Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
+        if self.path == '/i18n/manifest.json':
+            body = json.dumps(_list_i18n_manifest(), ensure_ascii=False).encode('utf-8')
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json; charset=utf-8')
+            self.send_header('Cache-Control', 'no-store')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if self.path.startswith('/i18n/') and self.path.endswith('.json'):
+            code = self.path[len('/i18n/'):-len('.json')]
+            body = _read_i18n_catalog(code)
+            if body is None:
+                self.send_response(404)
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json; charset=utf-8')
+            self.send_header('Cache-Control', 'no-store')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if self.path.startswith('/get_history_render?'):
             from urllib.parse import parse_qs, urlparse
             query = parse_qs(urlparse(self.path).query)
@@ -2669,6 +2778,21 @@ class _Handler(BaseHTTPRequestHandler):
             saved = (_write_page_defaults(self.defaults_path, entries) if isinstance(entries, list)
                      else _read_page_defaults(self.defaults_path))
             resp = json.dumps(saved).encode('utf-8')
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(resp)))
+            self.end_headers()
+            self.wfile.write(resp)
+            return
+        if self.path == '/set_i18n_lang':
+            length = int(self.headers.get('Content-Length', 0))
+            body = self.rfile.read(length)
+            try:
+                lang = json.loads(body).get('lang', '')
+            except (ValueError, AttributeError):
+                lang = ''
+            saved = _write_i18n_lang(lang)
+            resp = json.dumps({'ok': True, 'lang': saved}).encode('utf-8')
             self.send_response(200)
             self.send_header('Content-Type', 'application/json')
             self.send_header('Content-Length', str(len(resp)))

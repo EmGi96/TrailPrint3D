@@ -485,7 +485,8 @@ var TP3D_PP_TYPE_HELP =
 
 function tp3dPpSvgChosen() {
     var name = document.getElementById('sv_name');
-    return !!name && name.textContent.trim() !== 'No SVG chosen';
+    var raw = !name ? '' : (typeof window.tp3dOriginalText === 'function' ? window.tp3dOriginalText(name) : name.textContent);
+    return !!raw && raw.trim() !== 'No SVG chosen';
 }
 
 function tp3dPostProcessTutorialPlace() {
