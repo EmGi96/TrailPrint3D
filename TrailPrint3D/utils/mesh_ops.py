@@ -6,6 +6,8 @@ import bpy  # type: ignore
 from bpy.app.translations import pgettext_iface as _  # type: ignore
 from mathutils import Matrix, Vector  # type: ignore
 
+from .. import constants as const
+
 
 class TP3D_MeshSelectionError(Exception):
     """Raised when a mesh operation receives an invalid object selection."""
@@ -2631,6 +2633,10 @@ def single_color_mode_curve(
         return None
 
     bottom_z = lowest_z - trailCutDepth
+    # On water sunk by Water Insert that can lie below the map: keep some of
+    # the map under the groove. Never reached without an insert.
+    map_bottom = min((map.matrix_world @ Vector(c)).z for c in map.bound_box)
+    bottom_z = max(bottom_z, map_bottom + min(const.INSERT_FLOOR, minThickness / 2))
     top_z = bottom_z + 100.0  # tall enough to clear any terrain
     trail_height = bpy.context.scene.tp3d.singleColorModeHeight
     # The trail groove cuts to trailCutDepth below the surface, matching other
@@ -3644,17 +3650,19 @@ def single_color_mode_mesh_remesh(
     boolean.solver = "MANIFOLD"
     applyModifier(map, boolean)
 
-    # Pull the element's bottom vertices down to match the shared recess depth.
+    # Move the element's bottom to the shared recess depth: its lowest
+    # vertices down to it, or (sunk water, kept off the map's bottom) all
+    # those below it up.
     if shared_bottom_z is not None:
         mw = original.matrix_world
         elem_bottom_z = min((mw @ v.co).z for v in original.data.vertices)
-        if shared_bottom_z < elem_bottom_z - 1e-4:
+        if abs(shared_bottom_z - elem_bottom_z) > 1e-4:
             # Scale z only: world_z = mw[2][0]*x + mw[2][1]*y + mw[2][2]*z + mw[2][3]
             # For bottom verts x/y don't change, so solve: shared_bottom_z = mw[2][2]*v.co.z + offset
             mw_inv = mw.inverted()
             bm = bmesh.new()
             bm.from_mesh(original.data)
-            threshold = elem_bottom_z + 1e-4
+            threshold = max(elem_bottom_z, shared_bottom_z) + 1e-4
             for v in bm.verts:
                 if (mw @ v.co).z <= threshold:
                     world_co = mw @ v.co

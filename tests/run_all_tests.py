@@ -103,6 +103,7 @@ _TEST_FILES = [
     "test_satellite.py",
     "test_tile_generation.py",
     "test_trail_import.py",
+    "test_strips_and_water.py",
     "test_updater.py",
 ]
 

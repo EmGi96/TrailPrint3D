@@ -242,6 +242,39 @@ def test_operator_clamps_depth_on_thin_plate():
     bpy.data.objects.remove(plate, do_unlink=True)
 
 
+def _plate_with_slot(slot):
+    """A 60 x 60 x 4 mm plate with a 2.5 mm deep recess of outline *slot*."""
+    from TrailPrint3D.utils.mesh_ops import boolean_operation, recalculateNormals
+    from TrailPrint3D.utils.plate import _build_prism
+
+    plate = _build_prism(box(-30, -30, 30, 30), 4.0, 0.0, "MagnetSlotPlate")
+    cutter = _build_prism(slot, 5.0, 1.5, "MagnetSlotCutter")
+    for obj in (plate, cutter):
+        recalculateNormals(obj)
+    boolean_operation(plate, cutter, "DIFFERENCE", solver="EXACT")
+    bpy.data.objects.remove(cutter, do_unlink=True)
+    bpy.context.view_layer.update()
+    return plate
+
+
+def test_material_above_finds_narrow_recesses():
+    from TrailPrint3D.operators import TP3D_OT_magnet_holes
+
+    def above(slot, center=(0.0, 0.0)):
+        plate = _plate_with_slot(slot)
+        try:
+            return TP3D_OT_magnet_holes._material_above(None, plate, [center], 3.0, 0.0)
+        finally:
+            bpy.data.objects.remove(plate, do_unlink=True)
+
+    # A groove 0.3 mm wide between the old nine sample points.
+    assert abs(above(box(-20, 1.0, 20, 1.3)) - 1.5) < 1e-3
+    # One just outside the hole: only a thin wall has to stay (1.5 - 0.4 + 0.6).
+    assert abs(above(box(-20, 3.2, 20, 3.6)) - 1.7) < 1e-3
+    # One farther away plays no part.
+    assert abs(above(box(-20, 3.6, 20, 4.0)) - 4.0) < 1e-3
+
+
 for _name, _fn in list(globals().items()):
     if _name.startswith("test_") and callable(_fn):
         _run(_name, _fn)

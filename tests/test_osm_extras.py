@@ -140,7 +140,11 @@ def test_every_kind_is_in_overlap_priority():
     assert order.index("skilift") < order.index("water")
     assert order.index("skislope") < order.index("skiarea")
     assert order.index("forest") < order.index("skiarea")
-    assert order[-1] == "ocean"
+    # The sea outranks all land, water and lines outrank the sea.
+    assert order.index("water") + 1 == order.index("ocean")
+    assert order.index("ocean") < min(order.index(k) for k in ("sports", "golf", "beach", "forest", "city"))
+    # One order for every element mode: the texture's, from its end.
+    assert order == [k.lower() for k in reversed(const._RASTER_ORDER) if k not in ("ROADS", "TRAIL")]
     assert order.index("water") < order.index("forest") < order.index("greenspace") < order.index("city")
 
 
@@ -153,7 +157,7 @@ def test_sub_flags_and_ui_state_composite():
     assert ui_state._COMPOSITE_MASTER_FLAGS["extras"] == extras.MASTER_FLAG
     for flag in extras.SUB_FLAGS:
         assert flag in ui_state._ATTR_TO_ADVANCED_KEY, flag
-    for attr in ("el_xLineWidth", "el_xLineHeight", "el_xArea", "el_sRailwayWidth",
+    for attr in ("el_xLineWidth", "el_xWallMultiplier", "el_xLineHeight", "el_xArea", "el_sRailwayWidth",
                  "el_sRailwayHeight"):
         assert attr in ui_state._ATTR_TO_ADVANCED_KEY, attr
 
@@ -311,7 +315,6 @@ def test_city_walls():
     assert extras.classify(_way(3, {"historic": "castle"}), k) == []
     # A ring wall around an old town is still a line, not a filled area.
     assert extras.is_line_way("CITYWALL", {"barrier": "city_wall"}, closed=True)
-    assert extras.ribbon_half_width("CITYWALL", {}, 10.0, 0.6) == 0.3
     assert extras.chip_key("CITYWALL") == "extras"
     assert "el_xCityWallActive" in extras.SUB_FLAGS
 
@@ -380,6 +383,30 @@ def test_ribbon_half_width():
     # Missing / unparseable width -> 45 m default.
     assert math.isclose(extras.ribbon_half_width("RUNWAY", {"width": "wide"}, 100.0, 0.1), 2.25)
     assert math.isclose(extras.ribbon_half_width("RUNWAY", {"width": "50 m"}, 100.0, 0.1), 2.5)
+
+
+def test_city_walls_use_their_real_width():
+    def width_m(tags, multiplier=1.0):
+        # 1000 mm per km: 1 mm is 1 m. Line Width (0.6) plays no part.
+        return 2 * extras.ribbon_half_width("CITYWALL", tags, 1000.0, 0.6, multiplier)
+
+    for tags, expected in (
+        ({"barrier": "city_wall"}, 2.0),
+        ({"historic": "citywalls"}, 2.0),
+        ({"barrier": "wall"}, 0.5),
+        ({"barrier": "retaining_wall"}, 0.5),
+        ({}, 0.5),
+        ({"barrier": "wall", "width": "3"}, 3.0),
+        ({"barrier": "wall", "width": "1,5 m"}, 1.5),
+        # Not metres, or no wall's width: ignored.
+        ({"barrier": "wall", "width": "30 cm"}, 0.5),
+        ({"barrier": "city_wall", "width": "40"}, 2.0),
+        ({"barrier": "city_wall", "width": "6'"}, 2.0),
+    ):
+        assert math.isclose(width_m(tags), expected), (tags, width_m(tags))
+    assert math.isclose(width_m({"barrier": "city_wall"}, 3.0), 6.0)
+    # Never an empty shape, however small the scale.
+    assert math.isclose(2 * extras.ribbon_half_width("CITYWALL", {}, 1.0, 0.6), 0.02)
 
 
 # ---------------------------------------------------------------------------
@@ -522,9 +549,9 @@ def test_custom_slot_activation_and_registry():
     assert extras.classify({**rel, "tags": {"amenity": "parking"}}, ["CUSTOM1"]) == []
     keys = [i["key"] for i in ui_state.build_fetch_items(map_km=10)]
     assert keys.count("extras") == 1
-    # Line customs rank above water, area customs below it.
+    # Customs rank above water, lines and areas alike.
     order = _elements._terrain_priority_order()
-    assert order.index("custom2") < order.index("water") < order.index("custom1")
+    assert max(order.index("custom1"), order.index("custom2")) < order.index("water")
     # Cache key follows the rules.
     key_before = fetch_utils.cache_kind_version("CUSTOM1")
     assert key_before.startswith("CUSTOM1#")
@@ -680,6 +707,7 @@ def _reset_generation_scene(mode):
     tp3d.el_xSkiDifficulty = False
     tp3d.el_sRailwayWidth = 0.8
     tp3d.el_xLineWidth = 0.6
+    tp3d.el_xWallMultiplier = 20.0  # a 2 m city wall comes out 40 m wide
     # Lines have their own heights, all different from the roads'.
     tp3d.el_sHeight = 0.4
     tp3d.el_sRailwayHeight = 0.25
@@ -752,7 +780,7 @@ def _cleanup(objects):
 # the runway's is its real 60 m, scaled (see _check_line_strips).
 _LINE_WIDTHS = {
     "SKISLOPE": 0.6, "SKILIFT": 0.6, "SKINORDIC": 0.6, "RAILWAY": 0.8,
-    "RUNWAY": None, "CITYWALL": 0.6, "CUSTOM1": 0.6, "CUSTOM2": 0.7,
+    "RUNWAY": None, "CITYWALL": None, "CUSTOM1": 0.6, "CUSTOM2": 0.7,
 }
 # Kinds left with a colored area once their lines are strips.
 _AREA_KINDS = {"SKIAREA", "BEACH", "GOLF", "SPORTS", "CUSTOM1", "GREENSPACE"}
@@ -778,7 +806,8 @@ def _check_line_strips(mode, new, widths=None):
         assert co, (mode, kind)
         width = max(c.x for c in co) - min(c.x for c in co)
         if line_w is None:
-            line_w = max(0.6, 0.060 * _tp3d().sScaleHor)
+            real = 0.060 if kind == "RUNWAY" else 0.040
+            line_w = max(0.6 if kind == "RUNWAY" else 0.0, real * _tp3d().sScaleHor)
         assert 0.6 * line_w < width < 1.5 * line_w, (mode, kind, width, line_w)
         # Its own height (Line Height / Railway Height), not the roads':
         # its top sits that far above its bottom (on the terrain, or
@@ -1079,6 +1108,7 @@ for _test in (
     test_combined_fetch_splits_one_way_into_two_kinds,
     test_closed_way_rules,
     test_ribbon_half_width,
+    test_city_walls_use_their_real_width,
     test_extras_toggle_and_fetch_items,
     test_railways_are_a_roads_subcategory,
     test_coloring_elements_include_extras,

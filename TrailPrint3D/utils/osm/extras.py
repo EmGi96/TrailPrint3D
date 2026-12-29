@@ -17,6 +17,7 @@ color role in color_styles.py and its props flag).
 No bpy import: fetch_group / fetch_solo call into this from worker threads.
 """
 
+import re
 from dataclasses import dataclass
 from typing import Callable
 
@@ -48,6 +49,11 @@ _CITYWALL_HISTORIC = {"citywalls", "wall"}
 
 # Runways without a width=* tag -- a typical airliner runway is 45 m.
 _DEFAULT_RUNWAY_WIDTH_M = 45.0
+# Walls without a plausible width=* tag. A wider one is a typo or a value in
+# centimetres: no wall is thicker than _MAX_WALL_WIDTH_M.
+_CITY_WALL_WIDTH_M = 2.0
+_WALL_WIDTH_M = 0.5
+_MAX_WALL_WIDTH_M = 15.0
 
 # "Color by Difficulty" (a Ski Slopes & Lifts option): downhill pistes of
 # these piste:difficulty values become their own kinds, each in its own
@@ -288,25 +294,6 @@ RAILWAY_ROAD_ID = "railway"
 RAILWAY_FLAG = EXTRAS_BY_KIND["RAILWAY"].flag
 # Sub-flag ticked when the composite is switched on with nothing ticked.
 BOOTSTRAP_FLAGS = ("el_xSkiActive",)
-
-# Overlap priority for Single/Multi Extruder mode, highest first (a kind
-# subtracts every kind before it): lines sit on top of every area, small
-# areas on top of the big ones; Ski Area -- which contains the forests,
-# scree and glaciers of a whole resort -- lies under all of them.
-PRIORITY_HIGH = (
-    "SKILIFT",
-    "SKIFREERIDE",
-    "SKIADVANCED",
-    "SKIINTERMEDIATE",
-    "SKISLOPE",
-    "SKINOVICE",
-    "SKINORDIC",
-    "RAILWAY",
-    "CITYWALL",
-    "RUNWAY",
-)
-PRIORITY_MID = ("SPORTS", "GOLF", "BEACH")
-PRIORITY_LOW = ("SKIAREA",)
 
 
 @dataclass(frozen=True)
@@ -587,10 +574,28 @@ def _parse_width_m(value):
     return width if width > 0 else None
 
 
-def ribbon_half_width(kind, tags, scale_hor, line_width_mm):
+def _wall_width_m(tags):
+    """Real width (m) of a wall: its width tag if that is a plausible number
+    of metres, else 2 m for a city wall and 0.5 m for any other wall."""
+    value = str(tags.get("width") or "")
+    if re.fullmatch(r"\s*\d+([.,]\d+)?\s*m?\s*", value):
+        width = _parse_width_m(value.replace("m", ""))
+        if width and width <= _MAX_WALL_WIDTH_M:
+            return width
+    if tags.get("barrier") == "city_wall" or tags.get("historic") == "citywalls":
+        return _CITY_WALL_WIDTH_M
+    return _WALL_WIDTH_M
+
+
+def ribbon_half_width(kind, tags, scale_hor, line_width_mm, wall_multiplier=1.0):
     """Half width (Blender units = printed mm) of the ribbon an open way of
     *kind* becomes. Runways use their real width (width=*, default 45 m),
-    never thinner than Line Width; everything else is exactly Line Width."""
+    never thinner than Line Width; city walls their real width times
+    *wall_multiplier*; everything else is exactly Line Width."""
+    if kind == "CITYWALL":
+        width = _wall_width_m(tags or {}) / 1000.0 * float(scale_hor)
+        # The floor only keeps the shape valid; it is far too thin to print.
+        return max(0.02, width * float(wall_multiplier)) / 2.0
     half = max(0.01, float(line_width_mm)) / 2.0
     if kind == "RUNWAY":
         width_m = _parse_width_m((tags or {}).get("width")) or _DEFAULT_RUNWAY_WIDTH_M

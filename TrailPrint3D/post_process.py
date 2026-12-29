@@ -4112,6 +4112,54 @@ def _role_srgb(material):
     return tuple(material_to_srgb(material)) if material is not None else None
 
 
+def _color_mask(flat, rgb):
+    """Which pixels of *flat* (N, 4) floats are within 2 of *rgb* (0-255) in
+    every channel -- the first channel over the whole image, the others only
+    where that one matched."""
+    idx = np.flatnonzero(np.abs(np.rint(flat[:, 0] * 255.0) - float(rgb[0])) <= 2.0)
+    for channel in (1, 2):
+        idx = idx[np.abs(np.rint(flat[idx, channel] * 255.0) - float(rgb[channel])) <= 2.0]
+    mask = np.zeros(len(flat), dtype=bool)
+    mask[idx] = True
+    return mask
+
+
+# Lines painted on the map (Paint Roads, Paint Trail): no tree stands on them.
+_LINE_ROLES = ("ROADS", "TRAIL", "YELLOW")
+
+
+def _painted_lines(map_obj, forest):
+    """Where roads and trails are painted on *map_obj*: (material slots,
+    mask of its paint texture's pixels or None)."""
+    from . import operators
+    from .utils.color_styles import (
+        material_role,
+        material_role_colors,
+        read_mesh_color_roles,
+    )
+
+    mesh = map_obj.data
+    slots = {i for i, m in enumerate(mesh.materials) if material_role(m) in _LINE_ROLES}
+    if operators._paint_texture_state(mesh) != "texture":
+        return slots, None
+    image = _paint_image(map_obj)
+    if image is None or not image.size[0]:
+        return slots, None
+    roles = read_mesh_color_roles(mesh, material_role_colors())
+    # A color that something else on the map has as well says nothing.
+    others = {tuple(c) for role, c in roles.items() if role not in _LINE_ROLES}
+    colors = {tuple(roles[r]) for r in _LINE_ROLES if r in roles} - others
+    pixels = forest.get("pixels")
+    if pixels is None:
+        pixels = np.empty(len(image.pixels), dtype=np.float32)
+        image.pixels.foreach_get(pixels)
+    flat = pixels.reshape(-1, 4)
+    mask = np.zeros(len(flat), dtype=bool)
+    for color in colors:
+        mask |= _color_mask(flat, color)
+    return slots, mask.reshape((image.size[1], image.size[0])) if mask.any() else None
+
+
 def forest_source(map_obj, companions, check_only=False):
     """Where *map_obj*'s forest is, or None if it has none:
     {"kind": "objects"} -- FOREST element meshes (Single / Multi Extruder),
@@ -4151,17 +4199,9 @@ def forest_source(map_obj, companions, check_only=False):
             return {"kind": "texture"}
         pixels = np.empty(len(image.pixels), dtype=np.float32)
         image.pixels.foreach_get(pixels)
-        flat = pixels.reshape(-1, 4)
-        # Within 2 of the forest color in every channel -- the first channel
-        # over the whole image, the others only where that one matched.
-        idx = np.flatnonzero(np.abs(np.rint(flat[:, 0] * 255.0) - float(forest[0])) <= 2.0)
-        for channel in (1, 2):
-            near = np.abs(np.rint(flat[idx, channel] * 255.0) - float(forest[channel])) <= 2.0
-            idx = idx[near]
-        if not len(idx):
+        mask = _color_mask(pixels.reshape(-1, 4), forest)
+        if not mask.any():
             return None
-        mask = np.zeros(len(flat), dtype=bool)
-        mask[idx] = True
         mask = mask.reshape((image.size[1], image.size[0]))
         pixels = pixels.reshape((image.size[1], image.size[0], 4))
         return {"kind": "texture", "image": image, "pixels": pixels, "mask": mask,
@@ -4520,6 +4560,7 @@ class _SurfaceProbe:
         if self.map is None:
             raise RuntimeError(_rpt("The map has no faces."))
         self.map_bvh = _bvh(self.map)
+        self.line_slots, self.line_mask = _painted_lines(map_obj, forest)
         self.forest_bvh = None
         if forest["kind"] == "objects":
             data = _world_triangles(forest["objects"], depsgraph)
@@ -4572,7 +4613,9 @@ class _SurfaceProbe:
         return self.recess_bvh.find_nearest(
             Vector((x, y, 0.0)), reach + self.recess_clearance)[0] is not None
 
-    def _texture_forest(self, index, loc):
+    def _in_mask(self, mask, index, loc):
+        """Whether the map's texture pixel at *loc* (on triangle *index*) is
+        set in *mask*."""
         co, tris, loops, _mats, uv = self.map
         if uv is None:
             return False
@@ -4585,7 +4628,6 @@ class _SurfaceProbe:
         w1 = (v2[0] * v1[1] - v1[0] * v2[1]) / den
         w2 = (v0[0] * v2[1] - v2[0] * v0[1]) / den
         u, v = (1.0 - w1 - w2) * uv[loops[index][0]] + w1 * uv[loops[index][1]] + w2 * uv[loops[index][2]]
-        mask = self.forest["mask"]
         h, w = mask.shape
         px = min(max(int(u * w), 0), w - 1)
         py = min(max(int(v * h), 0), h - 1)
@@ -4601,11 +4643,14 @@ class _SurfaceProbe:
             return None  # in a recess, or at its edge
         normal, index = hit
         z = loc.z
+        on_line = int(self.map[3][index]) in self.line_slots or (
+            self.line_mask is not None and self._in_mask(self.line_mask, index, loc))
         kind = self.forest["kind"]
         if kind == "objects":
             floc, fhit = self._down(self.forest_bvh, x, y)
             if floc is not None and floc.z >= z - 0.05:
                 z, normal = floc.z, fhit[0]
+                on_line = False  # the piece covers what is painted there
             elif forest:
                 return None
         elif not forest:
@@ -4615,13 +4660,16 @@ class _SurfaceProbe:
         elif kind == "faces":
             if int(self.map[3][index]) not in self.forest["slots"]:
                 return None
-        elif not self._texture_forest(index, loc):
+        elif not self._in_mask(self.forest["mask"], index, loc):
             return None
         gloc, ghit = self._down(self.ground_bvh, x, y)
         if gloc is not None and gloc.z >= z - 0.05:
             if forest:
                 return None  # a city / farmland / ... piece, not forest
             z, normal = gloc.z, ghit[0]
+            on_line = False
+        if on_line:
+            return None  # a painted road or trail
         if normal.z < 0.4:
             return None  # a cliff
         oloc, _ohit = self._down(self.obstacle_bvh, x, y)

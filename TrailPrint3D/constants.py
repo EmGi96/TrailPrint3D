@@ -29,6 +29,11 @@ R = 6371.0  # Earth radius in kilometers
 # Water Insert is capped to Extra Map Height minus this (mm), so sunk water
 # never reaches the bottom of the map
 WATER_INSERT_MARGIN = 0.5
+# The same with Single Extruder elements or trail: their recesses go deeper
+WATER_INSERT_MARGIN_SINGLE = 1.0
+# Map (mm) that stays under a sunk Single Extruder water piece and under the
+# groove of a Single Extruder trail
+INSERT_FLOOR = 0.4
 
 # Flatten Water Surface warns once any water vertex is raised by more than
 # this (mm) -- a reminder that the setting is on and lifting water above the
@@ -161,8 +166,8 @@ _KIND_MATERIAL_NAME = {
 }
 
 # Rasterization order: low-priority kinds first so high-priority kinds
-# overwrite them in overlap areas.  Mirrors the inverse of
-# _terrain_priority_order() in utils/generation/elements.py: broad landuse
+# overwrite them in overlap areas.  Every element mode follows it
+# (_terrain_priority_order() in utils/generation/elements.py): broad landuse
 # (City) under specific covers (a park, a wood), line Extras above water.
 _RASTER_ORDER = [
     "SKIAREA",

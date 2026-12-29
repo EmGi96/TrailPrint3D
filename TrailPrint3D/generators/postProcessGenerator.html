@@ -1744,17 +1744,25 @@ __COMMON_CSS__
             const rankOf = new Map(order.map(function(name, i) { return [name, i]; }));
             explodeLevels = order.length;
             const box = modelBox();
-            let step = 0;
+            let gap = 0;
             if (!box.isEmpty()) {
                 const size = box.getSize(new THREE.Vector3());
-                // three Y = Blender Z: one step clears about the model's own
-                // height, but never shrinks to nothing on a flat map.
-                step = Math.max(size.y, Math.max(size.x, size.z) * 0.08, 4);
+                gap = Math.max(Math.max(size.x, size.z) * 0.08, 4);
             }
+            // Each part clears the one below it by the same gap: a part
+            // sunk into that one also rises by how deep it sits in it.
+            const liftOf = new Map();
+            let below = null, lift = 0;
+            order.forEach(function(name) {
+                const p = parts.get(name);
+                if (below) lift += gap + Math.max(0, below.high - p.low);
+                liftOf.set(name, lift);
+                below = p;
+            });
             const top = Math.max(1, order.length - 1);
             meshes.forEach(function(e) {
                 const rank = rankOf.get(e[1]);
-                e[0].userData.explodeDz = rank * step;
+                e[0].userData.explodeDz = liftOf.get(e[1]);
                 // The highest-bound part sets off first, the ones below follow.
                 e[0].userData.explodeDelay = EXPLODE_STAGGER * (top - rank) / top;
             });

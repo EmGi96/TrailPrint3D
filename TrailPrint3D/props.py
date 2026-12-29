@@ -1649,7 +1649,7 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
     el_sMultiplier: FloatProperty(
         name=_("Width Multiplier"),
         default=1,
-        min=0.01,
+        min=0.2,
         soft_max=100.0,
         description=_tip("To make Roads thicker or thinner"),
     )  # type: ignore
@@ -1663,7 +1663,7 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
     el_sHeight: FloatProperty(
         name=_("Height"),
         default=0.4,
-        min=0.0,
+        min=0.2,
         description=_tip("Height of road geometry above terrain"),
     )  # type: ignore
     el_sCutTolerance: FloatProperty(
@@ -1766,7 +1766,17 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
         min=0.1,
         max=10.0,
         description=_tip(
-            "Printed width (mm) of the line extras: ski slopes, ski lifts, cross-country trails and city walls. Runways use their real width, but never less than this"
+            "Printed width (mm) of the line extras: ski slopes, ski lifts and cross-country trails. Runways use their real width, but never less than this"
+        ),
+    )  # type: ignore
+    el_xWallMultiplier: FloatProperty(
+        name=_("Wall Width Multiplier"),
+        default=1.0,
+        min=0.1,
+        soft_max=100.0,
+        step=50,
+        description=_tip(
+            "Width of city walls: 1 is their real width, 2 is twice as wide. Real walls are thin, so on maps of large areas they need a higher value to be printable"
         ),
     )  # type: ignore
     el_xLineHeight: FloatProperty(

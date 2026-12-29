@@ -80,8 +80,8 @@ def _rg_validate_inputs(flags, gen_type: int = 0, locked_scale: float | None = N
         outerBorderSize: int = tp3d.outerBorderSize
         plateBevel: float = tp3d.plateBevel
         el_Smoothing: float = tp3d.col_osmSmoothing
-        el_sActive: bool = any_road_active(tp3d)
-        el_sHeight: float = tp3d.el_sHeight
+        # Older .blend files can still hold less than the property's minimum.
+        el_sHeight: float = max(0.2, tp3d.el_sHeight)
         rectangleHeight: int = tp3d.rectangleHeight
         ellipseRatio: float = tp3d.ellipseRatio
         customFilePath: str = bpy.path.abspath(tp3d.customFilePath)
@@ -121,11 +121,6 @@ def _rg_validate_inputs(flags, gen_type: int = 0, locked_scale: float | None = N
     from ...addon_preferences import get_prefs
 
     _ot_api_key = get_prefs().openTopographyApiKey
-
-    if elementMode == "PAINT" and el_sActive and el_sHeight == 0:
-        raise ValidationError(
-            _("Road Height is 0 in Paint mode — this produces degenerate geometry. Set Road Height above 0 or disable roads.")
-        )
 
     if api == "OPENTOPOGRAPHY" and not _ot_api_key:
         print("No OPENTOPOGRAPHY API key entered")

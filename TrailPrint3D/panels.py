@@ -21,6 +21,7 @@ from .props import (
 )
 from .utils import color_styles, get_effective_cl_values, get_map_z_extent
 from .utils.osm import extras as _osm_extras
+from .utils.terrain import water_insert_margin
 from .utils.generation_snapshot import (
     GenerationSnapshot,
     format_generation_setting_label,
@@ -703,14 +704,13 @@ def _draw_element_box(layout, props):
                     else "CHECKBOX_DEHLT",
                 )
                 flatten_row.prop(props, "col_wInsert")
-                _insert_cap = max(
-                    0.0, props.minThickness - const.WATER_INSERT_MARGIN
-                )
+                _insert_margin = water_insert_margin(props)
+                _insert_cap = max(0.0, props.minThickness - _insert_margin)
                 if props.col_wInsert > _insert_cap:
                     col.label(
                         text=_(
                             "Insert is capped to {:.1f}mm (Extra Map Height - {}mm)"
-                        ).format(_insert_cap, const.WATER_INSERT_MARGIN),
+                        ).format(_insert_cap, _insert_margin),
                         icon="INFO",
                     )
 
@@ -817,6 +817,8 @@ def _draw_element_box(layout, props):
             row = sub.row(align=True)
             row.prop(props, "el_xLineWidth")
             row.prop(props, "el_xLineHeight")
+            if props.el_xCityWallActive:
+                sub.row(align=True).prop(props, "el_xWallMultiplier")
             row = sub.row(align=True)
             row.prop(props, "el_xArea")
             # Like the trail's: separate pieces in any Element Mode; locked
@@ -904,29 +906,6 @@ def _draw_element_box(layout, props):
                 rail_width.enabled = props.el_sRailwayActive
                 rail_width.prop(props, "el_sRailwayWidth", text=_("Width"))
                 rail_width.prop(props, "el_sRailwayHeight", text=_("Height"))
-                if (
-                    props.elementMode == "PAINT"
-                    and _any_road
-                    and props.el_sHeight == 0
-                    and props.tex_include_roads == False
-                ):
-                    row = sub.row()
-                    row.alert = True
-                    row.label(
-                        text=_("Road Height must be > 0 in Paint mode"),
-                        icon="ERROR",
-                    )
-                if (
-                    props.elementMode == "MULTI_EXTRUDER"
-                    and _any_road
-                    and props.el_sHeight == 0
-                ):
-                    row = sub.row()
-                    row.alert = True
-                    row.label(
-                        text=_("Road Height must be > 0 in Multi Extruder mode"),
-                        icon="ERROR",
-                    )
                 row = sub.row(align=True)
                 row.prop(props, "el_sMultiplier")
                 row.prop(props, "el_sHeight")
