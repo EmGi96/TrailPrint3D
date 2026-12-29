@@ -2628,15 +2628,19 @@ def single_color_mode_curve(
         bpy.data.objects.remove(crv, do_unlink=True)
         return None
 
+    if lowest_z is not None:
+        # On water sunk by Water Insert the groove could open the map's
+        # bottom: keep some of the map under it. Never reached without an
+        # insert.
+        map_bottom = min((map.matrix_world @ Vector(c)).z for c in map.bound_box)
+        floor = map_bottom + min(const.INSERT_FLOOR, minThickness / 2)
+        lowest_z = max(lowest_z, floor + trailCutDepth)
+
     if ribbon is None or ribbon.is_empty or lowest_z is None:
         bpy.data.objects.remove(crv, do_unlink=True)
         return None
 
     bottom_z = lowest_z - trailCutDepth
-    # On water sunk by Water Insert that can lie below the map: keep some of
-    # the map under the groove. Never reached without an insert.
-    map_bottom = min((map.matrix_world @ Vector(c)).z for c in map.bound_box)
-    bottom_z = max(bottom_z, map_bottom + min(const.INSERT_FLOOR, minThickness / 2))
     top_z = bottom_z + 100.0  # tall enough to clear any terrain
     trail_height = bpy.context.scene.tp3d.singleColorModeHeight
     # The trail groove cuts to trailCutDepth below the surface, matching other
