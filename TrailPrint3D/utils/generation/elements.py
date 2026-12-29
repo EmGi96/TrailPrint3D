@@ -75,7 +75,11 @@ def _landcover_polygons(gen: GenerationContext, tp3d) -> dict:
     because each piece is a separate printed insert in the extruder modes."""
     from shapely.affinity import translate as _shp_translate
 
-    from ..satellite import LANDCOVER_MIN_PIECE_WIDTH, landcover_polygons
+    from ..satellite import (
+        LANDCOVER_MIN_LAYER_WIDTH,
+        LANDCOVER_MIN_PIECE_WIDTH,
+        landcover_polygons,
+    )
 
     outline = None
     if gen.runtime.mapOutline is not None and gen.runtime.mapObject is not None:
@@ -91,9 +95,10 @@ def _landcover_polygons(gen: GenerationContext, tp3d) -> dict:
         gen.runtime.tbMaxLon,
         tp3d,
         outline=outline,
-        min_piece_width=(
-            0.0 if gen.settings.elementMode == "PAINT" else LANDCOVER_MIN_PIECE_WIDTH
-        ),
+        min_piece_width={
+            "PAINT": 0.0,
+            "MULTI_EXTRUDER": LANDCOVER_MIN_LAYER_WIDTH,
+        }.get(gen.settings.elementMode, LANDCOVER_MIN_PIECE_WIDTH),
     )
 
 

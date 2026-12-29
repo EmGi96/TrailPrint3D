@@ -1019,6 +1019,7 @@ def _draw_element_box(layout, props):
 
     def _draw_worldcover_elements(box, props):
         box.prop(props, "el_wcMinFeatureArea")
+        box.prop(props, "el_oMinIslandArea")
         lc_box = box.box()
         for prop_name, mat_name, label in _LANDCOVER_COLOR_ROWS:
             row = lc_box.row(align=True)

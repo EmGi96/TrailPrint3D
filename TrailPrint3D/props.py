@@ -1583,7 +1583,7 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
         name=_("Greenspace"),
         default=False,
         description=_tip(
-            "Shrubland and grassland keep their greenspace color; disable to fall back to the base color"
+            "Shrubland, grassland and herbaceous wetland keep their greenspace color; disable to fall back to the base color"
         ),
     )  # type: ignore
     col_lcFarmlandActive: BoolProperty(
@@ -1618,7 +1618,7 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
         name=_("Water"),
         default=True,
         description=_tip(
-            "Permanent water bodies and herbaceous wetland keep their water color; disable to fall back to the base color"
+            "Permanent water bodies keep their water color; disable to fall back to the base color"
         ),
     )  # type: ignore
     el_bActive: BoolProperty(

@@ -557,6 +557,12 @@ var WORLDCOVER_MIN_AREA_FIELD = {
     preview: 'https://trailprint3d.com/images/howto/ESA_MinFeatureSize.webp'
 };
 
+var WORLDCOVER_MIN_ISLAND_FIELD = {
+    key: 'elOMinIslandArea', source: 'ADVANCED_SETTINGS_STATE', endpoint: 'update_advanced_setting',
+    label: 'Min Island Area (in mm²)', type: 'number', step: 0.5, min: 0,
+    title: 'Islands smaller than this on the print get the color of the sea'
+};
+
 var COMPOSITE_ELEMENT_ORDER = ['water', 'roads'];
 var COMPOSITE_ELEMENTS = {
     water: {
@@ -2618,7 +2624,10 @@ function tp3dBuildElementsTab() {
     if (typeof ELEMENT_SOURCE !== 'undefined') {
         sourceSection.grid.appendChild(tp3dBuildElementSourceSwitch());
     }
-    if (tp3dIsWorldCover()) sourceSection.grid.appendChild(tp3dBuildFieldRow(WORLDCOVER_MIN_AREA_FIELD));
+    if (tp3dIsWorldCover()) {
+        sourceSection.grid.appendChild(tp3dBuildFieldRow(WORLDCOVER_MIN_AREA_FIELD));
+        sourceSection.grid.appendChild(tp3dBuildFieldRow(WORLDCOVER_MIN_ISLAND_FIELD));
+    }
     sourceSection.grid.appendChild(tp3dBuildOsmSmoothingToggle());
     wrap.appendChild(sourceSection.card);
 
