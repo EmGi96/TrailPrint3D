@@ -11,6 +11,15 @@ from bpy.app.translations import pgettext_iface as _
 # Snap Trail to Terrain (overwritePathElevation) says.
 OWN_ELEVATION_KEY = "tp3d_own_elevation"
 
+# Custom property set on every trail curve: the position of its file among the
+# imported ones (0 = first). It picks the trail's color, see trail_material_name.
+TRAIL_INDEX_KEY = "tp3d_trail_index"
+
+
+def trail_material_name(index):
+    """The 1st, 3rd, ... imported trail is TRAIL, the 2nd, 4th, ... YELLOW."""
+    return "YELLOW" if index % 2 else "TRAIL"
+
 
 def is_igc_path(path):
     """True when PATH is an IGC flight log (by extension)."""
@@ -234,11 +243,14 @@ def compute_gpx_details(filepath):
     run. See TP3D_OT_pick_gpx_file.
     Also returns the embedded trail name if available.
     """
+    from .geo import unbroken_segments  # deferred to avoid circular import at load time
+
     try:
         segments = read_gpx(filepath)
     except (RuntimeError, OSError):
         return None
 
+    segments = unbroken_segments(segments)
     lats = [pt[0] for seg in segments for pt in seg]
     lons = [pt[1] for seg in segments for pt in seg]
     if not lats or not lons:

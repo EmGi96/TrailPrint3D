@@ -4,6 +4,7 @@
 # Leaflet.js map.  The user draws a rectangle; clicking "Confirm → Blender"
 # POSTs the coordinates to /confirm and writes them to a temp JSON file that
 # the Blender operator polls via a modal timer.
+import hashlib
 import json
 import math
 import os
@@ -2880,6 +2881,10 @@ class _Handler(BaseHTTPRequestHandler):
             }
             raw_name = self.headers.get('X-Filename', default_names[self.path])
             safe = ''.join(c if c.isalnum() or c in '-_.' else '_' for c in raw_name)
+            if self.path == '/upload_gpx':
+                # Two different trails can both be called activity.gpx: the
+                # content's hash keeps the second from replacing the first.
+                safe = f'{hashlib.sha256(body).hexdigest()[:16]}_{safe}'
             out_path = pathlib.Path(tempfile.gettempdir()) / f'trailprint_{safe}'
             try:
                 out_path.write_bytes(body)

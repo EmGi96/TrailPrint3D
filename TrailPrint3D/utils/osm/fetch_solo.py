@@ -12,6 +12,7 @@ from ... import constants as const
 from ... import progress as _progress
 from ..geo import convert_to_blender_coordinates_batch
 from .bbox_snap import snap as snap_bbox
+from .date_line import near_date_line, request_elements
 from .exclusions import filter_excluded
 from . import extras as _extras
 from .fetch_utils import (
@@ -77,6 +78,8 @@ def fetch_osm_data(
             "bbox": [round(south, 7), round(west, 7), round(north, 7), round(east, 7)],
             "kind": kind,
         }
+        if near_date_line(bbox):
+            payload["dateLine"] = 1  # tiles cached before date_line.py lack a side
         data = json.dumps(payload, sort_keys=True).encode("utf-8")
         return hashlib.sha256(data).hexdigest()
 
@@ -105,12 +108,6 @@ def fetch_osm_data(
                 data = filter_excluded(json.load(f))
                 return (data, True) if return_cache_status else data
 
-    south, west, north, east = bbox
-    # Clamp to valid geographic ranges — guards against antimeridian padding overflow
-    west = max(-180.0, min(180.0, west))
-    east = max(-180.0, min(180.0, east))
-    south = max(-90.0, min(90.0, south))
-    north = max(-90.0, min(90.0, north))
     overpass_url = OVERPASS_URL
 
     # --------------------------------------------------
@@ -309,18 +306,20 @@ def fetch_osm_data(
     builder = OSM_QUERY_BUILDERS.get(kind)
     if builder is None:
         raise ValueError(_("Unknown OSM kind: {kind}").format(kind=kind))
-    query = builder(
-        south,
-        west,
-        north,
-        east,
-        mapsize=mapsize,
-        tier_active=road_tiers,
-        exclude_alleys=exclude_alleys,
-        ponds=water_ponds,
-        small_rivers=water_small_rivers,
-        big_rivers=water_big_rivers,
-    )
+
+    def _build_query(south, west, north, east):
+        return builder(
+            south,
+            west,
+            north,
+            east,
+            mapsize=mapsize,
+            tier_active=road_tiers,
+            exclude_alleys=exclude_alleys,
+            ponds=water_ponds,
+            small_rivers=water_small_rivers,
+            big_rivers=water_big_rivers,
+        )
 
     # --------------------------------------------------
     # Request with retries
@@ -336,19 +335,23 @@ def fetch_osm_data(
     else:
         _log = None
 
-    print(
-        f"[fetch_osm_data] {kind}: {query.splitlines()[1].strip() if len(query.splitlines()) > 1 else query[:80]}"
-    )
-    data = _overpass_request(
-        query,
-        overpass_url,
-        method="POST",
-        # Above the query's own [timeout:60], which doesn't include the wait
-        # for a free slot on a busy server.
-        timeout=90,
-        max_retries=apiRetries,
-        log_callback=_log,
-    )
+    def _request(*part):
+        query = _build_query(*part)
+        print(
+            f"[fetch_osm_data] {kind}: {query.splitlines()[1].strip() if len(query.splitlines()) > 1 else query[:80]}"
+        )
+        return _overpass_request(
+            query,
+            overpass_url,
+            method="POST",
+            # Above the query's own [timeout:60], which doesn't include the wait
+            # for a free slot on a busy server.
+            timeout=90,
+            max_retries=apiRetries,
+            log_callback=_log,
+        )
+
+    data = request_elements(bbox, _request)
     if data is None:
         reason = failure_reason(_rpt)
         _progress.WarningsOverlay.add_warning(

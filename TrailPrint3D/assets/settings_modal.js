@@ -117,7 +117,7 @@ var SETTINGS_MODAL_TRAIL_FIELDS = [
         { key: 'trailHeight', source: 'SETTINGS_STATE', endpoint: 'update_setting',
           label: 'Trail Height', type: 'number', step: 0.05, min: 0.05, max: 10, decimals: 2,
           title: 'How far the extruded trail rises above the highest terrain point across its width (mm). '
-              + 'With Snap Trail to Terrain off, this is the minimum: where the trail\'s own elevation is higher, it rises to that',
+              + 'With Snap Trail to Terrain off, it is added to the elevation in the GPX file instead; where that is below the terrain, the trail stays this far above the terrain',
           preview: 'https://trailprint3d.com/images/howto/TrailHeight.webp',
           previewCaption: 'How far the extruded trail rises above the terrain (mm).',
           enabledWhen: function() {

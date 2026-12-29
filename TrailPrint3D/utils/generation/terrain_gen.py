@@ -793,7 +793,7 @@ def _rg_build_trail_curves(gen: GenerationContext):
         raise GenerationError(_rpt("Failed to split curveObj"))
 
     # Tag IGC trails so they keep their own elevation (never snapped).
-    from ..io_gpx import mark_trail_source  # deferred to avoid circular import at load time
+    from ..io_gpx import TRAIL_INDEX_KEY, mark_trail_source  # deferred to avoid circular import at load time
 
     if by_file:
         for crv, src in zip(curveObjs, gen.runtime.pathSourcesByFile or []):
@@ -801,6 +801,10 @@ def _rg_build_trail_curves(gen: GenerationContext):
     elif "gpx_file" in flags:
         for crv in curveObjs:
             mark_trail_source(crv, bpy.context.scene.tp3d.file_path)
+
+    # One color per file, whatever becomes of the other trails later.
+    for i, crv in enumerate(curveObjs):
+        crv[TRAIL_INDEX_KEY] = i if by_file else 0
 
     gen.runtime.curveObjs = curveObjs
     print(f"Curve objects created: {len(curveObjs) or 'unknown'}")

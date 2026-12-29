@@ -3028,9 +3028,9 @@ def extruded_trail_strip(
     and follows the terrain along the trail. No groove is cut into TARGET.
 
     FOLLOW_CURVE_Z (default: Snap Trail to Terrain off; always for an IGC
-    trail, see io_gpx.OWN_ELEVATION_KEY): HEIGHT is only the minimum -- where
-    the curve's own elevation (e.g. a flight's GPS altitude) is higher, the
-    top rises to it.
+    trail, see io_gpx.OWN_ELEVATION_KEY): where the curve's own elevation
+    (e.g. a flight's GPS altitude) is above the terrain, the top sits HEIGHT
+    mm above that instead.
 
     EXCLUDE: optional world-space Shapely geometry left out of the ribbon
     (earlier trails, so crossing trails don't overlap).
@@ -3151,7 +3151,7 @@ def extruded_trail_strip(
     z_probe = max(v.co.z for v in sheet.verts) + 10.0
     bvh = BVHTree.FromBMesh(sheet)
     step = max(0.2, half_width)
-    # The curve's own elevation, so the top can rise above terrain + HEIGHT
+    # The curve's own elevation, the base of the top where it's above the terrain
     # (read before CRV is turned into the strip below).
     curve_z = (
         _trail_curve_z_lookup(crv, ox, oy, oz, half_width + step, step * 0.5)
@@ -3162,12 +3162,11 @@ def extruded_trail_strip(
     for line in lines:
         stations, heights = _trail_section_profile(line, half_width, step, bvh, z_probe)
         if curve_z is not None:
-            # Heights are the base the top sits HEIGHT above: lift each to
-            # curve Z - HEIGHT, so the top lands on the curve where it's higher.
+            # Heights are the base the top sits HEIGHT above.
             for i, (x, y) in enumerate(stations):
                 cz = curve_z(x, y) if heights[i] is not None else None
                 if cz is not None:
-                    heights[i] = max(heights[i], cz - height)
+                    heights[i] = max(heights[i], cz)
         heights = _fill_and_smooth(heights, _EXTRUDED_TRAIL_SMOOTH_PASSES)
         if heights is not None:
             profiles.append((stations, heights))

@@ -4227,6 +4227,8 @@ def _generate_trails(
     doesn't use `self` -- shared by TP3D_OT_map_picker and
     TP3D_OT_puzzle_configurator.
     """
+    from .utils.io_gpx import trail_material_name
+
     props = context.scene.tp3d
     n_trails = len(gpx_paths)
     overlay.update(
@@ -4235,13 +4237,12 @@ def _generate_trails(
     initial_gpx = props.file_path
     props.file_path = gpx_paths[0]
 
-    materials = ["TRAIL", "YELLOW"]
     trails = []
     for i, paths in enumerate(gpx_paths):
         trail_pct = progress_start + (i / n_trails) * (progress_end - progress_start)
         overlay.update(trail_pct, "Generating trails…", f"Trail {i + 1}/{n_trails}…")
         bpy.context.scene.tp3d.file_path = paths
-        trail_obj = utils.generateJustTrail(material=materials[i % 2], raycast=raycast)
+        trail_obj = utils.generateJustTrail(material=trail_material_name(i), raycast=raycast)
         if trail_obj is not None:
             trails.append(trail_obj)
         overlay.add_completed_step(f"Trail {i + 1}/{n_trails} — done")

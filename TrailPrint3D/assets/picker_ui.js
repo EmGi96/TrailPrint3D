@@ -27,10 +27,17 @@ function tp3dAlert(message, title) {
 // records (BHHMMSS DDMMmmmN DDDMMmmmE ...) become one <trkseg>, matching
 // utils/io_gpx.read_igc. Text that is neither yields a document containing
 // <parsererror>, the same failure check callers already use for bad GPX.
+// Routes (planned tours, <rte>) become a <trkseg> too, as in read_gpx, and a
+// trail across the 180 degree meridian gets unbroken longitudes. Throws for a
+// file without a track or route.
 function tp3dParseTrailDoc(text) {
     text = String(text || '');
     if (text.replace(/^﻿/, '').trim().charAt(0) === '<') {
-        return new DOMParser().parseFromString(text, 'text/xml');
+        var doc = new DOMParser().parseFromString(text, 'text/xml');
+        if (doc.getElementsByTagName('parsererror').length) return doc;
+        tp3dRoutesToSegments(doc);
+        tp3dUnbreakTrail(doc);
+        return doc;
     }
     var trkpts = [];
     text.split(/\r?\n/).forEach(function(line) {
@@ -45,7 +52,104 @@ function tp3dParseTrailDoc(text) {
     var xml = trkpts.length
         ? '<gpx><trk><trkseg>' + trkpts.join('') + '</trkseg></trk></gpx>'
         : '<gpx><parsererror/></gpx>';
-    return new DOMParser().parseFromString(xml, 'text/xml');
+    var igc = new DOMParser().parseFromString(xml, 'text/xml');
+    tp3dUnbreakTrail(igc);
+    return igc;
+}
+
+function tp3dRoutesToSegments(doc) {
+    Array.from(doc.getElementsByTagName('rte')).forEach(function(rte) {
+        var seg = doc.createElementNS(rte.namespaceURI, 'trkseg');
+        Array.from(rte.getElementsByTagName('rtept')).forEach(function(p) {
+            var pt = doc.createElementNS(rte.namespaceURI, 'trkpt');
+            pt.setAttribute('lat', p.getAttribute('lat'));
+            pt.setAttribute('lon', p.getAttribute('lon'));
+            seg.appendChild(pt);
+        });
+        doc.documentElement.appendChild(seg);
+    });
+    var usable = function(p) {
+        return isFinite(parseFloat(p.getAttribute('lat'))) && isFinite(parseFloat(p.getAttribute('lon')));
+    };
+    if (!Array.from(doc.getElementsByTagName('trkseg')).some(function(seg) {
+        return Array.from(seg.getElementsByTagName('trkpt')).filter(usable).length > 1;
+    })) {
+        // Callers show it as "Error importing GPX: ...".
+        throw new Error('This file has no track or route in it. Export it again as a GPX track.');
+    }
+}
+
+// Longitudes on both sides of the 180 degree meridian (Fiji, Chukotka): the
+// value below which each belongs 360 degrees further east, so the shape is in
+// one piece instead of around the whole world. null when they are fine as they
+// are. Mirrors utils/geo.unbroken_lon_cut.
+function tp3dUnbrokenLonCut(lons) {
+    var sorted = lons.filter(isFinite).sort(function(a, b) { return a - b; });
+    if (!sorted.length || sorted[sorted.length - 1] - sorted[0] <= 180) return null;
+    var gap = 0, cut = null;
+    for (var i = 1; i < sorted.length; i++) {
+        if (sorted[i] - sorted[i - 1] >= gap) { gap = sorted[i] - sorted[i - 1]; cut = sorted[i]; }
+    }
+    return gap >= 160 ? cut : null;
+}
+
+function tp3dUnbreakTrail(doc) {
+    var points = Array.from(doc.getElementsByTagName('trkpt'));
+    var lonOf = function(p) { return parseFloat(p.getAttribute('lon')); };
+    var cut = tp3dUnbrokenLonCut(points.map(lonOf));
+    if (cut === null) return;
+    points.forEach(function(p) {
+        if (lonOf(p) < cut) p.setAttribute('lon', String(lonOf(p) + 360));
+    });
+}
+
+// The same for a parsed GeoJSON file: *json* itself when there is nothing to
+// join, else a copy with unbroken longitudes (io_geojson does its own).
+function tp3dUnbrokenGeojson(json) {
+    var lons = [];
+    function walk(v, on) {
+        if (!Array.isArray(v)) return v;
+        return typeof v[0] === 'number' ? on(v) : v.map(function(x) { return walk(x, on); });
+    }
+    function each(v, on) {
+        if (Array.isArray(v)) return v.map(function(x) { return each(x, on); });
+        if (!v || typeof v !== 'object') return v;
+        var out = {};
+        Object.keys(v).forEach(function(k) {
+            out[k] = k === 'properties' ? v[k] : k === 'coordinates' ? walk(v[k], on) : each(v[k], on);
+        });
+        return out;
+    }
+    each(json, function(p) { lons.push(p[0]); return p; });
+    var cut = tp3dUnbrokenLonCut(lons);
+    if (cut === null) return json;
+    return each(json, function(p) { return p[0] < cut ? [p[0] + 360].concat(p.slice(1)) : p; });
+}
+
+// Files picked together are read and stored one after the other, so the list,
+// the colors on the map and the model (1st, 3rd ... / 2nd, 4th ...) all keep
+// their order. The page's reader.onload sets tp3dTrailStored to a promise that
+// is done once the file is in the list.
+var tp3dTrailStored = null, tp3dTrailQueue = Promise.resolve();
+function tp3dReadTrail(reader, file) {
+    tp3dTrailQueue = tp3dTrailQueue.then(function() {
+        return new Promise(function(done) {
+            tp3dTrailStored = null;
+            reader.onloadend = function() { Promise.resolve(tp3dTrailStored).then(done, done); };
+            reader.readAsText(file);
+        });
+    });
+}
+
+// The name in the trail list for the file just stored at *path*: another file
+// of the same name makes it "name (2).gpx", the same file again keeps its name.
+function tp3dTrailName(name, path, names, paths) {
+    var dot = name.lastIndexOf('.');
+    if (dot < 1) dot = name.length;
+    for (var n = 1; ; n++) {
+        var candidate = n === 1 ? name : name.slice(0, dot) + ' (' + n + ')' + name.slice(dot);
+        if (!names.some(function(other, i) { return other === candidate && paths[i] !== path; })) return candidate;
+    }
 }
 
 // Two-choice dialog. Resolves true for the yes button, false for the no

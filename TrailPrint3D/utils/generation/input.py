@@ -280,7 +280,12 @@ def _rg_load_coordinates(gen: GenerationContext):
 
     Returns (coordinates, separate_paths, coordinates2) or None on error.
     """
-    from ..geo import move_coordinates  # deferred to avoid circular import at load time
+    from ..geo import (  # deferred to avoid circular import at load time
+        move_coordinates,
+        segments_near_lon,
+        unbroken_lon_cut,
+        unbroken_segments,
+    )
     from ..io_gpx import (  # deferred to avoid circular import at load time
         read_gpx_directory,
         read_gpx_file,
@@ -319,7 +324,7 @@ def _rg_load_coordinates(gen: GenerationContext):
     separate_sources_by_file = []  # each group's file path, same order
     try:
         if "gpx_file" in gen.settings.flags and "trail_map" not in gen.settings.flags:
-            separate_paths = read_gpx_file()
+            separate_paths = unbroken_segments(read_gpx_file())
         if "gpx_chain" in gen.settings.flags:
             separate_paths_by_file = read_gpx_directory(
                 gen.settings.gpx_chain_path, sources=separate_sources_by_file
@@ -327,6 +332,19 @@ def _rg_load_coordinates(gen: GenerationContext):
             separate_paths = [
                 seg for file_segs in separate_paths_by_file for seg in file_segs
             ]
+            # Trails on both sides of the 180 degree meridian: one cut for all.
+            cut = unbroken_lon_cut([p[1] for seg in separate_paths for p in seg])
+            if cut is not None:
+                separate_paths_by_file = [
+                    [
+                        [(p[0], p[1] + 360.0, *p[2:]) if p[1] < cut else p for p in seg]
+                        for seg in file_segs
+                    ]
+                    for file_segs in separate_paths_by_file
+                ]
+                separate_paths = [
+                    seg for file_segs in separate_paths_by_file for seg in file_segs
+                ]
         if "jmap" in gen.settings.flags:
             nlat, nlon = move_coordinates(gen.jmap.jMapLat, gen.jmap.jMapLon, gen.jmap.jMapRadius, "e")
             separate_paths.append([(nlat, nlon, 0, 0)])
@@ -337,7 +355,7 @@ def _rg_load_coordinates(gen: GenerationContext):
             nlat, nlon = move_coordinates(gen.jmap.jMapLat, gen.jmap.jMapLon, gen.jmap.jMapRadius, "n")
             separate_paths.append([(nlat, nlon, 0, 0)])
             if "trail_map" in gen.settings.flags:
-                tempcoordinates = read_gpx_file()
+                tempcoordinates = segments_near_lon(read_gpx_file(), gen.jmap.jMapLon)
                 coordinates2 = [item for sublist in tempcoordinates for item in sublist]
         if "jmap_bbox" in gen.settings.flags:
             separate_paths.append([(gen.jmap.jMapLat1, gen.jmap.jMapLon1, 0, 0)])

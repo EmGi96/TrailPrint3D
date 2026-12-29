@@ -900,7 +900,7 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
         max=10.0,
         description=_tip(
             "How far the extruded trail rises above the highest terrain point across its width (mm). "
-            "With Snap Trail to Terrain off, this is the minimum: where the trail's own elevation is higher, it rises to that"
+            "With Snap Trail to Terrain off, it is added to the elevation in the GPX file instead; where that is below the terrain, the trail stays this far above the terrain"
         ),
     )  # type: ignore
     shapeRotation: IntProperty(
