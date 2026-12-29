@@ -29,7 +29,6 @@ def _rg_validate_inputs(flags, gen_type: int = 0, locked_scale: float | None = N
     from bpy.types import Scene
 
     from ...props import (  # deferred to avoid circular import at load time
-        any_road_active,
         extruded_trail_active,
         single_extruder_active,
         texture_trail_active,
