@@ -56,13 +56,6 @@ ALLEY_SERVICE_TYPES: frozenset[str] = frozenset(
 )
 
 
-def roads_cut_into_map(element_mode) -> bool:
-    """Whether roads are built full depth and cut out of the map (Single
-    Extruder: a separate piece seated in a slot). Paint and Multi Extruder
-    roads sit on the terrain instead, with no cutout in the map."""
-    return element_mode not in ("PAINT", "MULTI_EXTRUDER")
-
-
 # ---------------------------------------------------------------------------
 # Config dataclass
 # ---------------------------------------------------------------------------

@@ -14,6 +14,7 @@ import os
 import bpy  # type: ignore
 
 from .. import constants as const
+from . import own_modes as _own_modes
 from .min_area import keep_old_areas
 from .plate_settings import keep_old_border
 from .osm import extras as _extras
@@ -738,15 +739,8 @@ _ADVANCED_SETTINGS_FIELDS = [
         "type": float,
         "group": "Roads",
     },
-    {
-        "key": "texIncludeRoads",
-        "attr": "tex_include_roads",
-        "type": bool,
-        "group": "Roads",
-    },
     {"key": "elXSkiActive", "attr": "el_xSkiActive", "type": bool, "group": "Extras"},
     {"key": "elXSkiDifficulty", "attr": "el_xSkiDifficulty", "type": bool, "group": "Extras"},
-    {"key": "elXSingleExtruder", "attr": "el_xSingleExtruder", "type": bool, "group": "Extras"},
     {"key": "elXSkiAreaActive", "attr": "el_xSkiAreaActive", "type": bool, "group": "Extras"},
     {"key": "elXPlazaActive", "attr": "el_xPlazaActive", "type": bool, "group": "Extras"},
     {"key": "elXBeachActive", "attr": "el_xBeachActive", "type": bool, "group": "Extras"},
@@ -755,16 +749,26 @@ _ADVANCED_SETTINGS_FIELDS = [
     {"key": "elXSportsActive", "attr": "el_xSportsActive", "type": bool, "group": "Extras"},
     {"key": "elXCityWallActive", "attr": "el_xCityWallActive", "type": bool, "group": "Extras"},
     {"key": "elXCustomActive", "attr": "el_xCustomActive", "type": bool, "group": "Extras"},
-    {"key": "elXLineWidth", "attr": "el_xLineWidth", "type": float, "group": "Extras"},
     {"key": "elXWallMultiplier", "attr": "el_xWallMultiplier", "type": float, "group": "Extras"},
-    {"key": "elXLineHeight", "attr": "el_xLineHeight", "type": float, "group": "Extras"},
     {"key": "elXArea", "attr": "el_xArea", "type": float, "group": "Extras"},
     {"key": "elTActive", "attr": "el_tActive", "type": bool, "group": "Forest"},
     # In this order: editing the first clears the second.
     {"key": "elMinArea", "attr": "el_minArea", "type": float, "group": "Elements"},
     {"key": "elMinAreaOwn", "attr": "el_minAreaOwn", "type": bool, "group": "Elements"},
+    # The elements' own print modes and sizes: same names on both sides.
+    *(
+        {"key": attr, "attr": attr, "type": type(default), "group": "Elements"}
+        for attr, default in _own_modes.DEFAULTS.items()
+    ),
 ]
 _ADVANCED_SETTINGS_BY_KEY = {f["key"]: f for f in _ADVANCED_SETTINGS_FIELDS}
+# Only in settings from before those (own_modes.upgrade): still read, never saved.
+_OLD_ADVANCED_FIELDS = {
+    "texIncludeRoads": {"attr": "tex_include_roads", "type": bool},
+    "elXSingleExtruder": {"attr": "el_xSingleExtruder", "type": bool},
+    "elXLineWidth": {"attr": "el_xLineWidth", "type": float},
+    "elXLineHeight": {"attr": "el_xLineHeight", "type": float},
+}
 _ATTR_TO_ADVANCED_KEY = {
     f["attr"]: f["key"] for f in _ADVANCED_SETTINGS_FIELDS if "attr" in f
 }
@@ -876,7 +880,10 @@ def apply_advanced_setting_update(tp3d, key, value):
     if key == OLD_AREAS_KEY:
         keep_old_areas(tp3d, always=True)
         return
-    field = _ADVANCED_SETTINGS_BY_KEY.get(key)
+    if key == OLD_PRINT_MODES_KEY:
+        _own_modes.upgrade(tp3d)
+        return
+    field = _ADVANCED_SETTINGS_BY_KEY.get(key) or _OLD_ADVANCED_FIELDS.get(key)
     if not field:
         return
     _write_advanced_field(tp3d, field, value)
@@ -891,6 +898,8 @@ def apply_advanced_setting_update(tp3d, key, value):
 CUSTOM_OSM_STATE_KEY = "_customOsm"
 # Sent last by history_panel.js for an entry from before the shared Smallest area.
 OLD_AREAS_KEY = "_oldAreas"
+# The same for one from before the elements' own print modes.
+OLD_PRINT_MODES_KEY = "_oldPrintModes"
 _CUSTOM_OSM_DEFAULTS = {
     "enabled": True,
     "name": "",
@@ -898,6 +907,7 @@ _CUSTOM_OSM_DEFAULTS = {
     "tags": "",
     "width": 0.6,
     "area": 1.0,
+    **_own_modes.CUSTOM_DEFAULTS,
 }
 _CUSTOM_OSM_CASTS = {
     "enabled": bool,
@@ -906,6 +916,10 @@ _CUSTOM_OSM_CASTS = {
     "tags": lambda v: str(v)[:2000],
     "width": float,
     "area": float,
+    "mode": lambda v: v if v in _own_modes.CUSTOM_MODES else _own_modes.SHARED,
+    "gap": float,
+    "thick": float,
+    "height": float,
 }
 
 
@@ -926,6 +940,10 @@ def _read_custom_slot(tp3d, index):
         "tags": item.tags,
         "width": float(item.width),
         "area": float(item.area),
+        "mode": item.mode,
+        "gap": float(item.gap),
+        "thick": float(item.thick),
+        "height": float(item.height),
         "color": color_styles.srgb_to_hex(
             color_styles.color_to_srgb(getattr(tp3d, _custom_color_attr(index)))
         ),
@@ -1089,7 +1107,7 @@ def apply_generator_settings_snapshot(tp3d, data):
         assign("outerBorderSize", data["settings"]["outerBorderSize"], int)
         keep_old_border(tp3d)
     for key, value in data.get("advanced", {}).items():
-        field = _ADVANCED_SETTINGS_BY_KEY.get(key)
+        field = _ADVANCED_SETTINGS_BY_KEY.get(key) or _OLD_ADVANCED_FIELDS.get(key)
         if field:
             _write_advanced_field(tp3d, field, value)
     for attr, value in data.get("elements", {}).items():
@@ -1102,6 +1120,8 @@ def apply_generator_settings_snapshot(tp3d, data):
         apply_custom_osm_update(tp3d, data["customOsm"])
     if data.get("advanced") and "elMinArea" not in data["advanced"]:
         keep_old_areas(tp3d)
+    if data.get("advanced") and "ownRoadsMode" not in data["advanced"]:
+        _own_modes.upgrade(tp3d)
     if data.get("colorStyle"):
         assign("color_style", data["colorStyle"])
     if data.get("colors"):

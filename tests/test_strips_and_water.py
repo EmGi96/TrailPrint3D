@@ -140,7 +140,7 @@ def _generate(mode, features, insert=0.0, thickness=5.0, lines=(), **settings):
     tp3d.api = "MAPTERHORN"
     for attr in ("col_fActive", "col_wMinorActive", "col_cActive", "col_scrActive", "col_grActive",
                  "col_faActive", "col_glActive", "el_oActive", "el_sRailwayActive",
-                 "el_xSingleExtruder", *extras.SUB_FLAGS):
+                 *extras.SUB_FLAGS):
         setattr(tp3d, attr, False)
     tp3d.show_water = tp3d.col_wBodiesActive = tp3d.col_wMajorActive = True
     tp3d.el_minArea, tp3d.col_wFlattenTop = 0, False
@@ -363,7 +363,7 @@ def test_trail_without_a_road_sinks_with_the_water():
 
 def test_separate_lines_on_a_painted_map_keep_their_height():
     wall = ({"barrier": "city_wall"}, [(-45, 20), (45, 20)], False)
-    options = {"lines": ("el_xCityWallActive",), "el_xWallMultiplier": 60.0, "el_xSingleExtruder": True}
+    options = {"lines": ("el_xCityWallActive",), "el_xWallMultiplier": 60.0, "ownWallMode": "SINGLECOLORMODE_REMESH"}
     flat = _generate("PAINT", [_RIVER, wall], **options)
     tops = [_top(flat, "CITYWALL", x, 20) for x in (-20, 0, 20)]
     sunk = _generate("PAINT", [_RIVER, wall], insert=2.0, **options)

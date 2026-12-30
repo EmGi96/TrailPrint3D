@@ -195,8 +195,8 @@ class ExtraKind:
     # Composite whose master checkbox gates this kind: the Extras group, or
     # Roads for railways (a Roads sub-category with its own color + width).
     master: str = "show_extras"
-    width_attr: str = "el_xLineWidth"  # Line Width (mm) setting for its ribbons
-    height_attr: str = "el_xLineHeight"  # Line Height (mm) of its strips
+    width_attr: str = "ownSkiWidth"  # width (mm) setting for its ribbons
+    height_attr: str = "ownSkiHeight"  # height (mm) of its strips
     requires: str = ""  # a second flag the kind also needs (Color by Difficulty)
     custom_slot: int = -1  # >= 0: a user-defined slot (filters/match/line live in _custom_defs)
 
@@ -272,6 +272,8 @@ EXTRA_KINDS = (
         True,
         ('way["aeroway"="runway"]',),
         lambda t, e: t.get("aeroway") == "runway",
+        width_attr="ownRunwayWidth",
+        height_attr="ownRunwayHeight",
     ),
     ExtraKind(
         "CITYWALL",
@@ -285,6 +287,7 @@ EXTRA_KINDS = (
         lambda t, e: (
             t.get("barrier") in _CITYWALL_BARRIERS or t.get("historic") in _CITYWALL_HISTORIC
         ),
+        height_attr="ownWallHeight",  # their width comes from their tags
     ),
     ExtraKind(
         "RAILWAY",
@@ -418,6 +421,7 @@ class CustomDef:
     width: float
     area: float
     signature: str
+    height: float = 0.2  # a Line slot's strips
 
 
 # kind -> CustomDef for every custom slot currently in use. Written on the
@@ -451,6 +455,7 @@ def _sync_custom(tp3d, kind):
                 width=slot.width,
                 area=slot.area,
                 signature=_custom.signature(parsed.rules, slot.geometry),
+                height=slot.height,
             )
     if _custom_defs.get(kind) != definition:
         defs = dict(_custom_defs)
@@ -552,50 +557,19 @@ def railways_widened(tp3d, scale_hor):
     return road_half_width(tp3d, scale_hor or 0.0)[1]
 
 
-# The Extras card's own "Single Extruder Mode" (like the trail's): its
-# LINES -- ski slopes, lifts, runways, city walls, custom lines -- become
-# separate pieces seated in a cutout, whatever the map's Element Mode. Its
-# areas keep the map's mode; railways sit in the Roads card and keep it too.
-SINGLE_EXTRUDER_FLAG = "el_xSingleExtruder"
-SINGLE_EXTRUDER_MODE = "SINGLECOLORMODE_REMESH"
 # Set on a map whose roads or railways are level with the ground, in a cutout.
 FLUSH_ROADS_PROP = "roadsFlush"
-# Set on a map that got Extras lines as separate pieces through
-# SINGLE_EXTRUDER_FLAG (its own mode being Paint / Multi Extruder).
+# Set on a map whose own mode is not Single Extruder, but which got roads or
+# lines as separate pieces.
 SEPARATE_LINES_PROP = "extrasSeparateLines"
-
-
-def single_extruder(tp3d, kind, mode=None):
-    """Whether *kind*'s line strip (an extras kind, "<kind>_lines" too) is
-    built as a separate piece because of the Extras card's Single Extruder
-    Mode -- only in Paint and Multi Extruder Mode: in Single Extruder Mode
-    every strip already is. Only asked for line strips: the areas always
-    keep the map's mode. *mode*: the map's Element Mode (default: the
-    scene's)."""
-    if not getattr(tp3d, SINGLE_EXTRUDER_FLAG, False):
-        return False
-    mode = mode or getattr(tp3d, "elementMode", "")
-    if mode not in ("PAINT", "MULTI_EXTRUDER"):
-        return False
-    kind = str(kind).upper()
-    if kind.endswith("_LINES"):
-        kind = kind[: -len("_LINES")]
-    extra = EXTRAS_BY_KIND.get(kind)
-    return extra is not None and extra.master == MASTER_FLAG
-
-
-def line_mode(tp3d, kind, mode=None):
-    """The Element Mode *kind*'s line strip is built in: the map's, or
-    Single Extruder for the Extras card's lines while its Single Extruder
-    Mode is on."""
-    mode = mode or getattr(tp3d, "elementMode", "")
-    return SINGLE_EXTRUDER_MODE if single_extruder(tp3d, kind, mode) else mode
 
 
 def line_height(tp3d, kind):
     """The height (mm) a kind's line strips stand above the terrain --
-    their own setting, not the road Height (railways use that). Custom Line
-    slots use Line Height."""
+    their own setting, not the road Height (railways use that)."""
+    definition = _custom_defs.get(kind)
+    if definition is not None:
+        return definition.height
     height = float(getattr(tp3d, EXTRAS_BY_KIND[kind].height_attr))
     return max(0.2, height) if kind == "RAILWAY" else height
 

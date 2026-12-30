@@ -182,6 +182,7 @@ def test_corner_ocean_does_not_abort_trail_and_roads():
         "water": water,
         "roads": roads,
         "_terrain_tris_cache": tris,
+        "_roads_full_depth": True,
         "roads_bottom_z": compute_full_depth_bottom_z(tris, road_poly, 0.4),
     }
     trail = _add_trail(gen)

@@ -19,7 +19,7 @@ from .props import (
     ensure_road_types,
     estimate_map_km,
 )
-from .utils import color_styles, get_effective_cl_values, get_map_z_extent
+from .utils import color_styles, get_effective_cl_values, get_map_z_extent, own_modes
 from .utils.osm import extras as _osm_extras
 from .utils.terrain import water_insert_margin
 from .utils.generation_snapshot import (
@@ -555,7 +555,7 @@ def _draw_trail_box(layout, props):
     # An IGC trail is always extruded (props.igc_trail_generation).
     height_row.enabled = props.trailStyle == "EXTRUDED" or is_igc_path(props.file_path)
     height_row.prop(props, "trailHeight")
-    _elem_scm = props.elementMode == "SINGLECOLORMODE_REMESH"
+    _elem_scm = own_modes.forces_separate_trail(props)
     scm_row = col.row(align=True)
     scm_row.enabled = not _elem_scm
     scm_row.prop(
@@ -622,10 +622,44 @@ def _draw_element_box(layout, props):
         semSetting.enabled = _elem_scm
         semSetting.prop(props, "toleranceElements", text=_("Tolerance"))
         box.prop(props, "el_minArea")
-        if _elem_scm or props.singleColorMode or props.el_xSingleExtruder:
+        if _elem_scm or props.singleColorMode or own_modes.any_single_extruder(props):
             box.prop(props, "el_keepEdge")
         if props.elementMode == "MULTI_EXTRUDER":
             box.prop(props, "elementShellThickness")
+        _own_modes_box(box, props)
+
+    # The elements that are on, each with the print mode of all or its own.
+    def _own_modes_box(box, props):
+        sub = box.box()
+        row = sub.row(align=True)
+        row.prop(
+            props,
+            "own_modes_expanded",
+            text="",
+            emboss=False,
+            icon="TRIA_DOWN" if props.own_modes_expanded else "TRIA_RIGHT",
+        )
+        row.label(text=_("Print Mode per Element"))
+        if not props.own_modes_expanded:
+            return
+        col = sub.column(align=True)
+        for element in own_modes.OWN_ELEMENTS:
+            if not own_modes.element_on(props, element.name):
+                continue
+            split = col.split(factor=0.4, align=True)
+            split.label(text=_(own_modes.element_label(props, element)))
+            split.prop(props, element.mode_attr, text="")
+            if element.is_area:
+                _own_fit_row(col, props, element.kinds[0], props, element.gap_attr, element.thickness_attr)
+
+    # The gap or thickness that comes with an own print mode.
+    def _own_fit_row(layout, props, kind, owner, gap_attr, thickness_attr):
+        if not own_modes.has_own_fit(props, kind):
+            return
+        mode = own_modes.element_mode(props, kind)
+        attr = {own_modes.SINGLE: gap_attr, own_modes.MULTI: thickness_attr}.get(mode)
+        if attr:
+            layout.prop(owner, attr)
 
     def _draw_osm_elements(box, props):
         def _draw_water_category(box, props):
@@ -776,6 +810,11 @@ def _draw_element_box(layout, props):
                         )
                 # An Area slot's open ways become lines too, so both use Width.
                 body.prop(slot, "width")
+                if slot.geometry == "LINE":
+                    body.prop(slot, "height")
+                body.prop(slot, "mode")
+                if slot.geometry != "LINE":
+                    _own_fit_row(body, props, f"CUSTOM{i + 1}", slot, "gap", "thick")
             add = col.row()
             add.enabled = count < 5
             add.operator("tp3d.custom_osm_add", icon="ADD")
@@ -809,25 +848,15 @@ def _draw_element_box(layout, props):
                         _osm_extras.DIFFICULTY_FLAG,
                         icon="CHECKBOX_HLT" if props.el_xSkiDifficulty else "CHECKBOX_DEHLT",
                     )
-            row = sub.row(align=True)
-            row.prop(props, "el_xLineWidth")
-            row.prop(props, "el_xLineHeight")
-            if props.el_xCityWallActive:
-                sub.row(align=True).prop(props, "el_xWallMultiplier")
-            # Like the trail's: separate pieces in any Element Mode; locked
-            # on in Single Extruder Mode, where every element already is one.
-            _elem_scm = props.elementMode == "SINGLECOLORMODE_REMESH"
-            sem_row = sub.row(align=True)
-            sem_row.enabled = not _elem_scm
-            sem_row.prop(
-                props,
-                "el_xSingleExtruder",
-                icon="CHECKBOX_HLT"
-                if props.el_xSingleExtruder or _elem_scm
-                else "CHECKBOX_DEHLT",
-            )
-            if _elem_scm:
-                sem_row.label(text=_("SEM Enabled"), icon="LOCKED")
+            for flag, attrs in (
+                ("el_xSkiActive", ("ownSkiWidth", "ownSkiHeight")),
+                ("el_xRunwayActive", ("ownRunwayWidth", "ownRunwayHeight")),
+                ("el_xCityWallActive", ("el_xWallMultiplier", "ownWallHeight")),
+            ):
+                if getattr(props, flag):
+                    row = sub.row(align=True)
+                    for attr in attrs:
+                        row.prop(props, attr)
             if props.el_xCustomActive:
                 _draw_custom_osm(sub, props)
             if _osm_extras.any_active(props):
@@ -857,11 +886,6 @@ def _draw_element_box(layout, props):
                 const.BUILDINGS_MAXSIZE,
             )
             if props.el_bActive:
-                if props.elementMode == "SINGLECOLORMODE_REMESH":
-                    bsub.label(
-                        text=_("Not compatible with Single Extruder Mode"),
-                        icon="ERROR",
-                    )
                 bsub.prop(props, "el_bHeightMultiplier")
                 bsub.prop(props, "el_bMinPrintMM")
 
@@ -898,12 +922,8 @@ def _draw_element_box(layout, props):
                 row.prop(props, "el_sMultiplier")
                 row.prop(props, "el_sHeight")
                 sub.prop(props, "el_sFlush")
-                # Only Single Extruder roads are cut into the map; Paint and
-                # Multi Extruder roads sit on it. The Extras' Single Extruder
-                # lines are cut in with the same tolerance and depth.
-                if props.elementMode not in ("PAINT", "MULTI_EXTRUDER") or (
-                    props.el_xSingleExtruder and props.show_extras
-                ):
+                # Only separate roads and lines are cut into the map.
+                if own_modes.any_single_extruder(props):
                     row2 = sub.row(align=True)
                     row2.prop(props, "el_sCutTolerance")
                     row2.prop(props, "el_sCutDepth")
@@ -1013,7 +1033,6 @@ def _draw_element_box(layout, props):
 
 
 def _draw_appearance_box(layout, props):
-    _elem_scm = props.elementMode == "SINGLECOLORMODE_REMESH"
     box = _create_box_with_header(
         layout,
         props,
@@ -1044,23 +1063,11 @@ def _draw_appearance_box(layout, props):
             tex_row.prop(props, "tex_use_texture")
         trail_tex_row = box.row()
         trail_tex_row.enabled = (
-            not _elem_scm and not props.singleColorMode and props.tex_use_texture
+            not props.singleColorMode and props.tex_use_texture
         )
         trail_tex_row.prop(
             props,
             "tex_include_trail",
-        )
-        road_tex_row = box.row()
-        # Roads only exist with Map Elements on. Unlike the trail row, a Single
-        # Extruder trail doesn't block this -- painted roads don't touch the cutout.
-        road_tex_row.enabled = (
-            not _elem_scm
-            and props.tex_use_texture
-            and props.elementChoice
-        )
-        road_tex_row.prop(
-            props,
-            "tex_include_roads",
         )
     _draw_color_settings(box, props)
 

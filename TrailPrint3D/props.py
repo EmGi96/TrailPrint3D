@@ -296,6 +296,34 @@ class TP3D_RoadTypeItem(bpy.types.PropertyGroup):
     description: StringProperty()  # type: ignore
 
 
+_AREA_PRINT_MODES = ("PAINT", "SINGLECOLORMODE_REMESH", "MULTI_EXTRUDER")
+_PRINT_MODE_ITEMS = {
+    "SHARED": (_("Same as all elements"), _("Built in the Element Mode all elements share")),
+    "RAISED": (_("Raised"), _("Stands on the map")),
+    "PAINT": (_("Paint"), _("Flat color on the map")),
+    "SINGLECOLORMODE_REMESH": (_("Single Extruder"), _("Separate pieces, printed apart and inserted")),
+    "MULTI_EXTRUDER": (_("Multi Extruder"), _("Thin layer in the map")),
+}
+
+
+def _own_mode_items(*modes):
+    return [(mode, *_PRINT_MODE_ITEMS[mode]) for mode in ("SHARED", *modes)]
+
+
+def _own_gap_property():
+    return FloatProperty(
+        name=_("Tolerance"), default=0.12, min=0.0,
+        description=_tip("Clearance around this element's pieces in Single Extruder Mode (mm)"),
+    )
+
+
+def _own_thickness_property():
+    return FloatProperty(
+        name=_("Thickness"), default=1.0, min=0.2, soft_max=5.0,
+        description=_tip("Thickness of this element in Multi Extruder Mode (mm)"),
+    )
+
+
 class TP3D_CustomOsmItem(bpy.types.PropertyGroup):
     """One user-defined OSM element ("Custom" in the Extras group) -- see
     utils/osm/custom_osm.py for the tag syntax. Its color is the scene's
@@ -331,6 +359,20 @@ class TP3D_CustomOsmItem(bpy.types.PropertyGroup):
         default=1,
         min=0,
         description=_tip("Areas smaller than the threshold won't be included"),
+    )  # type: ignore
+    # Its own print mode (utils/own_modes.py): the lines can only be Raised or
+    # Single Extruder, the areas all but Raised.
+    mode: EnumProperty(
+        name=_("Print Mode"), items=_own_mode_items("RAISED", *_AREA_PRINT_MODES), default="SHARED"
+    )  # type: ignore
+    gap: FloatProperty(
+        name=_("Tolerance"), default=0.12, min=0.0, description=_tip("Clearance around the piece in Single Extruder Mode (mm)")
+    )  # type: ignore
+    thick: FloatProperty(
+        name=_("Thickness"), default=1.0, min=0.2, soft_max=5.0, description=_tip("Thickness in Multi Extruder Mode (mm)")
+    )  # type: ignore
+    height: FloatProperty(
+        name=_("Height"), default=0.2, min=0.0, description=_tip("Height (mm) of the lines above the terrain")
     )  # type: ignore
 
 
@@ -472,9 +514,11 @@ def _color_height_mem_update(self, context):
 
 
 def single_extruder_active(tp3d):
-    """Single Extruder Mode is on, either via the Trail checkbox or the
-    SINGLECOLORMODE_REMESH element mode."""
-    return tp3d.singleColorMode or tp3d.elementMode == "SINGLECOLORMODE_REMESH"
+    """The trail is a separate piece: through its own checkbox, or because
+    the elements are (own_modes.forces_separate_trail)."""
+    from .utils.own_modes import forces_separate_trail  # deferred to avoid circular import at load time
+
+    return tp3d.singleColorMode or forces_separate_trail(tp3d)
 
 
 # True while a generation whose trail input includes an IGC flight log runs
@@ -1390,6 +1434,75 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
             "Vertical thickness (mm) of each element in Multi Extruder Mode. The element's bottom follows the terrain this far below its top surface"
         ),
     )  # type: ignore
+    # A print mode per element (utils/own_modes.py), used instead of elementMode.
+    own_modes_expanded: BoolProperty(name=_("Print Mode per Element"), default=False)  # type: ignore
+    ownWaterMode: EnumProperty(
+        name=_("Print Mode"), items=_own_mode_items(*_AREA_PRINT_MODES), default="SHARED"
+    )  # type: ignore
+    ownWaterGap: _own_gap_property()  # type: ignore
+    ownWaterThick: _own_thickness_property()  # type: ignore
+    ownForestMode: EnumProperty(
+        name=_("Print Mode"), items=_own_mode_items(*_AREA_PRINT_MODES), default="SHARED"
+    )  # type: ignore
+    ownForestGap: _own_gap_property()  # type: ignore
+    ownForestThick: _own_thickness_property()  # type: ignore
+    ownScreeMode: EnumProperty(
+        name=_("Print Mode"), items=_own_mode_items(*_AREA_PRINT_MODES), default="SHARED"
+    )  # type: ignore
+    ownScreeGap: _own_gap_property()  # type: ignore
+    ownScreeThick: _own_thickness_property()  # type: ignore
+    ownCityMode: EnumProperty(
+        name=_("Print Mode"), items=_own_mode_items(*_AREA_PRINT_MODES), default="SHARED"
+    )  # type: ignore
+    ownCityGap: _own_gap_property()  # type: ignore
+    ownCityThick: _own_thickness_property()  # type: ignore
+    ownGreenspaceMode: EnumProperty(
+        name=_("Print Mode"), items=_own_mode_items(*_AREA_PRINT_MODES), default="SHARED"
+    )  # type: ignore
+    ownGreenspaceGap: _own_gap_property()  # type: ignore
+    ownGreenspaceThick: _own_thickness_property()  # type: ignore
+    ownFarmlandMode: EnumProperty(
+        name=_("Print Mode"), items=_own_mode_items(*_AREA_PRINT_MODES), default="SHARED"
+    )  # type: ignore
+    ownFarmlandGap: _own_gap_property()  # type: ignore
+    ownFarmlandThick: _own_thickness_property()  # type: ignore
+    ownGlacierMode: EnumProperty(
+        name=_("Print Mode"), items=_own_mode_items(*_AREA_PRINT_MODES), default="SHARED"
+    )  # type: ignore
+    ownGlacierGap: _own_gap_property()  # type: ignore
+    ownGlacierThick: _own_thickness_property()  # type: ignore
+    ownPlazaMode: EnumProperty(
+        name=_("Print Mode"), items=_own_mode_items(*_AREA_PRINT_MODES), default="SHARED"
+    )  # type: ignore
+    ownPlazaGap: _own_gap_property()  # type: ignore
+    ownPlazaThick: _own_thickness_property()  # type: ignore
+    ownBeachMode: EnumProperty(
+        name=_("Print Mode"), items=_own_mode_items(*_AREA_PRINT_MODES), default="SHARED"
+    )  # type: ignore
+    ownBeachGap: _own_gap_property()  # type: ignore
+    ownBeachThick: _own_thickness_property()  # type: ignore
+    ownGolfMode: EnumProperty(
+        name=_("Print Mode"), items=_own_mode_items(*_AREA_PRINT_MODES), default="SHARED"
+    )  # type: ignore
+    ownGolfGap: _own_gap_property()  # type: ignore
+    ownGolfThick: _own_thickness_property()  # type: ignore
+    ownSportsMode: EnumProperty(
+        name=_("Print Mode"), items=_own_mode_items(*_AREA_PRINT_MODES), default="SHARED"
+    )  # type: ignore
+    ownSportsGap: _own_gap_property()  # type: ignore
+    ownSportsThick: _own_thickness_property()  # type: ignore
+    ownRoadsMode: EnumProperty(
+        name=_("Print Mode"), items=_own_mode_items("RAISED", "PAINT", "SINGLECOLORMODE_REMESH"), default="SHARED"
+    )  # type: ignore
+    ownSkiMode: EnumProperty(
+        name=_("Print Mode"), items=_own_mode_items("RAISED", "SINGLECOLORMODE_REMESH"), default="SHARED"
+    )  # type: ignore
+    ownRunwayMode: EnumProperty(
+        name=_("Print Mode"), items=_own_mode_items("RAISED", "SINGLECOLORMODE_REMESH"), default="SHARED"
+    )  # type: ignore
+    ownWallMode: EnumProperty(
+        name=_("Print Mode"), items=_own_mode_items("RAISED", "SINGLECOLORMODE_REMESH"), default="SHARED"
+    )  # type: ignore
     tex_use_texture: BoolProperty(
         name=_("Create a texture"),
         description=_tip("Create a texture instead of painting individual faces."),
@@ -1799,6 +1912,9 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
         default=False,
         description=_tip("City walls, historic walls and other walls, including retaining walls"),
     )  # type: ignore
+    # el_xSingleExtruder, el_xLineWidth, el_xLineHeight and tex_include_roads
+    # only remain to read files from before every element had its own print
+    # mode and sizes (own_modes.upgrade).
     el_xLineWidth: FloatProperty(
         name=_("Line Width"),
         default=0.6,
@@ -1807,6 +1923,26 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
         description=_tip(
             "Printed width (mm) of the line extras: ski slopes, ski lifts and cross-country trails. Runways use their real width, but never less than this"
         ),
+    )  # type: ignore
+    ownSkiWidth: FloatProperty(
+        name=_("Line Width"), default=0.6, min=0.1, max=10.0,
+        description=_tip("Printed width (mm) of ski slopes, ski lifts and cross-country trails"),
+    )  # type: ignore
+    ownSkiHeight: FloatProperty(
+        name=_("Line Height"), default=0.2, min=0.0,
+        description=_tip("Height (mm) of ski slopes, ski lifts and cross-country trails above the terrain"),
+    )  # type: ignore
+    ownRunwayWidth: FloatProperty(
+        name=_("Min Width"), default=0.6, min=0.1, max=10.0,
+        description=_tip("Runways use their real width, but never less than this (mm)"),
+    )  # type: ignore
+    ownRunwayHeight: FloatProperty(
+        name=_("Height"), default=0.2, min=0.0,
+        description=_tip("Height (mm) of the runways above the terrain"),
+    )  # type: ignore
+    ownWallHeight: FloatProperty(
+        name=_("Height"), default=0.2, min=0.0,
+        description=_tip("Height (mm) of the city walls above the terrain"),
     )  # type: ignore
     el_xWallMultiplier: FloatProperty(
         name=_("Wall Width Multiplier"),

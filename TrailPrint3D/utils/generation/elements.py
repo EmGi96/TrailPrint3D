@@ -9,12 +9,19 @@ from bpy.app.translations import pgettext_rpt as _rpt
 from ... import constants as const
 from ... import progress as _progress
 from ... import temp
+from .. import own_modes
 from ..dataclasses import GenerationContext, GenerationError
 from ..keep_edge import outer_edge, strip_thin, warn_left_out
 from ..min_area import min_area
 from ..osm import extras as _extras
 from ..osm import trees as _trees
 from ..terrain import _ColoringTextureResult
+from .own_pieces import (
+    build_own_mode_pieces,
+    building_objects,
+    separate_regions,
+    share_buildings,
+)
 
 # Set after each road-enabled generation; read by the puzzle flow to clip road
 # geometry per piece without re-running the road pipeline.
@@ -86,10 +93,10 @@ def _landcover_polygons(gen: GenerationContext, tp3d) -> dict:
         gen.runtime.tbMaxLon,
         tp3d,
         outline=outline,
-        min_piece_width={
-            "PAINT": 0.0,
-            "MULTI_EXTRUDER": LANDCOVER_MIN_LAYER_WIDTH,
-        }.get(gen.settings.elementMode, LANDCOVER_MIN_PIECE_WIDTH),
+        min_piece_width=lambda kind: {
+            own_modes.PAINT: 0.0,
+            own_modes.MULTI: LANDCOVER_MIN_LAYER_WIDTH,
+        }.get(own_modes.element_mode(tp3d, kind), LANDCOVER_MIN_PIECE_WIDTH),
     )
 
 
@@ -394,6 +401,8 @@ def _rg_build_terrain_elements(
     # below when that element is actually built for THIS generation.
     global _puzzle_roads_data
     _puzzle_roads_data = None
+    gen.runtime.paintedRegions = {}
+    gen.runtime.built = None
     _bld_mod._puzzle_buildings_data = None
     from ..terrain import (  # deferred to avoid circular import at load time
         _COLORING_EMPTY,
@@ -650,7 +659,8 @@ def _rg_build_terrain_elements(
 
     terrain: dict[str, Any] = {}
     terrain["_osm_polygons"] = {}  # populated only when creating a texture
-    if gen.settings.elementMode == "PAINT" and _strips_cross_sunk_water(gen, tp3d):
+    _water_mode = own_modes.element_mode(tp3d, "WATER")
+    if _water_mode == own_modes.PAINT and _strips_cross_sunk_water(gen, tp3d):
         # Paint recesses the map itself while the water is colored below.
         from ..osm.roads import _triangulated_terrain_faces
 
@@ -834,7 +844,7 @@ def _rg_build_terrain_elements(
     # those pieces will sit -- Paint on Map gets this for free, its map is
     # recessed in place. Removed again once both are built.
     _water_surface = None
-    if gen.settings.elementMode in ("MULTI_EXTRUDER", "SINGLECOLORMODE_REMESH") and (
+    if _water_mode != own_modes.PAINT and (
         terrain.get("water") is not None or terrain.get("ocean") is not None
     ):
         from ..terrain import water_lowered_surface
@@ -861,8 +871,8 @@ def _rg_build_buildings_and_roads(
     _advance_elem_progress, _chip_outcomes, surface_obj,
 ):
     """Buildings and roads, draped onto *surface_obj* (the map, or a
-    water-lowered copy of it). Single Extruder roads are flat pieces lying
-    on both banks, so they stay on the map itself."""
+    water-lowered copy of it). Separate water sinks beside the roads, not
+    under them, so they stay on the map itself then."""
     global _puzzle_roads_data
     from ...props import any_road_active  # deferred to avoid circular import
     from ..metadata import writeMetadata  # deferred to avoid circular import at load time
@@ -874,7 +884,7 @@ def _rg_build_buildings_and_roads(
     _ov = _progress.ProgressOverlay.get()
     _surface = (
         surface_obj
-        if surface_obj is not None and gen.settings.elementMode == "MULTI_EXTRUDER"
+        if surface_obj is not None and own_modes.element_mode(tp3d, "WATER") == own_modes.MULTI
         else obj
     )
 
@@ -933,7 +943,6 @@ def _rg_build_buildings_and_roads(
             from ..osm.roads import (
                 compute_full_depth_bottom_z,
                 road_level_radius,
-                roads_cut_into_map,
             )
 
             _terrain_tris_cache = _strip_terrain(gen, terrain, obj, _surface)
@@ -943,7 +952,8 @@ def _rg_build_buildings_and_roads(
             # piece, like the coloring elements and the SCM trail groove
             # insert, so it can be printed/assembled separately instead of
             # being a sliver with nothing to sit on.
-            _roads_full_depth = roads_cut_into_map(tp3d.elementMode)
+            _roads_full_depth = own_modes.strip_apart(tp3d, "ROADS")
+            terrain["_roads_full_depth"] = _roads_full_depth
             result = create_roads(
                 gen,
                 gen.elevation.el_sHeight,
@@ -991,11 +1001,12 @@ def _rg_build_buildings_and_roads(
                 ):
                     terrain["_osm_polygons"]["ROADS"] = roads_polygon
                 if gen.texture.useTexture and gen.texture.texRoads:
-                    # tex_include_roads on — polygon stored above; discard the mesh.
+                    # Paint Roads — polygon stored above; discard the mesh.
+                    terrain["_painted_roads"] = roads_polygon
                     bpy.data.objects.remove(roads, do_unlink=True)
                     roads = None
                     gen.runtime.roadObj = None
-                # tex_include_roads off — fall through so roads is stored as a PAINT-style overlay
+                # Else fall through so roads is stored as a PAINT-style overlay
                 if roads is not None:
                     set_origin_to_3d_cursor(roads)
                     roads.data.materials.clear()
@@ -1154,15 +1165,16 @@ def _rg_build_line_roads(gen, terrain, obj, surface):
     _beside_railways), then roads, then the overlap priority's order."""
     from .. import geometry2d as _g2d
     from ..metadata import writeMetadata  # deferred to avoid circular import at load time
-    from ..osm.roads import compute_full_depth_bottom_z, roads_cut_into_map
+    from ..osm.roads import compute_full_depth_bottom_z
     from ..terrain import KIND_MATERIAL_OVERRIDE
 
     line_polys = terrain.pop("_line_polys", None) or {}
     terrain["_line_roads"] = []
-    # Whether the map got Extras lines as separate pieces through their own
-    # Single Extruder Mode (not the map's) -- what Post-processing and Split
-    # go by, not the setting: with no such line built the map is plain Paint.
-    obj[_extras.SEPARATE_LINES_PROP] = False
+    # Whether the map got roads or lines as separate pieces through their own
+    # print mode (not the shared one) -- what Post-processing and Split go by,
+    # not the setting: with no such strip built the map is plain Paint.
+    shared_single = gen.settings.elementMode == own_modes.SINGLE
+    obj[_extras.SEPARATE_LINES_PROP] = not shared_single and terrain.get("roads_bottom_z") is not None
     if not line_polys:
         return
     terrain_tris = _strip_terrain(gen, terrain, obj, surface)
@@ -1197,10 +1209,8 @@ def _rg_build_line_roads(gen, terrain, obj, surface):
     for kind in sorted(line_polys, key=lambda k: (k != "RAILWAY", _order.index(k.lower()))):
         polygon = line_polys[kind]
         width = float(_extras.line_width(tp3d, kind, gen.runtime.sScaleHor or 0.0))
-        # A separate piece cut into the map when the Extras card's Single
-        # Extruder Mode is on, else the map's mode (railways: always).
-        line_mode = _extras.line_mode(tp3d, kind, gen.settings.elementMode)
-        full_depth = roads_cut_into_map(line_mode)
+        line_mode = own_modes.strip_mode(tp3d, kind)
+        full_depth = line_mode == own_modes.SINGLE  # a separate piece, cut into the map
         if taken is not None and not taken.is_empty:
             polygon = _g2d.validate(polygon.difference(taken))
         if (
@@ -1240,10 +1250,10 @@ def _rg_build_line_roads(gen, terrain, obj, surface):
         line_obj["LineKind"] = kind
         line_obj["elementMode"] = line_mode
         line_obj["ExportGroup"] = 0 if "SINGLECOLORMODE" in line_mode else 1
-        if line_mode != gen.settings.elementMode and line_mode == _extras.SINGLE_EXTRUDER_MODE:
+        if full_depth and not shared_single:
             obj[_extras.SEPARATE_LINES_PROP] = True
         terrain[f"{kind.lower()}_lines"] = line_obj
-        # Its own height (Line Height), not the roads' (railways: theirs).
+        # Its own height, not the roads' (railways: theirs).
         height = _extras.line_height(tp3d, kind)
         if kind == "RAILWAY":
             height = _road_height(gen, obj, terrain_tris, polygon, height, full_depth)
@@ -1295,7 +1305,8 @@ def _rg_apply_single_color_mode(
         roads = gen.runtime.roadUnion if gen.runtime.roadObj is not None else None
         tris = terrain.get("_terrain_tris_cache")
         if (
-            gen.settings.elementMode != "PAINT"  # else the map isn't sunk yet
+            # else the map isn't sunk yet
+            own_modes.element_mode(bpy.context.scene.tp3d, "WATER") != own_modes.PAINT
             or roads is None
             or roads.is_empty
             or getattr(tris, "lowered", None) is None
@@ -1471,7 +1482,7 @@ def _rg_apply_single_color_mode(
         from .. import geometry2d as _g2d
         from ..mesh_ops import _clean_solid_mesh, _extrude_flat_polygon
 
-        if terrain.get("buildings") is None or not ribbons:
+        if not building_objects(terrain) or not ribbons:
             return
         verts, faces = [], []
         for poly in _g2d.iter_polygons(_g2d.union(ribbons)):
@@ -1655,7 +1666,7 @@ def _rg_apply_single_color_mode(
             ) from e
 
     def _collect_paint_trail_ribbons(gen: GenerationContext):
-        """In PAINT mode, derive 2D ribbon footprints from _Trail curve objects."""
+        """2D ribbon footprints of the round trails on the map."""
         from mathutils import Vector
 
         from ..geometry2d import polylines_to_ribbon
@@ -2053,20 +2064,21 @@ def _rg_apply_single_color_mode(
         from ..mesh_ops import boolean_operation, is_mesh_manifold
 
         try:
-            elem_obj = terrain.get("buildings")
-            if elem_obj is None:
+            buildings = building_objects(terrain)
+            if not buildings:
                 return
 
             _ov = _progress.ProgressOverlay.get()
             if _ov.active:
                 _ov.update(message="Subtracting trail from Buildings…")
-            for tcrv in thickerCurves:
-                solver = (
-                    "MANIFOLD"
-                    if (is_mesh_manifold(elem_obj) and is_mesh_manifold(tcrv))
-                    else "EXACT"
-                )
-                boolean_operation(elem_obj, tcrv, solver=solver)
+            for elem_obj in buildings:
+                for tcrv in thickerCurves:
+                    solver = (
+                        "MANIFOLD"
+                        if (is_mesh_manifold(elem_obj) and is_mesh_manifold(tcrv))
+                        else "EXACT"
+                    )
+                    boolean_operation(elem_obj, tcrv, solver=solver)
 
         except Exception as e:
             raise GenerationError(
@@ -2093,7 +2105,7 @@ def _rg_apply_single_color_mode(
             if _ov.active:
                 _ov.update(message="Roads: adding terrain detail…")
 
-            from ..osm.roads import road_level_radius, roads_cut_into_map
+            from ..osm.roads import road_level_radius
 
             el_sHeight = (
                 line_road["height"] if line_road is not None else terrain["_roads_height"]
@@ -2101,7 +2113,7 @@ def _rg_apply_single_color_mode(
             if line_road is not None:
                 full_depth = bool(line_road.get("full_depth"))
             else:
-                full_depth = roads_cut_into_map(gen.settings.elementMode)
+                full_depth = roads_apart
             _roads_poly = (
                 line_road["polygon"] if line_road is not None else gen.runtime.roadUnion
             )
@@ -2206,10 +2218,62 @@ def _rg_apply_single_color_mode(
                 _("Failed to clean up thicker curves: {e}").format(e=str(e))
             ) from e
 
+    def _build_mixed_pieces(trail_on_map):
+        """Step 4 on a map with elements in different print modes.
+        *trail_on_map*: ribbons of a trail standing or painted on it."""
+        from .. import geometry2d as _g2d
+
+        def progress(done, total, name):
+            _ov = _progress.ProgressOverlay.get()
+            if _ov.active:
+                _ov.update(
+                    percent=phase_start + (phase_end - phase_start) * (done / total),
+                    message=f"Elements: shaping {name} ({done + 1}/{total})…",
+                )
+
+        painted, standing = [], []
+        roads = terrain.get("roads_polygon")
+        if roads is not None and not roads_apart:
+            (painted if built.painted_roads else standing).append(roads)
+        standing += [r["polygon"] for r in line_roads if not r["full_depth"]]
+        in_texture = gen.texture.useTexture and gen.texture.texTrail
+        (painted if in_texture else standing).extend(trail_on_map)
+        try:
+            return build_own_mode_pieces(
+                gen, obj, terrain, order, thickerCurves,
+                _g2d.union(painted) if painted else None,
+                _g2d.union([*painted, *standing]) if painted or standing else None,
+                progress,
+            )
+        except Exception as e:
+            raise GenerationError(
+                _("Failed to build the elements with their own print modes: {e}").format(e=str(e))
+            ) from e
+
     obj = gen.runtime.mapObject
     terrain: dict[str, Any] = cast(dict[str, Any], gen.runtime.elements)
     assert terrain is not None
     terrain.setdefault("_roads_height", gen.elevation.el_sHeight)
+    tp3d = bpy.context.scene.tp3d
+    shared_mode = gen.settings.elementMode
+    roads_apart = bool(terrain.get("_roads_full_depth"))
+    order = _terrain_priority_order()
+    line_roads = terrain.get("_line_roads") or ()
+    built = own_modes.Built(
+        areas={
+            **dict.fromkeys(gen.runtime.paintedRegions, own_modes.PAINT),
+            **{k.upper(): own_modes.element_mode(tp3d, k) for k in order if terrain.get(k)},
+        },
+        strips={
+            **({"ROADS": roads_apart} if gen.runtime.roadObj is not None else {}),
+            **{r["obj"]["LineKind"]: bool(r["full_depth"]) for r in line_roads},
+        },
+        painted_roads=terrain.get("_painted_roads") is not None,
+    )
+    gen.runtime.built = built
+    # Not all of it is built alike: what each piece covers is planned first.
+    mixed = built.differs(shared_mode)
+    round_trail = not gen.settings.singleColorMode and not gen.settings.extrudedTrail
 
     # Initialize lists that will be filled by helpers
     thickerCurves = []
@@ -2234,15 +2298,14 @@ def _rg_apply_single_color_mode(
         extruded_ribbons = []
         if gen.settings.extrudedTrail and gen.runtime.curveObjs:
             extruded_ribbons = _process_extruded_trails(gen, obj)
-            # Paint and Multi Extruder roads sit on the terrain and would
-            # overlap the strip; _finalise_roads leaves these out of them.
-            if gen.settings.elementMode in ("PAINT", "MULTI_EXTRUDER"):
-                trail_thick_ribbons.extend(extruded_ribbons)
+            # Roads standing on the terrain would overlap the strip;
+            # _finalise_roads leaves these out of them.
+            trail_thick_ribbons.extend(extruded_ribbons)
 
-        # Step 2: In PAINT mode, clip trail curves to the map shape and collect
+        # Step 2: Clip round trail curves to the map shape and collect
         # trail ribbons from the (now-clipped) _Trail curves. The extruded
         # strips are already clipped to the map and collected above.
-        if gen.settings.elementMode == "PAINT" and not gen.settings.extrudedTrail:
+        if round_trail and (shared_mode != own_modes.MULTI or mixed):
             _clip_paint_trail_curves_to_map(gen, obj)
             paint_ribbons = _collect_paint_trail_ribbons(gen)
             trail_thick_ribbons.extend(paint_ribbons)
@@ -2251,17 +2314,19 @@ def _rg_apply_single_color_mode(
         if gen.texture.useTexture and gen.texture.texTrail and trail_thick_ribbons:
             _store_trail_union_for_texture(gen, terrain, trail_thick_ribbons)
 
-        # Step 4: Apply single‑color mode booleans (only for SINGLECOLORMODE_REMESH)
-        if gen.settings.elementMode == "SINGLECOLORMODE_REMESH":
+        # Step 4: Cut the elements' recesses, and shape their pieces.
+        separate = []
+        if mixed:
+            separate = _build_mixed_pieces(trail_thick_ribbons[len(_groove_ribbons):])
+        elif shared_mode == own_modes.SINGLE:
             _apply_single_color_mode_booleans(gen, obj, terrain, thickerCurves)
-        elif gen.settings.elementMode == "MULTI_EXTRUDER":
+            separate = separate_regions(gen, terrain, order)
+        elif shared_mode == own_modes.MULTI:
             _apply_multi_extruder_booleans(gen, obj, terrain, thickerCurves)
 
-        # Step 5: Cut roads out of terrain and elements (Single Extruder
-        # only -- Multi Extruder roads sit on the map like Paint roads), and
-        # every line strip built as a separate piece (the Extras card's
-        # Single Extruder Mode puts its lines in one on any map).
-        if gen.settings.elementMode == "SINGLECOLORMODE_REMESH":
+        # Step 5: Cut every road and line that is a separate piece out of
+        # terrain and elements. The others stand on the map.
+        if roads_apart:
             _cut_roads_from_terrain_and_elements(gen, obj, terrain)
         for _line_road in terrain.get("_line_roads") or ():
             if _line_road.get("full_depth"):
@@ -2273,7 +2338,7 @@ def _rg_apply_single_color_mode(
                 _line_road["height"] = gen.elevation.el_sHeight
         if (
             gen.runtime.roadObj is not None
-            and gen.settings.elementMode != "SINGLECOLORMODE_REMESH"
+            and not roads_apart
             and terrain["_roads_height"] < 0
             and not _cut_flush_strip(
                 gen, obj, terrain, gen.runtime.roadUnion, terrain["_roads_height"]
@@ -2286,6 +2351,9 @@ def _rg_apply_single_color_mode(
                     *_puzzle_roads_data[:2], gen.elevation.el_sHeight, _puzzle_roads_data[3]
                 )
 
+        # Step 5b: Each building goes with the piece it stands on.
+        share_buildings(gen, obj, terrain, separate)
+
         # Step 6: Subtract trail grooves from buildings
         if thickerCurves:
             _subtract_trail_from_buildings(gen, thickerCurves, terrain)
@@ -2297,10 +2365,10 @@ def _rg_apply_single_color_mode(
         # or painted trail lying on the map.
         # A road level with the ground stays whole under a trail lying on it.
         if gen.runtime.roadObj is not None:
-            _in_ground = terrain["_roads_height"] < 0
+            _whole = roads_apart or terrain["_roads_height"] < 0
             _finalise_roads(
-                gen, terrain, _groove_ribbons if _in_ground else trail_thick_ribbons,
-                lying_ribbons=() if _in_ground else trail_thick_ribbons[len(_groove_ribbons):],
+                gen, terrain, _groove_ribbons if _whole else trail_thick_ribbons,
+                lying_ribbons=() if _whole else trail_thick_ribbons[len(_groove_ribbons):],
             )
         for _line_road in terrain.get("_line_roads") or ():
             _finalise_roads(
@@ -2314,8 +2382,8 @@ def _rg_apply_single_color_mode(
 
         # Step 7b: A trail standing on the map must not hold down a separate
         # strip it crosses.
-        if not gen.settings.singleColorMode and any(
-            r.get("full_depth") for r in terrain.get("_line_roads") or ()
+        if not gen.settings.singleColorMode and (
+            roads_apart or any(r.get("full_depth") for r in terrain.get("_line_roads") or ())
         ):
             from ..trail_strips import cut_trail_at_strips  # deferred to avoid circular import at load time
 

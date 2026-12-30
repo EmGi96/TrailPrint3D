@@ -147,6 +147,10 @@ class RuntimeState:
     shellObj: Object | None = None
     roadObj: Object | None = None
     roadUnion: Polygon | MultiPolygon | None = None
+    # 2D region (world space) of every element painted on the map, by kind.
+    paintedRegions: dict = field(default_factory=dict)
+    # How the elements on the map were built (own_modes.Built).
+    built: object = None
     # Keep outer edge (keep_edge.py): False, True, or the world-space outline
     # the finished map gets when that isn't mapOutline (a rotated shape).
     keepEdge: object = False

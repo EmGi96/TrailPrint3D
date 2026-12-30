@@ -300,6 +300,8 @@ function tp3dApplyHistorySettings(entry) {
         ['elKeepEdge', 'elSFlush'].forEach(function(key) {
             if (!(key in saved)) chain = chain.then(function() { return sendLater(key, false); });
         });
+        // From before elements had their own print mode: Blender works them out from the old settings.
+        if (!('ownRoadsMode' in saved)) chain = chain.then(function() { return sendLater('_oldPrintModes', true); });
         return chain;
     }
 

@@ -28,7 +28,7 @@ from mathutils import Euler, Quaternion, Vector, noise  # type: ignore
 from . import addon_preferences, export, utils
 from . import constants as const
 from . import progress as _progress
-from .utils import color_styles
+from .utils import color_styles, own_modes
 from .utils.color import set_material_srgb
 from .utils.dataclasses import ExportError, GenerationError
 from .utils.placement import place_on_top
@@ -4608,12 +4608,11 @@ class TP3D_OT_puzzle_configurator(bpy.types.Operator):
         from .props import single_extruder_active  # deferred
 
         single_extruder = single_extruder_active(props)
-        # Extras in their own Single Extruder Mode are separate pieces in
-        # recesses of `blank` too, on a Paint map as well.
+        # An element with a print mode of its own can be one on any map.
         slice_elements = (
             single_extruder
-            or props.elementMode == "MULTI_EXTRUDER"
-            or (props.el_xSingleExtruder and props.show_extras)
+            or own_modes.any_single_extruder(props)
+            or own_modes.any_multi_extruder(props)
         )
 
         bbox = data.get("bbox")

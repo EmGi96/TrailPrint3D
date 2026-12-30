@@ -34,6 +34,8 @@ def _rg_validate_inputs(flags, gen_type: int = 0, locked_scale: float | None = N
         texture_trail_active,
     )
 
+    from ..own_modes import anything_painted, roads_painted  # deferred to avoid circular import at load time
+
     start_time = time.time()
     print("\n" * 30, end="")
     print(
@@ -66,7 +68,7 @@ def _rg_validate_inputs(flags, gen_type: int = 0, locked_scale: float | None = N
         minThickness: float = tp3d.minThickness
         xTerrainOffset: float = tp3d.xTerrainOffset
         yTerrainOffset: float = tp3d.yTerrainOffset
-        # The SEM element mode locks the Trail's Single Extruder checkbox on
+        # Separate elements lock the Trail's Single Extruder checkbox on
         # (panels.py), so it counts as on here even while the raw flag is off.
         singleColorMode: bool = single_extruder_active(tp3d)
         elementChoice: bool = tp3d.elementChoice
@@ -104,9 +106,9 @@ def _rg_validate_inputs(flags, gen_type: int = 0, locked_scale: float | None = N
         jMapLat2: float = tp3d.jMapLat2
         jMapLon2: float = tp3d.jMapLon2
 
-        useTexture: bool = tp3d.tex_use_texture and elementMode == "PAINT"
+        useTexture: bool = tp3d.tex_use_texture and anything_painted(tp3d)
         texResolution: int = tp3d.tex_resolution
-        texRoads: bool = tp3d.tex_include_roads
+        texRoads: bool = roads_painted(tp3d)
         texTrail: bool = texture_trail_active(tp3d)
         exportFormat: str = tp3d.exportformat
     except AttributeError as e:

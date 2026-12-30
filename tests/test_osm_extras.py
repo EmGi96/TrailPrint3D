@@ -38,7 +38,7 @@ if "TrailPrint3D" not in bpy.context.preferences.addons:
 from TrailPrint3D import constants as const
 from TrailPrint3D.progress import WarningsOverlay
 from TrailPrint3D.props import set_road_active
-from TrailPrint3D.utils import color_styles, ui_state
+from TrailPrint3D.utils import color_styles, own_modes, ui_state
 from TrailPrint3D.utils import elevation as _elevation_module
 from TrailPrint3D.utils.dataclasses import GenerationContext
 from TrailPrint3D.utils.generation import elements as _elements
@@ -157,7 +157,7 @@ def test_sub_flags_and_ui_state_composite():
     assert ui_state._COMPOSITE_MASTER_FLAGS["extras"] == extras.MASTER_FLAG
     for flag in extras.SUB_FLAGS:
         assert flag in ui_state._ATTR_TO_ADVANCED_KEY, flag
-    for attr in ("el_xLineWidth", "el_xWallMultiplier", "el_xLineHeight", "el_xArea"):
+    for attr in ("ownSkiWidth", "ownSkiHeight", "ownRunwayWidth", "ownRunwayHeight", "ownWallHeight", "el_xWallMultiplier", "el_xArea"):
         assert attr in ui_state._ATTR_TO_ADVANCED_KEY, attr
 
 
@@ -180,8 +180,8 @@ def test_picker_js_mirrors_sub_flags():
     ]
     with open(os.path.join(root, "settings_modal.js"), encoding="utf-8") as fh:
         modal_js = fh.read()
-    block = modal_js[modal_js.index("    extras: {\n        checkboxes"):]
-    block = block[: block.index("numberFields")]
+    block = modal_js[modal_js.index("    extras: { checkboxes"):]
+    block = block[: block.index("    ] }")]
     assert sorted(re.findall(r"key: '(\w+)'", block)) == expected
     assert os.path.exists(os.path.join(root, "prog_extras.svg"))
 
@@ -836,7 +836,7 @@ def _reset_generation_scene(mode):
     tp3d.elementChoice = True
     tp3d.elementSource = "OSM"
     tp3d.elementMode = mode
-    tp3d.el_xSingleExtruder = False
+    _separate_lines(tp3d, False)
     tp3d.disableCache = True
     tp3d.disable_auto_export = True
     tp3d.disable_3mf_export = True
@@ -857,15 +857,15 @@ def _reset_generation_scene(mode):
     tp3d.el_sRailwayActive = True
     tp3d.el_xSkiDifficulty = False
     tp3d.el_sMultiplier = 2.0  # the railways' width too
-    tp3d.el_xLineWidth = 0.6
+    tp3d.ownSkiWidth = tp3d.ownRunwayWidth = 0.6
     tp3d.el_xWallMultiplier = 20.0  # a 2 m city wall comes out 40 m wide
     # Lines have their own height, different from the roads' and railways'.
     tp3d.el_sHeight = 0.4
-    tp3d.el_xLineHeight = 0.3
+    tp3d.ownSkiHeight = tp3d.ownRunwayHeight = tp3d.ownWallHeight = 0.3
     tp3d.el_minArea = 0
     _set_custom(tp3d, [
-        {"name": "Parking", "geometry": "AREA", "tags": "amenity=parking", "area": 0},
-        {"name": "Fences", "geometry": "LINE", "tags": "barrier=fence", "width": 0.7},
+        {"name": "Parking", "geometry": "AREA", "tags": "amenity=parking", "area": 0, "height": 0.3},
+        {"name": "Fences", "geometry": "LINE", "tags": "barrier=fence", "width": 0.7, "height": 0.3},
     ])
     tp3d.file_path = os.path.join(_RESOURCES_DIR, "3BergeTour.gpx")
     tp3d.trailName = f"extras_{mode.lower()}"
@@ -965,7 +965,7 @@ def _check_line_strips(mode, new, widths=None):
         # its top sits that far above its bottom (on the terrain, or
         # deeper for Single Extruder's full-depth piece).
         height = extras.line_height(_tp3d(), kind)
-        expected = _tp3d().el_sHeight if kind == "RAILWAY" else _tp3d().el_xLineHeight
+        expected = _tp3d().el_sHeight if kind == "RAILWAY" else 0.3
         assert math.isclose(height, expected, rel_tol=1e-6), (mode, kind, height)
         assert math.isclose(_STRIP_HEIGHTS.get(kind, -1), height, rel_tol=1e-6), (
             mode, kind, _STRIP_HEIGHTS.get(kind), height)
@@ -1010,7 +1010,7 @@ def _generate_textured(include_roads):
         _reset_generation_scene("PAINT")
         tp3d.disable_3mf_export = False
         tp3d.tex_use_texture = True
-        tp3d.tex_include_roads = include_roads
+        tp3d.ownRoadsMode = "PAINT" if include_roads else "SHARED"
         assert tp3d.tex_use_texture
         before = set(bpy.data.objects)
         _run_generation()
@@ -1021,7 +1021,7 @@ def _generate_textured(include_roads):
     finally:
         temp.has3mf = saved
         tp3d.disable_3mf_export = True
-        tp3d.tex_include_roads = False
+        tp3d.ownRoadsMode = "SHARED"
 
 
 def test_generation_texture_lines_ignore_paint_roads():
@@ -1142,6 +1142,14 @@ def test_generation_keep_outer_edge():
         _FIXTURE_EXTRA_LINES.clear()
 
 
+def _separate_lines(tp3d, on):
+    """Every extras line in Single Extruder Mode of its own, or as all are."""
+    mode = own_modes.SINGLE if on else own_modes.SHARED
+    tp3d.ownSkiMode = tp3d.ownRunwayMode = tp3d.ownWallMode = mode
+    for slot in tp3d.custom_osm:
+        slot.mode = mode if slot.geometry == "LINE" else own_modes.SHARED
+
+
 def test_generation_single_extruder():
     _check_solid_mode("SINGLECOLORMODE_REMESH")
 
@@ -1150,29 +1158,30 @@ def test_generation_multi_extruder():
     _check_solid_mode("MULTI_EXTRUDER")
 
 
-def test_extras_single_extruder_kinds():
-    """The Extras card's Single Extruder Lines cover its own lines -- not
-    the Roads card's railways -- in Paint and Multi Extruder Mode."""
+def test_print_mode_of_the_lines():
+    """Separate extras lines are the ski lines, runways, walls and custom
+    lines -- not the Roads card's railways, which follow the roads."""
     tp3d = _tp3d()
-    saved = (tp3d.elementMode, tp3d.el_xSingleExtruder)
+    saved = tp3d.elementMode
+    kinds = ("SKISLOPE", "SKILIFT", "SKINORDIC", "SKIADVANCED", "RUNWAY", "CITYWALL", "CUSTOM2")
     try:
-        tp3d.el_xSingleExtruder = True
+        _set_custom(tp3d, [{"geometry": "AREA"}, {"geometry": "LINE"}])
+        _separate_lines(tp3d, True)
         for mode in ("PAINT", "MULTI_EXTRUDER"):
             tp3d.elementMode = mode
-            for kind in ("SKISLOPE", "SKILIFT", "SKINORDIC", "SKIADVANCED", "RUNWAY", "CITYWALL", "CUSTOM3"):
-                assert extras.single_extruder(tp3d, kind), (mode, kind)
-                assert extras.line_mode(tp3d, kind) == "SINGLECOLORMODE_REMESH", (mode, kind)
-            assert extras.single_extruder(tp3d, "skilift_lines")
-            assert not extras.single_extruder(tp3d, "RAILWAY"), mode
-            assert extras.line_mode(tp3d, "RAILWAY") == mode
-        tp3d.elementMode = "SINGLECOLORMODE_REMESH"
-        assert not extras.single_extruder(tp3d, "SKILIFT")  # every strip is one already
-        tp3d.elementMode = "PAINT"
-        tp3d.el_xSingleExtruder = False
-        assert not extras.single_extruder(tp3d, "SKILIFT")
-        assert extras.line_mode(tp3d, "SKILIFT") == "PAINT"
+            for kind in kinds:
+                assert own_modes.strip_mode(tp3d, kind) == own_modes.SINGLE, (mode, kind)
+            assert own_modes.strip_apart(tp3d, "skilift_lines")
+            assert own_modes.strip_mode(tp3d, "RAILWAY") == mode
+        tp3d.ownRoadsMode = own_modes.SINGLE
+        assert own_modes.strip_apart(tp3d, "RAILWAY") and own_modes.strip_apart(tp3d, "ROADS")
+        tp3d.ownRoadsMode = own_modes.SHARED
+        _separate_lines(tp3d, False)
+        for kind in kinds:
+            assert own_modes.strip_mode(tp3d, kind) == "MULTI_EXTRUDER"
     finally:
-        tp3d.elementMode, tp3d.el_xSingleExtruder = saved
+        tp3d.elementMode, tp3d.ownRoadsMode = saved, own_modes.SHARED
+        _separate_lines(tp3d, False)
 
 
 def _hit_from_above(obj, x, y):
@@ -1198,14 +1207,14 @@ def _hit_from_below(obj, x, y):
 
 
 def test_generation_extras_single_extruder():
-    """Single Extruder Lines on a Paint and a Multi Extruder map: the
-    Extras' lines are separate pieces cut into the map and printed apart;
-    railways and every area (ski areas included) keep the map's mode."""
+    """Separate lines on a Paint and a Multi Extruder map: they are cut into
+    the map and printed apart, and the ski areas with their slopes; railways
+    and every other area keep the map's mode."""
     tp3d = _tp3d()
     try:
         for mode in ("PAINT", "MULTI_EXTRUDER"):
             _reset_generation_scene(mode)
-            tp3d.el_xSingleExtruder = True
+            _separate_lines(tp3d, True)
             before = set(bpy.data.objects)
             _run_generation()
             new = [o for o in bpy.data.objects if o not in before]
@@ -1215,16 +1224,17 @@ def test_generation_extras_single_extruder():
                 assert not errors, (mode, errors)
                 areas = [o for o in new if o.type == "MESH" and not o.get("LineKind")
                          and o.get("Object type") in _AREA_KINDS]
-                if mode == "PAINT":
-                    assert not areas, ("areas stay painted", [o.name for o in areas])
-                else:
-                    assert {o.get("Object type") for o in areas} == _AREA_KINDS
-                    for piece in areas:
-                        assert piece.get("elementMode") == mode, piece.name
-                        assert piece.get("ExportGroup") == 1, piece.name
+                ski = set(own_modes.SKI_AREAS)
+                kinds = {o.get("Object type") for o in areas}
+                assert kinds == (_AREA_KINDS & ski if mode == "PAINT" else _AREA_KINDS), (mode, kinds)
+                for piece in areas:
+                    single = piece.get("Object type") in ski
+                    assert piece.get("elementMode") == ("SINGLECOLORMODE_REMESH" if single else mode), piece.name
+                    assert piece.get("ExportGroup") == (0 if single else 1), piece.name
                 strips = _line_strips(new)
                 for kind, strip in strips.items():
-                    single = kind != "RAILWAY"
+                    # CUSTOM1, an Area element, has a few open ways too: they follow its areas.
+                    single = kind not in {"RAILWAY", "CUSTOM1"}
                     assert _STRIP_FULL_DEPTH.get(kind) == single, (mode, kind, _STRIP_FULL_DEPTH.get(kind))
                     assert strip.get("elementMode") == ("SINGLECOLORMODE_REMESH" if single else mode)
                     assert strip.get("ExportGroup") == (0 if single else 1), (mode, kind)
@@ -1257,7 +1267,7 @@ def test_generation_extras_single_extruder():
             finally:
                 _cleanup(new)
     finally:
-        tp3d.el_xSingleExtruder = False
+        _separate_lines(tp3d, False)
 
 
 def test_single_extruder_lines_without_lines_leave_a_paint_map():
@@ -1268,7 +1278,7 @@ def test_single_extruder_lines_without_lines_leave_a_paint_map():
 
     tp3d = _tp3d()
     _reset_generation_scene("PAINT")
-    tp3d.el_xSingleExtruder = True
+    _separate_lines(tp3d, True)
     for flag in extras.SUB_FLAGS:
         setattr(tp3d, flag, False)
     before = set(bpy.data.objects)
@@ -1283,7 +1293,7 @@ def test_single_extruder_lines_without_lines_leave_a_paint_map():
         finally:
             _cleanup(new)
     finally:
-        tp3d.el_xSingleExtruder = False
+        _separate_lines(tp3d, False)
         for flag in extras.SUB_FLAGS:
             setattr(tp3d, flag, True)
 
@@ -1428,7 +1438,7 @@ for _test in (
     test_generation_keep_outer_edge,
     test_generation_single_extruder,
     test_generation_multi_extruder,
-    test_extras_single_extruder_kinds,
+    test_print_mode_of_the_lines,
     test_generation_extras_single_extruder,
     test_single_extruder_lines_without_lines_leave_a_paint_map,
 ):

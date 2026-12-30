@@ -6,6 +6,7 @@ from typing import Any
 from bpy.app.translations import pgettext_rpt as _rpt
 
 from .. import constants as const
+from .own_modes import DEFAULTS as OWN_MODE_SETTINGS
 
 _SNAPSHOT_SECTIONS = (
     (
@@ -128,6 +129,8 @@ _SNAPSHOT_SECTIONS = (
             "elementSource",
             "show_water",
             "elementMode",
+            "mixedModesText",
+            *OWN_MODE_SETTINGS,
             "tolerance",
             "toleranceElements",
             "el_minArea",

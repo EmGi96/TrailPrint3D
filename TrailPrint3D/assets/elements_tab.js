@@ -3,6 +3,7 @@
 // settings open over it. Served together with settings_modal.js (picker_server.py),
 // so it uses that file's globals.
 var TP3D_EL_SEM = 'SINGLECOLORMODE_REMESH', TP3D_EL_MEM = 'MULTI_EXTRUDER';
+var TP3D_EL_BADGES = { PAINT: 'Paint', RAISED: 'Raised', SINGLECOLORMODE_REMESH: 'Single', MULTI_EXTRUDER: 'Multi' };
 var TP3D_EL_MODE_NAMES = { PAINT: 'Paint', RAISED: 'Raised', SINGLECOLORMODE_REMESH: 'Single Extruder', MULTI_EXTRUDER: 'Multi Extruder' };
 var TP3D_EL_HOWTO = 'https://trailprint3d.com/images/howto/';
 
@@ -18,25 +19,13 @@ function tp3dElMinAreaRow() {
         'Patches of an element smaller than this on the print are left out. Shared by all elements.',
         'ElementTreshold.webp'), { shared: 'for all elements' });
 }
-// The extra lines (ski, runways, city walls, custom lines) share these.
-var TP3D_EL_FOR_LINES = 'for all extra lines';
-function tp3dElLinesRow() {
-    return Object.assign(tp3dElSwitch('elXSingleExtruder', 'Separate pieces',
-        'Prints ski slopes, lifts, runways, city walls and custom lines as separate pieces that sit in a cutout in the map, also in Paint and Multi Extruder Mode. Saves filament slots when they bring many colors.',
-        'SkiSlopeSEM.webp', function() { return SETTINGS_STATE.elementMode !== TP3D_EL_SEM; }), { shared: TP3D_EL_FOR_LINES });
-}
-function tp3dElLineWidthRow(help, when) {
-    return Object.assign(tp3dElNum('elXLineWidth', 'Line width', 'mm', 0.1, 0.1, help, null, when), { max: 10, shared: 'for ski and runways' });
-}
-function tp3dElLineHeightRow(when) {
-    return Object.assign(tp3dElNum('elXLineHeight', 'Height', 'mm', 0.05, 0, 'How far these lines stand above the ground.', null, when), { shared: TP3D_EL_FOR_LINES });
-}
 function tp3dElState(key) { return ADVANCED_SETTINGS_STATE[key]; }
 function tp3dElNotEsa() { return !tp3dIsWorldCover(); }
 
-// kind: how it's printed (tp3dElMode). flags: its boxes in the Extras group (element_status.js).
+// kind: which print modes it can have. own: the name in its own settings (utils/own_modes.py).
+// flags: its boxes in the Extras group (element_status.js).
 var TP3D_ELEMENTS = {
-    water: { name: 'Water', desc: 'Lakes, rivers and the sea', color: '#6aaede', kind: 'area',
+    water: { name: 'Water', desc: 'Lakes, rivers and the sea', color: '#6aaede', kind: 'area', own: 'Water',
         groups: [['Include', [['colWPondsActive', 'Ponds & lakes'], ['colWSmallRiversActive', 'Small rivers'], ['colWBigRiversActive', 'Big rivers'], ['elOActive', 'Ocean']]]],
         rows: [
             tp3dElNum('colWStreamWidth', 'River width', '×', 0.1, 0.1, 'Makes rivers wider or narrower than normal.', null,
@@ -49,20 +38,20 @@ var TP3D_ELEMENTS = {
             tp3dElSwitch('colWFlattenTop', 'Flat surface', 'Levels each lake, because the height data is often uneven there.', 'FlatttenWater.webp'),
             tp3dElNum('colWInsert', 'Sink into the map', 'mm', 0.1, 0, 'Sets the water lower than the land around it.', 'WaterInsert.webp')
         ] },
-    forest: { name: 'Forest', desc: 'Woods and tree-covered areas', color: '#7fb579', kind: 'area', rows: [
+    forest: { name: 'Forest', desc: 'Woods and tree-covered areas', color: '#7fb579', kind: 'area', own: 'Forest', rows: [
         tp3dElSwitch('elTActive', 'Real trees', 'Also downloads single trees, so the Trees tool in Post-processing plants them where they stand. Maps up to 6 km across.', null, tp3dElNotEsa)
     ] },
-    scree: { name: 'Scree', desc: 'Bare rock and loose stone', color: '#c4b8a8', kind: 'area', rows: [] },
-    mountain: { name: 'Mountain', desc: 'Bare rock and sparse ground', color: '#c4b8a8', kind: 'area', rows: [] },
-    city: { name: 'City Boundaries', desc: 'Built-up areas as one surface', color: '#c3a0c3', kind: 'area', rows: [] },
-    greenspace: { name: 'Greenspace', desc: 'Parks and meadows', color: '#a5cc7b', kind: 'area', rows: [] },
-    farmland: { name: 'Farmland', desc: 'Fields and farmed land', color: '#dcc977', kind: 'area', rows: [] },
-    glacier: { name: 'Glacier', desc: 'Permanent ice and snow', color: '#dfeaf0', kind: 'area', rows: [] },
+    scree: { name: 'Scree', desc: 'Bare rock and loose stone', color: '#c4b8a8', kind: 'area', own: 'Scree', rows: [] },
+    mountain: { name: 'Mountain', desc: 'Bare rock and sparse ground', color: '#c4b8a8', kind: 'area', own: 'Scree', rows: [] },
+    city: { name: 'City Boundaries', desc: 'Built-up areas as one surface', color: '#c3a0c3', kind: 'area', own: 'City', rows: [] },
+    greenspace: { name: 'Greenspace', desc: 'Parks and meadows', color: '#a5cc7b', kind: 'area', own: 'Greenspace', rows: [] },
+    farmland: { name: 'Farmland', desc: 'Fields and farmed land', color: '#dcc977', kind: 'area', own: 'Farmland', rows: [] },
+    glacier: { name: 'Glacier', desc: 'Permanent ice and snow', color: '#dfeaf0', kind: 'area', own: 'Glacier', rows: [] },
     buildings: { name: 'Buildings', desc: 'Houses and towers', color: '#e6caaa', kind: 'none', rows: [
         tp3dElNum('elBHeightMultiplier', 'Height', '×', 0.1, 0.01, '1 is the real height, 2 is twice as tall.', 'BuildingsHeight.webp'),
         tp3dElNum('elBMinPrintMM', 'Smallest footprint', 'mm', 0.01, 0, 'Buildings smaller than this on the print are left out.', 'BuildingSizeFootprint.webp')
     ], foot: 'Buildings are printed together with the map, so they have no print mode.' },
-    roads: { name: 'Roads', desc: 'Roads, paths and railways', color: '#a9aeb3', kind: 'line',
+    roads: { name: 'Roads', desc: 'Roads, paths and railways', color: '#a9aeb3', kind: 'line', own: 'Roads',
         groups: [
             ['Main roads', [['elSHighwaysActive', 'Highways'], ['elSMajorActive', 'Major roads'], ['elSMinorActive', 'Minor roads']]],
             ['Streets', [['elSResidentialActive', 'Residential'], ['elSServiceActive', 'Service roads'], ['elSPedestrianActive', 'Pedestrian streets'], ['elSFootwayActive', 'Footways']]],
@@ -74,31 +63,27 @@ var TP3D_ELEMENTS = {
             tp3dElSwitch('elSFlush', 'Level with the ground',
                 'Roads sit in the map instead of standing on it. Contour Lines, Snow and Color by Height are not available on such maps.', null,
                 function(mode) { return mode !== 'PAINT'; }),
-            tp3dElSwitch('texIncludeRoads', 'Paint roads', 'Colors the roads onto the surface of the map, without any height. Needs a multi-color printer.', 'PaintRoads.webp', tp3dElCanPaintRoads),
             tp3dElNum('elSHeight', function() { return tp3dElState('elSFlush') ? 'Depth' : 'Height'; }, 'mm', 0.05, 0.2,
                 'How far roads stand out of the map, or how deep they sit when level with the ground.', 'RoadHeight.webp', function(mode) { return mode !== 'PAINT'; })
         ] },
-    ski: { name: 'Ski', desc: 'Slopes, lifts and ski areas', color: '#7ea6ee', kind: 'line', flags: ['elXSkiActive', 'elXSkiAreaActive'],
+    ski: { name: 'Ski', desc: 'Slopes, lifts and ski areas', color: '#7ea6ee', kind: 'line', own: 'Ski', flags: ['elXSkiActive', 'elXSkiAreaActive'],
         groups: [['Include', [['elXSkiActive', 'Slopes & lifts'], ['elXSkiAreaActive', 'Ski areas']]]],
         rows: [
             tp3dElSwitch('elXSkiDifficulty', 'Color by difficulty', 'Green, blue, red, black and orange slope lines. Off prints them all blue. Slopes mapped as areas are always gray.', 'SkiSlopeColorByDifficulty.webp', tp3dElSlopes),
-            tp3dElLinesRow(),
-            tp3dElLineWidthRow('Printed width of slopes and lifts. Runways are never thinner than this.', tp3dElSlopes),
-            tp3dElLineHeightRow(tp3dElSlopes)
+            tp3dElNum('ownSkiWidth', 'Line width', 'mm', 0.1, 0.1, 'Printed width of slopes and lifts.', null, tp3dElSlopes),
+            tp3dElNum('ownSkiHeight', 'Height', 'mm', 0.05, 0, 'How far slopes and lifts stand above the ground.', null, tp3dElSlopes)
         ] },
-    plaza: { name: 'Squares', desc: 'Paved squares, on maps up to 25 km', color: '#cdbfa6', kind: 'area', flags: ['elXPlazaActive'], rows: [] },
-    beach: { name: 'Beaches', desc: 'Beach and sand', color: '#f2d98a', kind: 'area', flags: ['elXBeachActive'], rows: [] },
-    golf: { name: 'Golf courses', desc: 'Whole golf courses', color: '#9fdc78', kind: 'area', flags: ['elXGolfActive'], rows: [] },
-    sports: { name: 'Sports fields', desc: 'Pitches and running tracks', color: '#e08e79', kind: 'area', flags: ['elXSportsActive'], rows: [] },
-    runway: { name: 'Runways', desc: 'Airport runways at their real width', color: '#b4b4b4', kind: 'line', flags: ['elXRunwayActive'], rows: [
-        tp3dElLinesRow(),
-        Object.assign(tp3dElLineWidthRow('Runways use their real width, but are never thinner than this.'), { label: 'Smallest width' }),
-        tp3dElLineHeightRow()
+    plaza: { name: 'Squares', desc: 'Paved squares, on maps up to 25 km', color: '#cdbfa6', kind: 'area', own: 'Plaza', flags: ['elXPlazaActive'], rows: [] },
+    beach: { name: 'Beaches', desc: 'Beach and sand', color: '#f2d98a', kind: 'area', own: 'Beach', flags: ['elXBeachActive'], rows: [] },
+    golf: { name: 'Golf courses', desc: 'Whole golf courses', color: '#9fdc78', kind: 'area', own: 'Golf', flags: ['elXGolfActive'], rows: [] },
+    sports: { name: 'Sports fields', desc: 'Pitches and running tracks', color: '#e08e79', kind: 'area', own: 'Sports', flags: ['elXSportsActive'], rows: [] },
+    runway: { name: 'Runways', desc: 'Airport runways at their real width', color: '#b4b4b4', kind: 'line', own: 'Runway', flags: ['elXRunwayActive'], rows: [
+        tp3dElNum('ownRunwayWidth', 'Smallest width', 'mm', 0.1, 0.1, 'Runways are never printed thinner than this.'),
+        tp3dElNum('ownRunwayHeight', 'Height', 'mm', 0.05, 0, 'How far runways stand above the ground.')
     ] },
-    wall: { name: 'City walls', desc: 'Historic town walls', color: '#b8a68e', kind: 'line', flags: ['elXCityWallActive'], rows: [
-        tp3dElLinesRow(),
+    wall: { name: 'City walls', desc: 'Historic town walls', color: '#b8a68e', kind: 'line', own: 'Wall', flags: ['elXCityWallActive'], rows: [
         tp3dElNum('elXWallMultiplier', 'Width', '×', 0.5, 0.1, '1 is the real width. Maps of large areas need more, because real walls are thin.'),
-        tp3dElLineHeightRow()
+        tp3dElNum('ownWallHeight', 'Height', 'mm', 0.05, 0, 'How far the walls stand above the ground.')
     ] }
 };
 var TP3D_EL_MORE = ['farmland', 'ski', 'plaza', 'beach', 'golf', 'sports', 'runway', 'wall'];
@@ -116,7 +101,8 @@ var TP3D_EL_LINE_ICONS = {
 };
 
 // What is open. Kept while the tab is rebuilt (source switch, history).
-var TP3D_EL_VIEW = { selected: 'all', detail: false, more: false, ski: null };
+// choosing: the element whose print modes were opened with "Change only …".
+var TP3D_EL_VIEW = { selected: 'all', detail: false, more: false, ski: null, choosing: null };
 var tp3dElRender = null;
 
 // ── Reading and changing the settings ───────────────────────────────────
@@ -145,7 +131,7 @@ function tp3dElDef(id) {
           help: 'Areas for surfaces such as vineyards. Lines for fences, power lines and the like: strips of a fixed width.' },
         // Open ways of an area element become lines, too.
         Object.assign(tp3dElNum('width', 'Line width', 'mm', 0.1, 0.1, line ? 'Printed width of the lines.' : 'Printed width of thin parts that are mapped as a line.'), { max: 10 })
-    ].concat(line ? [tp3dElLineHeightRow()] : []) };
+    ].concat(line ? [tp3dElNum('height', 'Height', 'mm', 0.05, 0, 'How far the lines stand above the ground.')] : []) };
 }
 /** The elements the current source has: [main, more, custom]. */
 function tp3dElIds() {
@@ -197,6 +183,7 @@ function tp3dElToggle(id) {
     } else {
         tp3dToggleElement(id);
     }
+    tp3dRefreshMapTabVisibility(); // the trail's choice can be locked by what is on (tp3dElForcesTrail)
     if (typeof saveState === 'function') saveState();
 }
 function tp3dElSetSlot(index, field, value) {
@@ -205,34 +192,58 @@ function tp3dElSetSlot(index, field, value) {
 }
 
 // ── Print modes ─────────────────────────────────────────────────────────
-// How an element is printed: the mode of the whole map. Roads and lines have no
-// shell or paint of their own, they stand on the map or are separate pieces.
-function tp3dElMode(id, kind) {
+/** What an element of this kind gets from the shared print mode. */
+function tp3dElShared(kind) {
     var mode = SETTINGS_STATE.elementMode || 'PAINT';
-    if (kind !== 'line') return mode;
-    if (mode === TP3D_EL_SEM) return TP3D_EL_SEM;
-    if (id === 'roads') return tp3dElCanPaintRoads() && ADVANCED_SETTINGS_STATE.texIncludeRoads ? 'PAINT' : 'RAISED';
-    return ADVANCED_SETTINGS_STATE.elXSingleExtruder ? TP3D_EL_SEM : 'RAISED';
+    return kind === 'line' ? (mode === TP3D_EL_SEM ? TP3D_EL_SEM : 'RAISED') : mode;
 }
-// Roads can only be painted while the map has a texture.
-function tp3dElCanPaintRoads() { return tp3dTextureOn(); }
+/** Roads can only be painted while the map has a texture (utils/own_modes.py roads_painted). */
+function tp3dElCanPaintRoads() { return tp3dTextureExportable() && tp3dTextureChecked(); }
+function tp3dElModes(id, kind) {
+    if (kind === 'none') return [];
+    if (kind === 'area') return ['PAINT', TP3D_EL_SEM, TP3D_EL_MEM];
+    return id === 'roads' && tp3dElCanPaintRoads() ? ['RAISED', 'PAINT', TP3D_EL_SEM] : ['RAISED', TP3D_EL_SEM];
+}
+/** The element's own print mode, or null when it follows the shared one. */
+function tp3dElOwnMode(id) {
+    var def = tp3dElDef(id);
+    if (def.kind === 'none') return null;
+    var mode = def.slot ? def.slot.mode : ADVANCED_SETTINGS_STATE['own' + def.own + 'Mode'];
+    return tp3dElModes(id, def.kind).indexOf(mode) >= 0 && mode !== tp3dElShared(def.kind) ? mode : null;
+}
+function tp3dElSetOwnMode(id, mode) {
+    var def = tp3dElDef(id);
+    if (mode === tp3dElShared(def.kind)) mode = 'SHARED';
+    if (def.slot) tp3dElSetSlot(def.index, 'mode', mode);
+    else tp3dElSend('own' + def.own + 'Mode', mode);
+    tp3dRefreshMapTabVisibility(); // whether the trail has to be a separate piece depends on it (tp3dElForcesTrail)
+}
+/**
+ * With all elements in Single Extruder Mode the trail is a separate piece, too, as long as anything that is on is
+ * one: not when every element, road and line that is on has a print mode of its own. With none of them on it is,
+ * as before. The same rule as utils/own_modes.py any_separate_element.
+ */
+function tp3dElForcesTrail() {
+    var on = [].concat.apply([], tp3dElIds()).filter(function(id) { return tp3dElDef(id).kind !== 'none' && tp3dElIsOn(id); });
+    return !on.length || on.some(function(id) { return tp3dElOwnMode(id) === null; });
+}
 function tp3dElSetShared(mode) {
     if (SETTINGS_STATE.elementMode === mode) return;
     SETTINGS_STATE.elementMode = mode;
     tp3dRefreshMapTabVisibility(); // the trail and texture settings depend on it
     tp3dSendMapField({ key: 'elementMode', endpoint: 'update_setting' }, mode);
 }
-// The gap or thickness that belongs to the print mode.
-function tp3dElFitRow(id, def, mode) {
+/** The gap or thickness of an element's own print mode. */
+function tp3dElFitRow(id, def, mode, own) {
     var line = def && def.kind === 'line';
-    if (mode === TP3D_EL_SEM && (line || id === 'all')) {
-        return Object.assign(tp3dElNum(line ? 'elSCutTolerance' : 'toleranceElements', 'Gap around the pieces', 'mm', 0.01, 0,
+    if (mode === TP3D_EL_SEM && (own || line || id === 'all')) {
+        return Object.assign(tp3dElNum(line ? 'elSCutTolerance' : id === 'all' ? 'toleranceElements' : def.slot ? 'gap' : 'own' + def.own + 'Gap', 'Gap around the pieces', 'mm', 0.01, 0,
             'Clearance between a piece and its cutout, so it fits after printing.' + (line ? ' Roads and all other lines share it.' : ''),
             line ? 'RoadCutTolerance.webp' : 'ElementTolerance.webp'), { shared: line && 'for all roads and lines' });
     }
-    if (mode === TP3D_EL_MEM && id === 'all') {
-        return tp3dElNum('elementShellThickness', 'Thickness', 'mm', 0.1, 0.2,
-            'How deep the elements reach into the map. Thinner uses less of their color.', 'elementDepth.webp');
+    if (mode === TP3D_EL_MEM && (own || id === 'all')) {
+        return tp3dElNum(id === 'all' ? 'elementShellThickness' : def.slot ? 'thick' : 'own' + def.own + 'Thick', 'Thickness', 'mm', 0.1, 0.2,
+            'How deep the element reaches into the map. Thinner uses less of its color.', 'elementDepth.webp');
     }
     return null;
 }
@@ -243,11 +254,17 @@ function tp3dElKeepEdgeRow() {
     return Object.assign(tp3dElSwitch('elKeepEdge', 'Keep outer edge',
         'Leaves the outer 1 mm of the map whole: separate pieces and their cutouts end before it. Off: they reach the edge. Shared by everything in Single Extruder Mode, the trail included.', tp3dPictureUrl('howto/KeepOuterEdge')), { shared: 'for all elements' });
 }
+/** The row everything in Single Extruder Mode shares, on the map generator. */
+function tp3dElSharedRows() {
+    return typeof TP3D_IS_MAP_GENERATOR !== 'undefined' ? [tp3dElKeepEdgeRow()] : [];
+}
+function tp3dElAnySingleExtruder() {
+    return SETTINGS_STATE.elementMode === TP3D_EL_SEM || tp3dTrailIsSingleExtruder()
+        || [].concat.apply([], tp3dElIds()).some(function(id) { return tp3dElIsOn(id) && tp3dElOwnMode(id) === TP3D_EL_SEM; });
+}
 function tp3dElAllRows() {
     var fit = tp3dElFitRow('all', null, SETTINGS_STATE.elementMode);
-    var keep = typeof TP3D_IS_MAP_GENERATOR !== 'undefined'
-        && (tp3dTrailIsSingleExtruder() || !!ADVANCED_SETTINGS_STATE.elXSingleExtruder);
-    return (fit ? [fit] : []).concat(keep ? [tp3dElKeepEdgeRow()] : [], [tp3dElMinAreaRow(),
+    return (fit ? [fit] : []).concat([tp3dElMinAreaRow()], tp3dElAnySingleExtruder() ? tp3dElSharedRows() : [], [
         { type: 'range', key: 'colOsmSmoothing', label: 'Smooth outlines', help: 'Rounds the edges of all elements, so they are easier to print.', image: 'ElementSmoothing.webp' }]);
 }
 function tp3dElModeGuide(id, kind, mode) {
@@ -256,7 +273,9 @@ function tp3dElModeGuide(id, kind, mode) {
     return {
         title: mode === 'PAINT' ? 'Painted' : TP3D_EL_MODE_NAMES[mode],
         url: id === 'roads' ? { RAISED: 'RoadHeight.webp', PAINT: 'PaintRoads.webp', SINGLECOLORMODE_REMESH: 'RoadCutTolerance.webp' }[mode]
-            : mode === 'RAISED' ? null : 'SkiSlopeSEM.webp',
+            : mode === 'RAISED' ? null
+            : id === 'runway' ? tp3dPictureUrl('howto/RunwaySingleExtruder') : id === 'wall' ? tp3dPictureUrl('howto/CityWallSingleExtruder')
+            : 'SkiSlopeSEM.webp',
         caption: { RAISED: 'Stands on the map and is printed together with it, in its own color or in the color of the map.',
             PAINT: 'Colored onto the surface of the map, without any height. Needs a multi-color printer.',
             SINGLECOLORMODE_REMESH: 'Printed as separate pieces and pushed into a cutout in the map. No multi-color printer needed.' }[mode]
@@ -304,7 +323,7 @@ function tp3dElList() {
     var ids = tp3dElIds(), more = ids[1].concat(ids[2]);
     function row(id) {
         var all = id === 'all', def = all ? { name: 'All elements' } : tp3dElDef(id);
-        var on = all || tp3dElIsOn(id);
+        var on = all || tp3dElIsOn(id), own = all ? null : tp3dElOwnMode(id);
         var wrap = tp3dEl('div', 'el-row' + (id === TP3D_EL_VIEW.selected ? ' selected' : '') + (on ? '' : ' off'));
         var pick = tp3dEl('button', 'el-pick');
         pick.setAttribute('data-focus', 'pick-' + id);
@@ -312,6 +331,7 @@ function tp3dElList() {
         if (id === TP3D_EL_VIEW.selected) pick.setAttribute('aria-current', 'true');
         pick.appendChild(tp3dElIcon(id, all ? null : def, on));
         pick.appendChild(tp3dEl('span', 'el-name', def.name));
+        if (own && on) pick.appendChild(tp3dEl('span', 'el-badge', TP3D_EL_BADGES[own]));
         pick.addEventListener('click', function() { tp3dSelectElement(id, true); });
         wrap.appendChild(pick);
         if (!all) wrap.appendChild(tp3dElSwitchButton(on, def.name + ' on the map', 'switch-' + id, function() { tp3dElToggle(id); }));
@@ -349,7 +369,7 @@ function tp3dElAddCustom() {
     if (!(TP3D_ELEMENT_STATE.extras && ADVANCED_SETTINGS_STATE.elXCustomActive)) {
         st.slots.slice(0, st.count).forEach(function(s, k) { if (s.enabled) tp3dElSetSlot(k, 'enabled', false); });
     }
-    st.slots[st.count] = Object.assign({}, TP3D_CUSTOM_OSM_DEFAULT, { color: st.slots[st.count].color });
+    st.slots[st.count] = Object.assign({}, TP3D_CUSTOM_OSM_DEFAULT, { mode: 'SHARED', gap: 0.12, thick: 1, height: 0.2, color: st.slots[st.count].color });
     st.count += 1;
     tp3dSendCustomOsm({ action: 'add' });
     tp3dElSetExtras(['elXCustomActive'], true);
@@ -360,7 +380,7 @@ function tp3dElAddCustom() {
 function tp3dElRemoveCustom(index) {
     var st = tp3dCustomOsmState();
     var removed = st.slots.splice(index, 1)[0];
-    st.slots.push(Object.assign({}, TP3D_CUSTOM_OSM_DEFAULT, { color: removed.color }));
+    st.slots.push(Object.assign({}, TP3D_CUSTOM_OSM_DEFAULT, { mode: 'SHARED', gap: 0.12, thick: 1, height: 0.2, color: removed.color }));
     st.count -= 1;
     tp3dSendCustomOsm({ action: 'remove', index: index });
     var any = st.slots.slice(0, st.count).some(function(s) { return s.enabled; });
@@ -368,36 +388,63 @@ function tp3dElRemoveCustom(index) {
     tp3dSelectElement('all', false);
 }
 
-// One element is printed like all others: what that is, and where to change it.
-function tp3dElSharedMode(id, kind, mode) {
+/** One element that is printed like all others: what that is, and where to change it. */
+function tp3dElSharedMode(id, def, mode) {
     var box = tp3dEl('div', 'el-shared');
     var text = tp3dEl('div', 'el-shared-text');
     text.appendChild(tp3dEl('span', 'el-label', 'Print mode: ' + TP3D_EL_MODE_NAMES[mode]));
-    text.appendChild(tp3dEl('span', 'el-hint', 'Set for all elements together'));
+    text.appendChild(tp3dEl('span', 'el-hint', 'Same as all elements'));
     box.appendChild(text);
     var forAll = tp3dEl('button', 'el-small', 'Change for all');
     forAll.setAttribute('data-focus', 'mode-all');
     forAll.addEventListener('click', function() { tp3dSelectElement('all', true); });
+    var forOne = tp3dEl('button', 'el-small', 'Change only ' + def.name);
+    forOne.setAttribute('data-focus', 'mode-own');
+    forOne.addEventListener('click', function() {
+        TP3D_EL_VIEW.choosing = id;
+        tp3dElRender();
+        var now = document.querySelector('.el-detail .element-mode-btn.active');
+        if (now) now.focus({ preventScroll: true });
+    });
     box.appendChild(forAll);
-    var guide = tp3dElModeGuide(id, kind, mode);
-    tp3dElGuide(box, 'mode-' + (kind === 'area' ? '' : id === 'roads' ? 'roads-' : 'line-') + mode, guide.title, guide.url, guide.caption);
+    box.appendChild(forOne);
     return box;
 }
-function tp3dElModeTiles() {
+function tp3dElModeTiles(id, def, mode, own) {
+    var kind = def ? def.kind : 'area';
     var block = tp3dEl('div', 'el-modes element-mode-row');
+    // The pictures are for the whole map only, so nobody takes one element's print modes for them.
+    if (def && !own && TP3D_EL_VIEW.choosing !== id) {
+        block.appendChild(tp3dElSharedMode(id, def, mode));
+        return block;
+    }
     var head = tp3dEl('div', 'el-modes-head');
-    head.appendChild(tp3dEl('span', 'el-label', 'Print mode for all elements'));
+    head.appendChild(tp3dEl('span', 'el-label', def ? 'Print mode only for ' + def.name : 'Print mode for all elements'));
+    if (def) {
+        var reset = tp3dEl('button', 'el-link', 'Same as all elements');
+        reset.setAttribute('data-focus', 'mode-reset');
+        reset.addEventListener('click', function() {
+            TP3D_EL_VIEW.choosing = null;
+            tp3dElSetOwnMode(id, 'SHARED');
+            tp3dElRender();
+        });
+        head.appendChild(reset);
+    }
     block.appendChild(head);
-    var tiles = tp3dEl('div', 'element-mode-switch');
-    ELEMENT_MODE_OPTIONS.forEach(function(opt) {
-        var m = opt[0], active = m === SETTINGS_STATE.elementMode;
-        var btn = tp3dEl('button', 'element-mode-btn' + (active ? ' active' : ''));
-        btn.setAttribute('aria-pressed', String(active));
+    var tiles = tp3dEl('div', 'element-mode-switch' + (def ? ' el-plain' : ''));
+    var subs = { RAISED: 'Stands on the map', PAINT: 'Flat color on the map', SINGLECOLORMODE_REMESH: 'Separate pieces', MULTI_EXTRUDER: 'Thin layer in the map' };
+    tp3dElModes(id, kind).forEach(function(m) {
+        var guide = tp3dElModeGuide(id, kind, m);
+        var btn = tp3dEl('button', 'element-mode-btn' + (m === mode ? ' active' : ''));
+        btn.setAttribute('aria-pressed', String(m === mode));
         btn.setAttribute('data-focus', 'mode-' + m);
-        btn.append(tp3dPicture(ELEMENT_MODE_PICTURES[m]), tp3dEl('span', 'el-mode-name', opt[1]));
-        tp3dElGuide(btn, 'mode-' + m, opt[1], opt[2], opt[3]);
+        if (!def) btn.appendChild(tp3dPicture(ELEMENT_MODE_PICTURES[m]));
+        btn.appendChild(tp3dEl('span', 'el-mode-name', guide.title));
+        if (def) btn.appendChild(tp3dEl('span', 'el-mode-sub', subs[m]));
+        tp3dElGuide(btn, 'mode-' + (kind === 'area' ? '' : id === 'roads' ? 'roads-' : 'line-') + m, guide.title, guide.url, guide.caption);
         btn.addEventListener('click', function() {
-            tp3dElSetShared(m);
+            if (def) tp3dElSetOwnMode(id, m);
+            else tp3dElSetShared(m);
             tp3dElRender();
         });
         tiles.appendChild(btn);
@@ -538,8 +585,8 @@ function tp3dElBuildRow(id, def, r) {
 
 function tp3dElDetail() {
     var id = TP3D_EL_VIEW.selected, def = id === 'all' ? null : tp3dElDef(id);
-    var on = !def || tp3dElIsOn(id);
-    var kind = def ? def.kind : 'area', mode = tp3dElMode(id, kind);
+    var on = !def || tp3dElIsOn(id), own = def ? tp3dElOwnMode(id) : null;
+    var kind = def ? def.kind : 'area', mode = own || tp3dElShared(kind);
     var detail = tp3dEl('section', 'el-detail' + (on ? '' : ' off'));
     detail.setAttribute('data-element', id);
     if (def) detail.style.setProperty('--el-color', def.color);
@@ -600,14 +647,33 @@ function tp3dElDetail() {
             body.appendChild(group);
         });
     }
-    if (!def) body.appendChild(tp3dElModeTiles());
-    else if (kind !== 'none') body.appendChild(tp3dElSharedMode(id, kind, mode));
-    var fit = def ? tp3dElFitRow(id, def, mode) : null;
-    var rows = def ? (fit ? [fit] : []).concat(def.kind === 'area' ? [tp3dElMinAreaRow()] : [], def.rows.filter(function(r) { return !r.when || r.when(mode); })) : tp3dElAllRows();
+    if (kind !== 'none') body.appendChild(tp3dElModeTiles(id, def, mode, own));
+    var fit = def ? tp3dElFitRow(id, def, mode, own) : null;
+    var rows = def ? (fit ? [fit] : []).concat(fit && mode === TP3D_EL_SEM ? tp3dElSharedRows() : [], def.kind === 'area' ? [tp3dElMinAreaRow()] : [], def.rows.filter(function(r) { return !r.when || r.when(mode); })) : tp3dElAllRows();
     if (rows.length) {
         var settings = tp3dEl('div', 'el-settings');
         rows.forEach(function(r) { settings.appendChild(tp3dElBuildRow(id, def, r)); });
         body.appendChild(settings);
+    }
+    if (!def) {
+        var differing = [].concat.apply([], tp3dElIds()).filter(function(x) { return tp3dElIsOn(x) && tp3dElOwnMode(x); });
+        if (differing.length) {
+            var owns = tp3dEl('div', 'el-owns');
+            owns.appendChild(tp3dEl('div', 'el-label', 'Elements with their own print mode'));
+            differing.forEach(function(x) {
+                var line = tp3dEl('div', 'el-own');
+                var open = tp3dEl('button', 'el-link', tp3dElDef(x).name);
+                open.addEventListener('click', function() { tp3dSelectElement(x, true); });
+                var shared = tp3dEl('button', 'el-small', 'Same as all');
+                shared.setAttribute('aria-label', 'Use the print mode of all elements for ' + tp3dElDef(x).name);
+                shared.addEventListener('click', function() { tp3dElSetOwnMode(x, 'SHARED'); tp3dElRender(); });
+                line.appendChild(open);
+                line.appendChild(tp3dEl('span', 'el-hint', x === 'roads' && tp3dElOwnMode(x) === 'PAINT' ? 'Painted' : TP3D_EL_MODE_NAMES[tp3dElOwnMode(x)]));
+                line.appendChild(shared);
+                owns.appendChild(line);
+            });
+            body.appendChild(owns);
+        }
     }
     if (def && def.foot) body.appendChild(tp3dEl('p', 'el-note', def.foot));
     if (id === 'roads' && !tp3dElCanPaintRoads()) body.appendChild(tp3dEl('p', 'el-note', tp3dElNoPaintReason()));
@@ -624,6 +690,7 @@ function tp3dElDetail() {
 function tp3dSelectElement(id, open) {
     TP3D_EL_VIEW.selected = id;
     TP3D_EL_VIEW.detail = !!open;
+    TP3D_EL_VIEW.choosing = null;
     if (TP3D_EL_MORE.indexOf(id) >= 0 || tp3dElCustomIndex(id) >= 0) TP3D_EL_VIEW.more = true;
     TP3D_GUIDE_STATE.pinnedId = TP3D_GUIDE_STATE.hoveredId = null;
     if (tp3dElRender) tp3dElRender();
@@ -633,7 +700,6 @@ function tp3dSelectElement(id, open) {
 
 // Why roads can't be painted right now.
 function tp3dElNoPaintReason() {
-    if (!tp3dTexturePaintMode()) return 'Roads can only be painted onto the map in the print mode Paint.';
     if (!tp3dHas3mf()) return 'To paint roads onto the map, install the free 3MF addon.';
     if (TP3D_3MF_EXPORT_DISABLED) return 'To paint roads onto the map, turn 3MF export on (Export tab).';
     return 'To paint roads onto the map, turn on "Use Texture" on the Other tab.';
@@ -702,7 +768,7 @@ function tp3dElShowGuide() {
         var kind = def ? def.kind : 'area';
         var first = def && def.rows.filter(function(r) { return r.image; })[0];
         TP3D_GUIDE_STATE.pinnedId = kind === 'none' ? 'el-row-' + first.key
-            : 'el-mode-' + (kind === 'area' ? '' : TP3D_EL_VIEW.selected === 'roads' ? 'roads-' : 'line-') + tp3dElMode(TP3D_EL_VIEW.selected, kind);
+            : 'el-mode-' + (kind === 'area' ? '' : TP3D_EL_VIEW.selected === 'roads' ? 'roads-' : 'line-') + ((def && tp3dElOwnMode(TP3D_EL_VIEW.selected)) || tp3dElShared(kind));
     }
     tp3dGuideDisplay();
 }

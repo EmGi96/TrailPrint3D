@@ -32,6 +32,7 @@
 .el-icon svg { display: block; width: 100%; height: 100%; }
 .el-icon.on { color: #141516; }
 :is(.el-pick[data-element="all"], .el-detail[data-element="all"]) .el-icon { background: var(--accent); color: #fff; }
+.el-badge { flex: none; padding: 1px 7px; border-radius: 6px; background: #3b4046; color: var(--text-primary); font-size: 12px; font-weight: 500; }
 .el-tab .el-more { flex: none; display: flex; align-items: center; gap: 8px; min-height: 42px; margin-top: 6px; padding: 0 10px; border: 0; border-top: 1px solid var(--el-line); background: none; color: var(--text-secondary); text-align: left; }
 .el-more .el-name { font-weight: 600; }
 .el-more .el-count { font-size: 13px; color: var(--text-muted); }
@@ -89,6 +90,8 @@
 .settings-modal-box .el-modes .element-mode-btn:hover:not(.active) { background: var(--surface-raised); }
 .el-modes .element-mode-btn img { display: block; width: 100%; max-width: 132px; height: auto; pointer-events: none; }
 .el-mode-name { font-size: 13.5px; font-weight: 600; }
+.el-mode-sub { font-size: 13px; font-weight: 400; color: var(--text-secondary); }
+.settings-modal-box .el-plain .element-mode-btn { padding: 12px 8px; justify-content: center; }
 
 .el-setting { display: flex; align-items: center; gap: 14px; min-height: 46px; box-sizing: border-box; padding: 5px 0; border-top: 1px solid var(--el-line); }
 .el-setting.tall { flex-wrap: wrap; padding: 10px 0; }
@@ -113,6 +116,11 @@
 .el-tab input[type=color] { flex: none; width: 52px; height: 34px; padding: 3px; border: 1px solid var(--set-input-border); border-radius: var(--radius-control); background: var(--set-input-bg); cursor: pointer; }
 .el-range input { width: 130px; }
 .el-range-value { width: 38px; text-align: right; }
+
+.el-own { display: flex; align-items: center; gap: 10px; min-height: 44px; border-top: 1px solid var(--el-line); }
+.el-owns > .el-label { margin-bottom: 4px; }
+.el-own .el-link { font-size: 14px; color: var(--text-primary); text-decoration-color: var(--line-strong); }
+.el-own .el-hint { flex: 1; }
 
 .el-tab .el-small { min-height: 32px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--surface-raised); font-size: 13px; font-weight: 500; }
 .el-small:hover { background: var(--surface-hover); }
