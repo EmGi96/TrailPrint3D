@@ -1686,26 +1686,13 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
     show_water: BoolProperty(name=_("Water & Ocean"), default=False)  # type: ignore
     show_roads: BoolProperty(name=_("Roads"), default=False)  # type: ignore
     # Railways: a Roads sub-category, but built like the line Extras (own
-    # color, fixed printed width) -- see utils/osm/extras.py.
+    # color), as wide and high as the roads -- see utils/osm/extras.py.
     el_sRailwayActive: BoolProperty(
         name=_("Railways"),
         default=False,
         description=_tip(
-            "Railways, narrow-gauge and light rail lines and funiculars, in their own color. Tunnels and yard tracks are left out"
+            "Railways, narrow-gauge and light rail lines and funiculars, in their own color, as wide and high as the roads. Tunnels and yard tracks are left out"
         ),
-    )  # type: ignore
-    el_sRailwayWidth: FloatProperty(
-        name=_("Railway Width"),
-        default=0.6,
-        min=0.1,
-        max=10.0,
-        description=_tip("Printed width (mm) of the railways"),
-    )  # type: ignore
-    el_sRailwayHeight: FloatProperty(
-        name=_("Railway Height"),
-        default=0.2,
-        min=0.0,
-        description=_tip("Height (mm) of the railways above the terrain, independent of the road height"),
     )  # type: ignore
     # "Extras" composite (utils/osm/extras.py): master + one sub-flag per entry.
     show_extras: BoolProperty(name=_("Extras"), default=False)  # type: ignore
@@ -1720,7 +1707,7 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
         name=_("Color by Difficulty"),
         default=True,
         description=_tip(
-            "Give downhill ski slopes a color per difficulty: green novice, blue easy, red intermediate, black advanced/expert, orange freeride/extreme. Slopes without a difficulty stay blue"
+            "Green, blue, red, black and orange slope lines. Off prints them all blue. Slopes mapped as areas come with Ski Areas and are always gray"
         ),
     )  # type: ignore
     el_xSingleExtruder: BoolProperty(
@@ -1733,7 +1720,12 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
     el_xSkiAreaActive: BoolProperty(
         name=_("Ski Areas"),
         default=False,
-        description=_tip("Ski resort areas (landuse=winter_sports)"),
+        description=_tip("Ski resort areas, and slopes mapped as areas in gray"),
+    )  # type: ignore
+    el_xPlazaActive: BoolProperty(
+        name=_("Squares / Pedestrian Areas"),
+        default=False,
+        description=_tip("Paved squares and other pedestrian areas"),
     )  # type: ignore
     el_xBeachActive: BoolProperty(
         name=_("Beach / Sand"),
@@ -2005,6 +1997,8 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
     element_color_skilift: _element_color_prop("SKILIFT")  # type: ignore
     element_color_skinordic: _element_color_prop("SKINORDIC")  # type: ignore
     element_color_skiarea: _element_color_prop("SKIAREA")  # type: ignore
+    element_color_skislopearea: _element_color_prop("SKISLOPEAREA")  # type: ignore
+    element_color_plaza: _element_color_prop("PLAZA")  # type: ignore
     element_color_railway: _element_color_prop("RAILWAY")  # type: ignore
     element_color_runway: _element_color_prop("RUNWAY")  # type: ignore
     element_color_citywall: _element_color_prop("CITYWALL")  # type: ignore

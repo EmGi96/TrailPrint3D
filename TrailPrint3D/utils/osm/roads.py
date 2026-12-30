@@ -141,6 +141,13 @@ def _compute_half_width(
     return half_width, False
 
 
+def road_half_width(tp3d, scale_hor: float) -> tuple[float, bool]:
+    """_compute_half_width with the scene's road settings (railways too)."""
+    return _compute_half_width(
+        scale_hor, max(0.2, float(tp3d.el_sMultiplier)), bool(tp3d.el_sEnforceMinWidth)
+    )
+
+
 # ---------------------------------------------------------------------------
 # Geometry helper
 # ---------------------------------------------------------------------------

@@ -486,13 +486,14 @@ def fetch_osm_combined(
     # list so adding a relation's member ways doesn't rescan the whole bucket
     # for every relation. Keyed by type too: node/way/relation ids overlap.
     per_kind_seen: dict = {kind: set() for kind in missing}
+    slope_edges = _extras.slope_edges(elements)
     for element in elements:
         if element.get("type") == "node":
             continue
         # One classic kind at most, plus any extras on top: a ski slope that
         # is also a highway=track must reach both STREETS and SKISLOPE.
         kinds_hit = [_classify_element(element, missing, settings)]
-        kinds_hit += _extras.classify(element, missing)
+        kinds_hit += _extras.classify(element, missing, slope_edges)
         for kind in kinds_hit:
             if kind is None:
                 continue

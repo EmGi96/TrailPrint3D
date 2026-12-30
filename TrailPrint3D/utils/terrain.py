@@ -18,6 +18,9 @@ from .dataclasses import GenerationContext
 from .geometry2d import polygonize, union_all
 from .osm import extras as _extras
 
+# Squares closer together than this (mm) are joined.
+_SQUARE_GAP = 0.6
+
 _COLORING_EMPTY = object()
 _COLORING_PAINTED = object()
 _COLORING_FILTERED = object()
@@ -465,7 +468,7 @@ def coloring_main(
     # extras.ribbon_half_width -- and kept out of Taubin smoothing like rivers.
     _is_extra = kind in _extras.EXTRA_KIND_NAMES
     _extra_line_width = (
-        _extras.line_width(bpy.context.scene.tp3d, kind) if _is_extra else 0.0
+        _extras.line_width(bpy.context.scene.tp3d, kind, scaleHor) if _is_extra else 0.0
     )
     _wall_multiplier = bpy.context.scene.tp3d.el_xWallMultiplier
 
@@ -796,6 +799,13 @@ def coloring_main(
     print(
         f"  [coloring_main] Shapely union+subtract ({kind}): {time.time() - _t_shapely:.3f}s  pos={len(pos_geoms)}  neg={len(neg_geoms)}"
     )
+
+    if kind == "PLAZA" and final_geom is not None and not final_geom.is_empty:
+        # A square is often mapped in pieces: close the slits between them,
+        # too thin to print.
+        final_geom = _g2d.validate(
+            final_geom.buffer(_SQUARE_GAP / 2, quad_segs=3).buffer(-_SQUARE_GAP / 2, quad_segs=3)
+        )
 
     # An extra's lines -- its ribbons: ski lifts, pistes, railways,
     # runways, a custom Line slot, an Area slot's open ways -- are built

@@ -693,6 +693,8 @@ def features_from_tiles(fetched, progress_callback=None):
                 tags = el.get("tags") or {}
                 if el_type == "way" and not tags and el["id"] in member_way_ids:
                     continue  # skeleton way, drawn as part of its relation
+                if kind == "STREETS" and "PLAZA" in fetched and _extras.is_pedestrian_area(tags):
+                    continue  # drawn as a square
                 if len(features) >= MAX_FEATURES:
                     truncated = True
                     continue

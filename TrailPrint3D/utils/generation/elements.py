@@ -735,6 +735,14 @@ def _rg_build_terrain_elements(
                 print(
                     f"INFO: MAP IS TOO BIG FOR {key.upper()} (< {max_size} km required)"
                 )
+                if key == "plaza" and map_km <= const.EXTRAS_MAXSIZE:
+                    _progress.WarningsOverlay.add_warning(
+                        _rpt("Map too big for the squares (< {max_size} km required).").format(
+                            max_size=int(max_size)
+                        ),
+                        "warn",
+                    )
+                    continue
                 if key in _extras.EXTRA_KEYS:
                     # One warning for the whole group, below.
                     _too_big_chips.add(_chip_key(key))
@@ -939,7 +947,11 @@ def _rg_build_buildings_and_roads(
             )
             if result is not None:
                 roads, roads_polygon = result
-                if _roads_full_depth:
+                roads_polygon = _beside_railways(gen, terrain, roads_polygon, _roads_full_depth)
+                if roads_polygon is None:
+                    bpy.data.objects.remove(roads, do_unlink=True)
+                    roads = gen.runtime.roadObj = gen.runtime.roadUnion = None
+                elif _roads_full_depth:
                     roads_polygon = _beside_buildings(
                         gen, terrain, roads_polygon, road_level_radius(roads), "Roads"
                     )
@@ -999,13 +1011,39 @@ def _rg_build_buildings_and_roads(
     _rg_build_line_roads(gen, terrain, obj, _surface)
 
 
+def _beside_railways(gen, terrain, roads_polygon, full_depth):
+    """The roads' footprint without the railways, which win where the two
+    cross. As separate pieces they keep the cut tolerance to each other. None
+    when no road is left."""
+    from .. import geometry2d as _g2d
+
+    line_polys = terrain.get("_line_polys") or {}
+    railways = line_polys.get("RAILWAY")
+    if railways is None or railways.is_empty or roads_polygon is None:
+        return roads_polygon
+    if full_depth:
+        width = _extras.line_width(bpy.context.scene.tp3d, "RAILWAY", gen.runtime.sScaleHor)
+        railways = _beside_buildings(gen, terrain, railways, width, "Railways")
+        terrain["_railways_beside_buildings"] = True
+        if railways is None or railways.is_empty:
+            line_polys.pop("RAILWAY")
+            return roads_polygon
+        line_polys["RAILWAY"] = railways
+        railways = railways.buffer(
+            max(0.025, float(gen.elevation.el_sCutTolerance)), join_style="mitre"
+        )
+    left = _g2d.validate(roads_polygon.difference(railways))
+    return None if left is None or left.is_empty else left
+
+
 def _rg_build_line_roads(gen, terrain, obj, surface):
     """The extras' lines (ski lifts, pistes, railways, runways, custom
     lines -- coloring_main's lines_out) become strips standing on the map
     like roads, each in its element's color: a placeholder object per
     element here, cut and rebuilt from the terrain grid by the same steps as
-    the roads (_cut_roads_from_terrain_and_elements, _finalise_roads). Roads
-    win where they overlap, then the overlap priority's order."""
+    the roads (_cut_roads_from_terrain_and_elements, _finalise_roads). Where
+    they overlap, railways win over roads (which were cut for them already,
+    _beside_railways), then roads, then the overlap priority's order."""
     from .. import geometry2d as _g2d
     from ..metadata import writeMetadata  # deferred to avoid circular import at load time
     from ..osm.roads import compute_full_depth_bottom_z, roads_cut_into_map
@@ -1021,17 +1059,36 @@ def _rg_build_line_roads(gen, terrain, obj, surface):
         return
     terrain_tris = _strip_terrain(gen, terrain, obj, surface)
     tp3d = bpy.context.scene.tp3d
-    taken = terrain.get("roads_polygon")
-    # Footprints of the separate pieces built so far (full-depth roads, then
-    # full-depth line strips). Each piece's cutout is its footprint grown by
+    roads_polygon = terrain.get("roads_polygon")
+    if "RAILWAY" in line_polys and _extras.railways_widened(tp3d, gen.runtime.sScaleHor):
+        from ...props import any_road_active  # deferred to avoid circular import
+
+        if not any_road_active(tp3d):  # else the roads said so
+            _progress.WarningsOverlay.add_warning(
+                _rpt("Some railways were too thin and made thicker"), "warn"
+            )
+    taken = None
+    # Footprints of the separate pieces built so far (full-depth railways, then
+    # roads, then line strips). Each piece's cutout is its footprint grown by
     # the cut tolerance, so two pieces sharing an edge would sit in one
     # cutout with no play between them: a later piece keeps that same
     # tolerance away from the earlier ones.
-    separate = taken if terrain.get("roads_bottom_z") is not None else None
+    separate = None
+    roads_separate = terrain.get("roads_bottom_z") is not None
+
+    def add(union, polygon):
+        if polygon is None or polygon.is_empty:
+            return union
+        return polygon if union is None or union.is_empty else union.union(polygon)
+
+    if "RAILWAY" not in line_polys:
+        taken = roads_polygon
+        separate = roads_polygon if roads_separate else None
     gap = max(0.025, float(gen.elevation.el_sCutTolerance))
     _order = _terrain_priority_order()
-    for kind in sorted(line_polys, key=lambda k: _order.index(k.lower())):
+    for kind in sorted(line_polys, key=lambda k: (k != "RAILWAY", _order.index(k.lower()))):
         polygon = line_polys[kind]
+        width = float(_extras.line_width(tp3d, kind, gen.runtime.sScaleHor or 0.0))
         # A separate piece cut into the map when the Extras card's Single
         # Extruder Mode is on, else the map's mode (railways: always).
         line_mode = _extras.line_mode(tp3d, kind, gen.settings.elementMode)
@@ -1048,20 +1105,19 @@ def _rg_build_line_roads(gen, terrain, obj, surface):
             polygon = _g2d.validate(
                 polygon.difference(separate.buffer(gap, join_style="mitre"))
             )
-        if full_depth:
+        if full_depth and not (kind == "RAILWAY" and terrain.get("_railways_beside_buildings")):
             polygon = _beside_buildings(
-                gen, terrain, polygon, float(_extras.line_width(tp3d, kind)),
-                _extras.EXTRAS_BY_KIND[kind].label,
+                gen, terrain, polygon, width, _extras.EXTRAS_BY_KIND[kind].label
             )
+        taken = add(taken, polygon)
+        if full_depth:
+            separate = add(separate, polygon)
+        if kind == "RAILWAY":
+            taken = add(taken, roads_polygon)
+            if roads_separate:
+                separate = add(separate, roads_polygon)
         if polygon is None or polygon.is_empty:
             continue
-        taken = polygon if taken is None or taken.is_empty else taken.union(polygon)
-        if full_depth:
-            separate = (
-                polygon
-                if separate is None or separate.is_empty
-                else separate.union(polygon)
-            )
         mesh = bpy.data.meshes.new(f"{kind}_lines")
         mat = bpy.data.materials.get(KIND_MATERIAL_OVERRIDE.get(kind, kind))
         if mat is not None:
@@ -1077,7 +1133,7 @@ def _rg_build_line_roads(gen, terrain, obj, surface):
         if line_mode != gen.settings.elementMode and line_mode == _extras.SINGLE_EXTRUDER_MODE:
             obj[_extras.SEPARATE_LINES_PROP] = True
         terrain[f"{kind.lower()}_lines"] = line_obj
-        # Its own height (Line Height / Railway Height), not the roads'.
+        # Its own height (Line Height), not the roads' (railways: theirs).
         height = _extras.line_height(tp3d, kind)
         terrain["_line_roads"].append(
             {
@@ -1091,7 +1147,7 @@ def _rg_build_line_roads(gen, terrain, obj, surface):
                     else None
                 ),
                 # level_road_tops reaches across the strip's width.
-                "radius": float(_extras.line_width(tp3d, kind)),
+                "radius": width,
             }
         )
 

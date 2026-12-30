@@ -3431,8 +3431,8 @@ __COMMON_CSS__
         const PALETTE_ROLES = ['BASE', 'MOUNTAIN', 'GLACIER', 'WATER', 'FOREST', 'GREENSPACE',
                                'FARMLAND', 'CITY', 'BUILDINGS', 'ROADS', 'TRAIL', 'YELLOW',
                                'SKISLOPE', 'SKINOVICE', 'SKIINTERMEDIATE', 'SKIADVANCED', 'SKIFREERIDE',
-                               'SKILIFT', 'SKINORDIC', 'SKIAREA', 'RAILWAY', 'RUNWAY',
-                               'CITYWALL', 'BEACH', 'GOLF', 'SPORTS'];
+                               'SKILIFT', 'SKINORDIC', 'SKIAREA', 'SKISLOPEAREA', 'RAILWAY', 'RUNWAY',
+                               'CITYWALL', 'PLAZA', 'BEACH', 'GOLF', 'SPORTS'];
         // Custom element slots are not part of a palette (color_styles.CUSTOM_ROLES):
         // their colors are set with the slot and a palette leaves them alone.
         const PALETTE_LABELS = {
@@ -3442,13 +3442,13 @@ __COMMON_CSS__
             SKISLOPE: 'Ski Slopes', SKINOVICE: 'Novice Slopes', SKIINTERMEDIATE: 'Intermediate Slopes',
             SKIADVANCED: 'Advanced / Expert Slopes', SKIFREERIDE: 'Freeride / Extreme Slopes',
             SKILIFT: 'Ski Lifts', SKINORDIC: 'Cross-Country Trails',
-            SKIAREA: 'Ski Area', RAILWAY: 'Railways', RUNWAY: 'Runways', CITYWALL: 'City Walls', BEACH: 'Beach / Sand',
+            SKIAREA: 'Ski Area', SKISLOPEAREA: 'Slope Areas', RAILWAY: 'Railways', RUNWAY: 'Runways', CITYWALL: 'City Walls', PLAZA: 'Squares', BEACH: 'Beach / Sand',
             GOLF: 'Golf Course', SPORTS: 'Sports Pitches',
         };
         // The OSM "Extras" roles only get a swatch on maps that use them.
         const PALETTE_OPTIONAL_ROLES = new Set(['SKISLOPE', 'SKINOVICE', 'SKIINTERMEDIATE',
-                                                'SKIADVANCED', 'SKIFREERIDE', 'SKILIFT', 'SKINORDIC', 'SKIAREA',
-                                                'RAILWAY', 'RUNWAY', 'CITYWALL', 'BEACH', 'GOLF', 'SPORTS']);
+                                                'SKIADVANCED', 'SKIFREERIDE', 'SKILIFT', 'SKINORDIC', 'SKIAREA', 'SKISLOPEAREA',
+                                                'RAILWAY', 'RUNWAY', 'CITYWALL', 'PLAZA', 'BEACH', 'GOLF', 'SPORTS']);
         let paletteTimer = null;
         let paletteEdits = {};   // role -> hex, picked in the panel but not sent yet
         function paletteList() {

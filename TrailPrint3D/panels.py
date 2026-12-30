@@ -895,17 +895,12 @@ def _draw_element_box(layout, props):
                     rows=5,
                 )
                 # Not a road tier -- built like the line Extras, in its
-                # own color and width (utils/osm/extras.py).
-                rail = col.row(align=True)
-                rail.prop(
+                # own color (utils/osm/extras.py).
+                col.prop(
                     props,
                     "el_sRailwayActive",
                     icon="CHECKBOX_HLT" if props.el_sRailwayActive else "CHECKBOX_DEHLT",
                 )
-                rail_width = rail.row(align=True)
-                rail_width.enabled = props.el_sRailwayActive
-                rail_width.prop(props, "el_sRailwayWidth", text=_("Width"))
-                rail_width.prop(props, "el_sRailwayHeight", text=_("Height"))
                 row = sub.row(align=True)
                 row.prop(props, "el_sMultiplier")
                 row.prop(props, "el_sHeight")

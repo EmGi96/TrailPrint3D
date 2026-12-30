@@ -592,7 +592,7 @@ var COMPOSITE_ELEMENTS = {
             { key: 'elSTrackActive', label: 'Tracks' },
             { key: 'elSPathActive', label: 'Trails/Paths' },
             { key: 'elSRacewayActive', label: 'Raceways' },
-            // Not a road tier: its own color + width (utils/osm/extras.py).
+            // Not a road tier: its own color (utils/osm/extras.py).
             { key: 'elSRailwayActive', label: 'Railways' }
         ],
         numberFields: [
@@ -602,11 +602,7 @@ var COMPOSITE_ELEMENTS = {
               previewCaption: 'How high the roads stick out of the map.' },
             { key: 'elSCutTolerance', label: 'Cut Tolerance', step: 0.05, min: 0, singleExtruderOnly: true,
               preview: 'https://trailprint3d.com/images/howto/RoadCutTolerance.webp',
-              previewCaption: 'Tolerance for the roads in Single Extruder Mode.' },
-            { key: 'elSRailwayWidth', label: 'Railway Width (mm)', step: 0.1, min: 0.1, max: 10,
-              title: 'Printed width of the railways' },
-            { key: 'elSRailwayHeight', label: 'Railway Height (mm)', step: 0.05, min: 0,
-              title: 'Height of the railways above the terrain, independent of the road height' }
+              previewCaption: 'Tolerance for the roads in Single Extruder Mode.' }
         ],
         extraFields: tp3dBuildRoadsPaintField
     },
@@ -617,6 +613,7 @@ var COMPOSITE_ELEMENTS = {
         checkboxes: [
             { key: 'elXSkiActive', label: 'Ski Slopes & Lifts' },
             { key: 'elXSkiAreaActive', label: 'Ski Areas' },
+            { key: 'elXPlazaActive', label: 'Squares / Pedestrian Areas' },
             { key: 'elXBeachActive', label: 'Beach / Sand' },
             { key: 'elXGolfActive', label: 'Golf Courses' },
             { key: 'elXRunwayActive', label: 'Airport Runways' },
@@ -645,7 +642,7 @@ function tp3dBuildSkiDifficultyField() {
     var checkbox = tp3dBuildCheckboxField({
         key: 'elXSkiDifficulty',
         label: 'Color Ski Slopes by Difficulty',
-        title: 'Green novice, blue easy, red intermediate, black advanced/expert, orange freeride/extreme. Slopes without a difficulty stay blue',
+        title: 'Green, blue, red, black and orange slope lines. Off prints them all blue. Slopes mapped as areas come with Ski Areas and are always gray',
         preview: 'https://trailprint3d.com/images/howto/SkiSlopeColorByDifficulty.webp'
     });
     var checklist = document.createElement('div');

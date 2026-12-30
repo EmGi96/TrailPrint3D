@@ -361,6 +361,7 @@ def fetch_osm_data(
         )
         return None
 
+    data["elements"] = _extras.split_response(kind, data.get("elements", []))
     with open(cache_path, "w", encoding="utf-8") as f:
         json.dump(data, f)
 
@@ -391,6 +392,11 @@ def fetch_tier_polylines(
     empty dict rather than ``None`` so the caller can decide how to handle it
     (warn, sub-tile, etc.) without crashing.
     """
+    tp3d = bpy.context.scene.tp3d
+    # With Squares on, an area is painted; its outline isn't a street as well.
+    squares_on = (
+        _extras.kind_active(tp3d, "PLAZA") and tp3d.sMapInKm <= const.PLAZA_MAXSIZE
+    )
     lat_step = 2.0
     lon_step = 2.0
     lat_step = min(lat_step, max_lat - min_lat)
@@ -483,6 +489,8 @@ def fetch_tier_polylines(
                 continue
             tags = el.get("tags", {}) or {}
             highway = tags.get("highway", "")
+            if squares_on and _extras.is_pedestrian_area(tags):
+                continue
             if (
                 highway == "service"
                 and exclude_alleys
