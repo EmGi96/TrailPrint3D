@@ -428,6 +428,60 @@ def test_reset_restores_every_default():
     assert _without_skipped(saved) == _without_skipped(json.loads(json.dumps(expected)))
 
 
+def test_settings_from_before_the_shared_smallest_area():
+    """Changed thresholds stay, untouched ones become the shared value."""
+    from TrailPrint3D.utils.min_area import min_area
+
+    tp3d = _open_map_generator()
+
+    def reopened(**old):
+        ui_state.save_generator_settings(tp3d)
+        with open(MAP_FILE, encoding="utf-8") as f:
+            data = json.load(f)
+        for key in ("elMinArea", "elMinAreaOwn"):
+            del data["advanced"][key]
+        data["advanced"].update(old)
+        with open(MAP_FILE, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+        fresh = _fresh_tp3d()
+        ui_state.restore_generator_settings(fresh, "map")
+        return fresh
+
+    fresh = reopened()
+    assert (fresh.el_minArea, fresh.el_minAreaOwn) == (10, False)
+    assert min_area(fresh, "col_wArea") == 10
+
+    fresh = reopened(colFArea=25.0)
+    assert (fresh.el_minArea, fresh.el_minAreaOwn) == (25, True)
+    assert min_area(fresh, "col_fArea") == 25 and min_area(fresh, "col_wArea") == 1
+    # Kept over the next session, until the shared one is edited.
+    ui_state.save_generator_settings(fresh)
+    again = _fresh_tp3d()
+    ui_state.restore_generator_settings(again, "map")
+    assert again.el_minAreaOwn and min_area(again, "col_wArea") == 1
+    ui_state.apply_advanced_setting_update(again, "elMinArea", 4)
+    assert not again.el_minAreaOwn and min_area(again, "col_fArea") == 4
+
+    # A history entry from before it: always as it was.
+    ui_state.apply_advanced_setting_update(again, "colFArea", 10)
+    ui_state.apply_advanced_setting_update(again, "_oldAreas", True)
+    assert again.el_minAreaOwn and min_area(again, "col_scrArea") == 1
+
+
+def test_scene_from_before_the_shared_smallest_area():
+    from TrailPrint3D.utils.min_area import upgrade_scene
+
+    tp3d = _fresh_tp3d()
+    upgrade_scene(tp3d)
+    assert not tp3d.el_minAreaOwn and tp3d.el_minArea == 10
+    tp3d.col_grArea = 3
+    upgrade_scene(tp3d)
+    assert tp3d.el_minAreaOwn and tp3d.el_minArea == 10
+    tp3d.el_minArea = 2
+    upgrade_scene(tp3d)  # decided once
+    assert not tp3d.el_minAreaOwn and tp3d.el_minArea == 2
+
+
 def test_changed_defaults_replace_old_saved_ones_once():
     tp3d = _open_map_generator()
     ui_state.apply_advanced_setting_update(tp3d, "colWFlattenTop", True)

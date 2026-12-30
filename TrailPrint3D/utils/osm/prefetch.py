@@ -19,6 +19,7 @@ import math
 import threading
 
 from ... import constants as const
+from ..min_area import min_area
 from . import bbox_snap
 from . import extras as _extras
 
@@ -238,7 +239,7 @@ def plan_landcover_prefetch(tp3d, payload):
         "landcover": {
             "boxes": boxes,
             "kinds": active_landcover_kinds(tp3d),
-            "min_feature_area": float(tp3d.el_wcMinFeatureArea),
+            "min_feature_area": min_area(tp3d, "el_wcMinFeatureArea"),
             "min_island_area": float(tp3d.el_oMinIslandArea),
             "disable_cache": bool(tp3d.disableCache),
         },

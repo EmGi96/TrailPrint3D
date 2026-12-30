@@ -1981,6 +1981,13 @@ def cut_into_puzzle_pieces(
             piece_obj["outline_wkt"] = _shapely_translate(
                 poly, xoff=-piece_obj.location.x, yoff=-piece_obj.location.y
             ).wkt
+            from .osm import trees as _osm_trees  # deferred to avoid circular import
+
+            _osm_trees.to_piece(
+                piece_obj,
+                terrain_obj.location,
+                _shapely_translate(poly, xoff=-piece_obj.location.x, yoff=-piece_obj.location.y),
+            )
 
             # Multi Extruder shells: the same outline, so each slice fills
             # exactly this piece's part of the recess. The 3D cursor still

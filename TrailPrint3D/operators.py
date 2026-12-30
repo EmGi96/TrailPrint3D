@@ -1662,8 +1662,10 @@ def _mountain_split_ineligible_reason(
     element_mode = obj.get("elementMode", tp3d.elementMode)
     # Extras lines built in their own Single Extruder Mode: separate pieces
     # on any map.
-    from .utils.osm.extras import SEPARATE_LINES_PROP
+    from .utils.osm.extras import FLUSH_ROADS_PROP, SEPARATE_LINES_PROP
 
+    if obj.get(FLUSH_ROADS_PROP):
+        return _("Maps with roads flush with the terrain cannot be split")
     if obj.get(SEPARATE_LINES_PROP):
         element_mode = "SINGLECOLORMODE_REMESH"
     if element_mode == "SINGLECOLORMODE_REMESH":

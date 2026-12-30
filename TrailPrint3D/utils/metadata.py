@@ -5,6 +5,7 @@ import bpy  # type: ignore
 
 from .. import constants as const
 from .generation_snapshot import GenerationSnapshot
+from .min_area import min_area, shared_or
 from .osm.extras import EXTRA_KIND_NAMES
 
 
@@ -73,7 +74,7 @@ def writeMetadata(obj, type="MAP"):
         obj["exportformat"] = bpy.context.scene.tp3d.exportformat
         obj["Horizontal Scale"] = round(bpy.context.scene.tp3d.sScaleHor,6)
         obj["Generate Water"] = any([bpy.context.scene.tp3d.col_wBodiesActive, bpy.context.scene.tp3d.col_wMinorActive, bpy.context.scene.tp3d.col_wMajorActive])
-        obj["MinWaterSize"] = bpy.context.scene.tp3d.col_wArea
+        obj["MinWaterSize"] = min_area(bpy.context.scene.tp3d, "col_wArea")
         obj["Keep Non-Manifold"] = bpy.context.scene.tp3d.col_KeepManifold
         obj["Map Size in Km"] = round(bpy.context.scene.tp3d.sMapInKm,2)
         obj["Dovetail"] = False
@@ -115,22 +116,22 @@ def writeMetadata(obj, type="MAP"):
         obj["col_wBodiesActive"] = bpy.context.scene.tp3d.col_wBodiesActive
         obj["col_wMinorActive"] = bpy.context.scene.tp3d.col_wMinorActive
         obj["col_wMajorActive"] = bpy.context.scene.tp3d.col_wMajorActive
-        obj["col_wArea"] = bpy.context.scene.tp3d.col_wArea
+        obj["col_wArea"] = min_area(bpy.context.scene.tp3d, "col_wArea")
         obj["col_wStreamWidth"] = bpy.context.scene.tp3d.col_wStreamWidth
         obj["col_wFlattenTop"] = bpy.context.scene.tp3d.col_wFlattenTop
         obj["col_wInsert"] = bpy.context.scene.tp3d.col_wInsert
         obj["col_fActive"] = bpy.context.scene.tp3d.col_fActive
-        obj["col_fArea"] = bpy.context.scene.tp3d.col_fArea
+        obj["col_fArea"] = min_area(bpy.context.scene.tp3d, "col_fArea")
         obj["col_cActive"] = bpy.context.scene.tp3d.col_cActive
-        obj["col_cArea"] = bpy.context.scene.tp3d.col_cArea
+        obj["col_cArea"] = min_area(bpy.context.scene.tp3d, "col_cArea")
         obj["col_glActive"] = bpy.context.scene.tp3d.col_glActive
-        obj["col_glArea"] = bpy.context.scene.tp3d.col_glArea
+        obj["col_glArea"] = min_area(bpy.context.scene.tp3d, "col_glArea")
         obj["col_scrActive"] = bpy.context.scene.tp3d.col_scrActive
-        obj["col_scrArea"] = bpy.context.scene.tp3d.col_scrArea
+        obj["col_scrArea"] = min_area(bpy.context.scene.tp3d, "col_scrArea")
         obj["col_faActive"] = bpy.context.scene.tp3d.col_faActive
-        obj["col_faArea"] = bpy.context.scene.tp3d.col_faArea
+        obj["col_faArea"] = min_area(bpy.context.scene.tp3d, "col_faArea")
         obj["col_grActive"] = bpy.context.scene.tp3d.col_grActive
-        obj["col_grArea"] = bpy.context.scene.tp3d.col_grArea
+        obj["col_grArea"] = min_area(bpy.context.scene.tp3d, "col_grArea")
         obj["show_extras"] = bpy.context.scene.tp3d.show_extras
         obj["el_xSkiActive"] = bpy.context.scene.tp3d.el_xSkiActive
         obj["el_xSkiDifficulty"] = bpy.context.scene.tp3d.el_xSkiDifficulty
@@ -146,7 +147,7 @@ def writeMetadata(obj, type="MAP"):
         obj["el_xLineWidth"] = bpy.context.scene.tp3d.el_xLineWidth
         obj["el_xWallMultiplier"] = bpy.context.scene.tp3d.el_xWallMultiplier
         obj["el_xLineHeight"] = bpy.context.scene.tp3d.el_xLineHeight
-        obj["el_xArea"] = bpy.context.scene.tp3d.el_xArea
+        obj["el_xArea"] = min_area(bpy.context.scene.tp3d, "el_xArea")
         obj["el_xCustomActive"] = bpy.context.scene.tp3d.el_xCustomActive
         _tp3d = bpy.context.scene.tp3d
         obj["custom_osm"] = json.dumps(
@@ -157,7 +158,7 @@ def writeMetadata(obj, type="MAP"):
                     "geometry": s.geometry,
                     "tags": s.tags,
                     "width": round(float(s.width), 3),
-                    "area": round(float(s.area), 3),
+                    "area": round(shared_or(_tp3d, s.area), 3),
                 }
                 for s in list(_tp3d.custom_osm)[: _tp3d.custom_osm_count]
             ]
@@ -178,6 +179,7 @@ def writeMetadata(obj, type="MAP"):
         obj["el_sEnforceMinWidth"] = bpy.context.scene.tp3d.el_sEnforceMinWidth
         obj["el_Smoothing"] = bpy.context.scene.tp3d.col_osmSmoothing
         obj["el_sHeight"] = bpy.context.scene.tp3d.el_sHeight
+        obj["el_sFlush"] = bpy.context.scene.tp3d.el_sFlush
         obj["el_sCutTolerance"] = bpy.context.scene.tp3d.el_sCutTolerance
         obj["el_sCutDepth"] = bpy.context.scene.tp3d.el_sCutDepth
         for _tier in TIER_TAGS:
@@ -187,6 +189,8 @@ def writeMetadata(obj, type="MAP"):
         obj["elementMode"] = bpy.context.scene.tp3d.elementMode
         obj["tolerance"] = bpy.context.scene.tp3d.tolerance
         obj["toleranceElements"] = bpy.context.scene.tp3d.toleranceElements
+        obj["el_tActive"] = bpy.context.scene.tp3d.el_tActive
+        obj["el_minArea"] = bpy.context.scene.tp3d.el_minArea
         obj["el_keepEdge"] = bpy.context.scene.tp3d.el_keepEdge
         obj["elementShellThickness"] = bpy.context.scene.tp3d.elementShellThickness
 

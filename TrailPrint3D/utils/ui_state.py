@@ -14,6 +14,7 @@ import os
 import bpy  # type: ignore
 
 from .. import constants as const
+from .min_area import keep_old_areas
 from .osm import extras as _extras
 
 
@@ -722,6 +723,7 @@ _ADVANCED_SETTINGS_FIELDS = [
         "group": "Roads",
     },
     {"key": "elSHeight", "attr": "el_sHeight", "type": float, "group": "Roads"},
+    {"key": "elSFlush", "attr": "el_sFlush", "type": bool, "group": "Roads"},
     {
         "key": "elSCutTolerance",
         "attr": "el_sCutTolerance",
@@ -755,6 +757,10 @@ _ADVANCED_SETTINGS_FIELDS = [
     {"key": "elXWallMultiplier", "attr": "el_xWallMultiplier", "type": float, "group": "Extras"},
     {"key": "elXLineHeight", "attr": "el_xLineHeight", "type": float, "group": "Extras"},
     {"key": "elXArea", "attr": "el_xArea", "type": float, "group": "Extras"},
+    {"key": "elTActive", "attr": "el_tActive", "type": bool, "group": "Forest"},
+    # In this order: editing the first clears the second.
+    {"key": "elMinArea", "attr": "el_minArea", "type": float, "group": "Elements"},
+    {"key": "elMinAreaOwn", "attr": "el_minAreaOwn", "type": bool, "group": "Elements"},
 ]
 _ADVANCED_SETTINGS_BY_KEY = {f["key"]: f for f in _ADVANCED_SETTINGS_FIELDS}
 _ATTR_TO_ADVANCED_KEY = {
@@ -865,6 +871,9 @@ def apply_advanced_setting_update(tp3d, key, value):
     if key == CUSTOM_OSM_STATE_KEY:
         apply_custom_osm_update(tp3d, value)
         return
+    if key == OLD_AREAS_KEY:
+        keep_old_areas(tp3d, always=True)
+        return
     field = _ADVANCED_SETTINGS_BY_KEY.get(key)
     if not field:
         return
@@ -878,6 +887,8 @@ def apply_advanced_setting_update(tp3d, key, value):
 # /update_advanced_setting with key "_customOsm" (apply_custom_osm_update).
 # ---------------------------------------------------------------------------
 CUSTOM_OSM_STATE_KEY = "_customOsm"
+# Sent last by history_panel.js for an entry from before the shared Smallest area.
+OLD_AREAS_KEY = "_oldAreas"
 _CUSTOM_OSM_DEFAULTS = {
     "enabled": True,
     "name": "",
@@ -1084,6 +1095,8 @@ def apply_generator_settings_snapshot(tp3d, data):
             tp3d[f"_toggle_remember_{key}"] = [bool(v) for v in values]
     if isinstance(data.get("customOsm"), dict):
         apply_custom_osm_update(tp3d, data["customOsm"])
+    if data.get("advanced") and "elMinArea" not in data["advanced"]:
+        keep_old_areas(tp3d)
     if data.get("colorStyle"):
         assign("color_style", data["colorStyle"])
     if data.get("colors"):

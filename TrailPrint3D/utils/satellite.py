@@ -39,6 +39,7 @@ import requests
 from .. import constants as const
 from .geo import convert_to_blender_coordinates
 from .geometry2d import debug_collection
+from .min_area import min_area
 from .scene import remove_objects
 
 _STAC_SEARCH_URL = "https://planetarycomputer.microsoft.com/api/stac/v1/search"
@@ -1164,7 +1165,7 @@ def _denoise_landcover_image(image, corners):
     import bpy  # type: ignore
 
     tp3d = bpy.context.scene.tp3d
-    min_feature_units2 = float(getattr(tp3d, "el_wcMinFeatureArea", 0.0))
+    min_feature_units2 = min_area(tp3d, "el_wcMinFeatureArea")
     min_island_units2 = float(getattr(tp3d, "el_oMinIslandArea", 0.0))
     if min_feature_units2 <= 0 and min_island_units2 <= 0:
         return

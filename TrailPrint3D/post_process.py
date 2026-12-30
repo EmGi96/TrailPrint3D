@@ -41,6 +41,7 @@ from mathutils import Vector  # type: ignore
 
 from . import constants as const
 from . import temp
+from .utils.osm import trees as osm_trees
 
 # Steps kept for the page's Undo button. Each holds a full copy of every
 # object on the page, so this is a memory bound as much as a UI one.
@@ -102,7 +103,7 @@ EXPORT_FORMATS = ("3mf", "stl", "obj")
 # their number (MAX_TREES, the spacing widens beyond it), and on a large map
 # the crowns are made wide enough to print (up to TREE_MAX_SIZE_M).
 # A tree narrower than this (two 0.4 mm nozzle lines) can't print as one.
-TREE_MIN_PRINT_MM = 0.8
+TREE_MIN_PRINT_MM = 1.0
 # Upper bound per Apply -- each tree is ~25 vertices.
 MAX_TREES = 30000
 # Crown width and spacing the page takes (m): wide enough that a map
@@ -1815,6 +1816,21 @@ def generation_notes(map_obj):
         add("info", _rpt("Map elements came from ESA WorldCover"))
     elif elements_on and source == "OSM":
         add("info", _rpt("Map elements came from OpenStreetMap"))
+    if elements_on and source == "OSM":
+        real = osm_trees.read(map_obj)
+        status = get(osm_trees.TREES_STATUS_PROP)
+        if any(real):
+            add("info", _rpt(
+                "OpenStreetMap has {trees} trees and {rows} tree rows here: the Trees tool plants them where they stand"
+            ).format(trees=len(real[0]), rows=len(real[1])))
+        elif status == "failed":
+            add("warn", _rpt(
+                "Real trees could not be downloaded (the map data server did not answer). Generate again to get them"
+            ))
+        elif status == "too-big":
+            add("info", _rpt("Real trees are only downloaded for maps up to 6 km across"))
+        elif status == "none":
+            add("info", _rpt("OpenStreetMap has no trees mapped in this area"))
     mode = get("elementMode")
     if elements_on and mode == "SINGLECOLORMODE_REMESH":
         add("info", _rpt("Elements were built in Single Extruder Mode (separate pieces)"))
@@ -1942,6 +1958,8 @@ def map_info(context, map_obj, companions, index, tree_data=None):
         "treesReason": trees_ineligible_reason(map_obj, companions),
         # No forest: Trees only plants the trees placed by hand.
         "treesNoForest": not has_forest(map_obj, companions),
+        # The trees mapped in OpenStreetMap here, or why there are none.
+        "realTrees": real_trees_info(map_obj),
         # Elements built in Single / Multi Extruder Mode: the page greys out
         # Contour Lines and Snow (recess_elements_reason), else None. Trees
         # go on those maps too, standing on the forest pieces.
@@ -2012,6 +2030,7 @@ def accessory_info(context, obj, index):
         "groundMmPerMeter": None,
         "treesReason": reason,
         "treesNoForest": False,
+        "realTrees": None,
         "recessReason": None,
         "trees": False,
         "snow": False,
@@ -3494,6 +3513,14 @@ class PostProcessSession:
         return size_m, spacing_m, shape if shape in TREE_SHAPES else "mixed", seed
 
     @staticmethod
+    def _wants_real_trees(map_obj, params):
+        """Whether the trees mapped in OpenStreetMap go on *map_obj*: not a
+        second time on a map that already has trees."""
+        return bool(params.get("osm", True)) and not map_obj.get(TREES_PROP) and any(
+            osm_trees.read(map_obj)
+        )
+
+    @staticmethod
     def _tree_problem(map_obj, companions):
         """Why *map_obj* cannot receive trees, or None."""
         reason = trees_ineligible_reason(map_obj, companions)
@@ -3509,7 +3536,6 @@ class PostProcessSession:
         added_by_map = params.get("add") or {}
         depsgraph = context.evaluated_depsgraph_get()
         planted = 0
-        thin = False
         # Maps without forest (or with trees already) and no tree placed by
         # hand on them: nothing to plant -- only worth a word if no other
         # map got trees either.
@@ -3523,17 +3549,27 @@ class PostProcessSession:
                 if map_obj.get(TREES_PROP):
                     planted_before.append(map_obj)
                     continue
-                if not has_forest(map_obj, companions):
+                if not self._wants_real_trees(map_obj, params) and not has_forest(map_obj, companions):
                     bare.append(map_obj)
                     continue
-            thin = thin or size_m * ground_mm_per_meter(map_obj) < TREE_MIN_PRINT_MM
             skip = {str(k) for k in (skip_by_map.get(map_obj.name) or [])}
             had_trees = bool(map_obj.get(TREES_PROP))
             memory = {"hand": [], "off": []}
+            stats = {}
             planted += plant_trees(map_obj, companions, depsgraph, size_m, spacing_m,
                                    shape, messages, skip=skip, seed=seed,
                                    added=added_by_map.get(map_obj.name) or (),
-                                   memory_out=memory)
+                                   memory_out=memory, real=self._wants_real_trees(map_obj, params),
+                                   stats=stats)
+            if stats.get("mapped"):
+                messages.append({"level": "INFO", "text": _real_trees_text(map_obj, stats)})
+            if stats.get("thin"):
+                text = _rpt("{name}: {count} of the trees are narrower than 1 mm and may not print.").format(
+                    name=map_obj.name, count=stats["thin"])
+                need = math.ceil(TREE_MIN_PRINT_MM / ground_mm_per_meter(map_obj))
+                if need > size_m:
+                    text += " " + _rpt("Widen the crowns to at least {m} m.").format(m=need)
+                messages.append({"level": "WARNING", "text": text})
             from .utils import tree_memory
 
             # Remembered for a regenerated map (utils/tree_memory.py): a
@@ -3547,8 +3583,6 @@ class PostProcessSession:
             messages.extend({"level": "INFO", "text": _rpt(
                 "{name}: already has trees -- click open ground in the preview to add more."
             ).format(name=m.name)} for m in planted_before)
-        if thin:
-            messages.append({"level": "WARNING", "text": _rpt("Trees may be too thin for printing")})
         return planted > 0
 
     # -- previews (nothing in the scene changes) ------------------------
@@ -3770,7 +3804,7 @@ class PostProcessSession:
     def _preview_trees(self, context, params, disabled=()):
         """Where Apply would put the trees: per map, flat
         [x, y, ground z, lowest z, radius, pine 0/1, rotation, cell i,
-        cell j, TREE_GRID / TREE_FILL / TREE_HAND, ...] in world mm
+        cell j, TREE_GRID / TREE_FILL / TREE_HAND / TREE_REAL, ...] in world mm
         ("stride" values per tree), the color they print in, and the points
         placed by hand that have no room for a tree ("rejected"). Nothing
         in the scene changes."""
@@ -3789,8 +3823,13 @@ class PostProcessSession:
                 result.append(entry)
                 continue
             forest, probe = self._tree_probe(context, map_obj, companions)
-            trees = place_trees(map_obj, probe, size_m, spacing_m, shape, entry["messages"],
-                                seed=seed) if _spreads(forest) else []
+            trees = []
+            if self._wants_real_trees(map_obj, params):
+                trees, entry["mapped"] = place_real_trees(map_obj, probe, size_m, shape, seed=seed)
+                entry["real"] = len(trees)
+            if _spreads(forest):
+                trees += place_trees(map_obj, probe, size_m, spacing_m, shape, entry["messages"],
+                                     seed=seed, real=trees)
             added = added_by_map.get(map_obj.name) or ()
             if added:
                 hand, entry["rejected"] = hand_placed_trees(map_obj, probe, size_m, shape, added, seed=seed)
@@ -4339,6 +4378,10 @@ def recess_elements_reason(map_obj):
     found (WorldCover areas only, nothing on the spot...) or Map Elements
     off, the map is plain. The trail's recess doesn't count, as before.
     Puzzle pieces (their elements may be joined into them) go by the mode."""
+    from .utils.osm.extras import FLUSH_ROADS_PROP
+
+    if map_obj.get(FLUSH_ROADS_PROP):
+        return _rpt("Not for maps with roads flush with the terrain")
     kind = _recess_kind(map_obj)
     if kind == "EXTRAS_SEM":
         return _rpt("Not for maps with the Extras in Single Extruder Mode")
@@ -4374,7 +4417,13 @@ def snow_reason(map_obj):
     terrain and onto the tops of the element shells in its recesses
     (snow_shells). Not on Multi Extruder puzzle pieces, whose shells may
     be joined into them."""
-    if _recess_kind(map_obj) == "MULTI_EXTRUDER" and "PuzzleRow" not in map_obj:
+    from .utils.osm.extras import FLUSH_ROADS_PROP
+
+    if (
+        _recess_kind(map_obj) == "MULTI_EXTRUDER"
+        and "PuzzleRow" not in map_obj
+        and not map_obj.get(FLUSH_ROADS_PROP)
+    ):
         return None
     return recess_elements_reason(map_obj)
 
@@ -4700,9 +4749,10 @@ def _hash01(i, j, k, seed=0):
 
 
 # A tree's last value says where it came from: the spacing grid, the
-# gap-filling pass, or a click on the page (then its cells are (index, 0)).
-TREE_GRID, TREE_FILL, TREE_HAND = 0, 1, 2
-_TREE_KEY_PREFIX = {TREE_GRID: "", TREE_FILL: "f:", TREE_HAND: "a:"}
+# gap-filling pass, a click on the page (then its cells are (index, 0)), or
+# OpenStreetMap: (index, 0) for a tree, (index, row + 1) in a tree row.
+TREE_GRID, TREE_FILL, TREE_HAND, TREE_REAL = 0, 1, 2, 3
+_TREE_KEY_PREFIX = {TREE_GRID: "", TREE_FILL: "f:", TREE_HAND: "a:", TREE_REAL: "o:"}
 
 
 def tree_key(tree):
@@ -4750,26 +4800,36 @@ def _tree_memory_for(map_obj, data):
 
 
 def plant_trees(map_obj, companions, depsgraph, size_m, spacing_m, shape, messages,
-                skip=(), seed=0, added=(), memory_out=None):
+                skip=(), seed=0, added=(), memory_out=None, real=False, stats=None):
     """Spread trees over *map_obj*'s forest, plus one at each world XY in
     *added* (placed by hand), and add them as one TREES part, leaving out
     the trees whose tree_key is in *skip*; the forest ground takes the
-    map's base color. Returns the number of trees planted.
+    map's base color. Returns the number of trees planted. *real*: also the
+    ones mapped in OpenStreetMap. *stats* gets {"mapped", "real", "thin"}.
 
     *memory_out* ({"hand": [], "off": []}) gets the world XY of the trees
     placed by hand that got room, and of the forest trees left out --
     what utils/tree_memory.py remembers."""
     forest = tree_source(map_obj, companions)
     spread = _spreads(forest)
-    if not spread and not added:
+    if not spread and not added and not real:
         return 0  # _apply_trees says so if nothing was planted anywhere
     probe = _SurfaceProbe(map_obj, companions, forest, depsgraph)
-    trees = place_trees(map_obj, probe, size_m, spacing_m, shape, messages, seed=seed) if spread else []
+    trees, mapped = place_real_trees(map_obj, probe, size_m, shape, seed=seed) if real else ([], 0)
+    if stats is not None:
+        stats.update(mapped=mapped, real=len(trees))
+    if spread:
+        trees += place_trees(map_obj, probe, size_m, spacing_m, shape, messages, seed=seed, real=trees)
     if added:
         hand, rejected = hand_placed_trees(map_obj, probe, size_m, shape, added, seed=seed)
         trees += hand
         if rejected:
             messages.append({"level": "WARNING", "text": _no_room_text(map_obj, len(rejected))})
+    if not trees and mapped and not spread:
+        messages.append({"level": "WARNING", "text": _rpt(
+            "{name}: no room for the OpenStreetMap trees (on roads, buildings or steep ground)."
+        ).format(name=map_obj.name)})
+        return 0
     if not trees:
         messages.append({"level": "WARNING", "text": _rpt(
             "{name}: no forest area is large enough for a tree of this size."
@@ -4785,6 +4845,8 @@ def plant_trees(map_obj, companions, depsgraph, size_m, spacing_m, shape, messag
                 "{name}: every tree is switched off.").format(name=map_obj.name)})
             return 0
 
+    if stats is not None:
+        stats["thin"] = sum(1 for t in trees if 2.0 * t[4] < TREE_MIN_PRINT_MM - 1e-6)
     obj = _build_tree_object(map_obj, trees, forest)
     obj.data.materials.append(_tree_material(forest))
     map_obj[TREES_PROP] = True
@@ -4810,12 +4872,13 @@ def forest_hex(forest):
     return srgb_to_hex(rgb) if rgb else None
 
 
-def _fit_crown(probe, x, y, radius, forest=True, zc=None):
+def _fit_crown(probe, x, y, radius, forest=True, zc=None, foot=1.0):
     """(ground z, lowest z under the crown, radius) of the widest crown up
     to *radius* that stands entirely on open ground at (x, y) -- forest
     ground unless *forest* is False -- or None. Narrow strips get a smaller
     tree rather than none, but never one too thin to print. *zc*: the
-    ground at (x, y) when already probed."""
+    ground at (x, y) when already probed. *foot*: the part of the radius
+    that needs open ground under it."""
     if zc is None:
         zc = probe.probe(x, y, forest)
     if zc is None:
@@ -4823,10 +4886,11 @@ def _fit_crown(probe, x, y, radius, forest=True, zc=None):
     min_r = TREE_MIN_PRINT_MM / 2.0
     sizes = [radius] + [max(radius * f, min_r) for f in _TREE_SHRINK if radius > min_r]
     for r in dict.fromkeys(sizes):
-        if probe.near_recess(x, y, r):
+        if probe.near_recess(x, y, r * foot):
             continue  # the crown would hang over a recess, its foot reach down in
         heights = [zc]
-        for dx, dy in ((r, 0.0), (-r, 0.0), (0.0, r), (0.0, -r)):
+        reach = r * foot
+        for dx, dy in ((reach, 0.0), (-reach, 0.0), (0.0, reach), (0.0, -reach)):
             z = probe.probe(x + dx, y + dy, forest)
             if z is None:
                 break
@@ -4896,7 +4960,91 @@ def hand_placed_trees(map_obj, probe, size_m, shape, points, seed=0):
     return trees, rejected
 
 
-def place_trees(map_obj, probe, size_m, spacing_m, shape, messages, seed=0):
+def place_real_trees(map_obj, probe, size_m, shape, seed=0):
+    """The trees and tree rows mapped in OpenStreetMap (utils/osm/trees.py), on
+    any ground, as wide as they are there: (trees as place_trees gives them,
+    how many there are on the map, planted or not)."""
+    mm_per_meter = ground_mm_per_meter(map_obj)
+    mapped, rows = osm_trees.read(map_obj)
+    matrix = map_obj.matrix_world
+    trees, count = [], 0
+    placed = _TreeGrid(max(size_m, 30.0) * mm_per_meter)
+
+    def plant(x, y, width, leaf, gap, i, j):
+        nonlocal count
+        if len(trees) >= MAX_TREES or placed.near(x, y, gap):
+            return
+        if probe._down(probe.map_bvh, x, y)[0] is None:
+            return  # off the map
+        count += 1
+        qi, qj = int(round(x * 100)), int(round(y * 100))
+        if shape != "mixed":
+            pine = shape == "pine"
+        elif leaf:
+            pine = leaf == 2
+        else:
+            pine = float(_hash01(qi, qj, 4, seed)) < 0.5
+        # A round crown stands on its trunk and may reach over a road.
+        foot = 1.0 if pine else _TREE_PROFILES["round"][0][0]
+        radius = width * mm_per_meter / 2.0
+        fit = _fit_crown(probe, x, y, radius, forest=False, foot=foot)
+        if fit is None:
+            return
+        placed.add(x, y)
+        rotation = float(_hash01(qi, qj, 5, seed)) * (2 * math.pi / _TREE_SIDES)
+        trees.append((x, y, fit[0], fit[1], fit[2], pine, rotation, i, j, TREE_REAL))
+
+    for index, (lx, ly, crown, height, leaf) in enumerate(mapped):
+        at = matrix @ Vector((lx, ly, 0.0))
+        width = osm_trees.crown_width(crown, height, leaf, size_m)
+        plant(at.x, at.y, width, leaf, width * mm_per_meter / 4.0, index, 0)
+    for row, (leaf, points) in enumerate(rows):
+        line = [tuple((matrix @ Vector((px, py, 0.0))).xy) for px, py in points]
+        step = size_m * mm_per_meter
+        for k, x, y in osm_trees.row_points(line, step):
+            plant(x, y, size_m, leaf, 0.9 * step, k, row + 1)
+    return trees, count
+
+
+# TREES_STATUS_PROP -> why a map has no real trees.
+_OSM_TREES_STATUS = {
+    "none": "none mapped in this area",
+    "outside": "none inside the map",
+    "too-big": "only for maps up to 6 km across",
+    "failed": "not downloaded: the map data server didn't answer. Generate the map again",
+    "off": "switched off (Settings: Real Trees). Generate again with it on",
+    "worldcover": "only with OpenStreetMap elements, not ESA WorldCover",
+}
+
+
+def real_trees_info(map_obj):
+    """{"trees", "rows", "status"} for the page: how many are mapped, or why
+    the map has none."""
+    from .utils.metadata import read_generation_notes
+
+    trees, rows = osm_trees.read(map_obj)
+    status = None
+    if not (trees or rows):
+        key = map_obj.get(osm_trees.TREES_STATUS_PROP)
+        if key in _OSM_TREES_STATUS:
+            status = _rpt(_OSM_TREES_STATUS[key])
+        elif not read_generation_notes(map_obj).get("elementsOn", True):
+            status = _rpt("the map was generated without elements")
+        else:
+            status = _rpt("this map was generated before real trees existed. Generate it again")
+    return {"trees": len(trees), "rows": len(rows), "status": status}
+
+
+def _real_trees_text(map_obj, stats):
+    left = stats["mapped"] - stats["real"]
+    text = _rpt("{name}: {planted} of {mapped} real trees planted where they stand.").format(
+        name=map_obj.name, planted=stats["real"], mapped=stats["mapped"])
+    if left:
+        text += " " + _rpt("{count} left out: on a road, building or steep ground.").format(count=left)
+    return text
+
+
+def place_trees(map_obj, probe, size_m, spacing_m, shape, messages, seed=0, real=()):
     """Where trees go on *map_obj* -- nothing in the scene changes:
     [(x, y, ground z, lowest z, radius, pine, rotation, cell i, cell j,
     TREE_GRID / TREE_FILL)] in world mm."""
@@ -4936,7 +5084,7 @@ def place_trees(map_obj, probe, size_m, spacing_m, shape, messages, seed=0):
     inside = (xs >= minx) & (xs <= maxx) & (ys >= miny) & (ys <= maxy)
 
     def full():
-        if len(trees) < MAX_TREES:
+        if len(trees) + len(real) < MAX_TREES:
             return False
         messages.append({"level": "WARNING", "text": _rpt(
             "{name}: stopped at {count} trees -- increase the spacing for the rest."
@@ -4944,6 +5092,8 @@ def place_trees(map_obj, probe, size_m, spacing_m, shape, messages, seed=0):
         return True
 
     trees = []  # see the docstring
+    # The forest keeps its distance from the real trees.
+    standing = _TreeGrid(spacing, ((t[0], t[1]) for t in real))
     seen = _TreeGrid(spacing)  # grid points on forest, with a tree or not
     for k in np.nonzero(inside)[0]:
         x, y = float(xs[k]), float(ys[k])
@@ -4951,6 +5101,8 @@ def place_trees(map_obj, probe, size_m, spacing_m, shape, messages, seed=0):
         if zc is None:
             continue
         seen.add(x, y)
+        if standing.near(x, y, spacing * _TREE_FILL_GAP):
+            continue
         fit = _fit_crown(probe, x, y, float(radii[k]), zc=zc)
         if fit is None:
             continue
@@ -4982,7 +5134,7 @@ def place_trees(map_obj, probe, size_m, spacing_m, shape, messages, seed=0):
     frotations = _hash01(fi, fj, 16, seed) * (2 * math.pi / _TREE_SIDES)
     finside = (fxs >= minx) & (fxs <= maxx) & (fys >= miny) & (fys <= maxy)
     order = np.argsort(_hash01(fi, fj, 14, seed), kind="stable")
-    placed = _TreeGrid(spacing, ((t[0], t[1]) for t in trees))
+    placed = _TreeGrid(spacing, ((t[0], t[1]) for t in (*real, *trees)))
     gap = spacing * _TREE_FILL_GAP
     for k in order[finside[order]]:
         x, y = float(fxs[k]), float(fys[k])

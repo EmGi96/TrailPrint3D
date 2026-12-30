@@ -21,6 +21,7 @@ import re
 from dataclasses import dataclass
 from typing import Callable
 
+from ..min_area import min_area, shared_or
 from . import custom_osm as _custom
 
 # The composite's N-panel master checkbox (same idea as show_water/show_roads).
@@ -500,8 +501,8 @@ def area_threshold(tp3d, kind):
         return 0.0  # slope areas are long and narrow, small ones count too
     definition = _custom_defs.get(kind)
     if definition is not None:
-        return definition.area
-    return tp3d.el_xArea
+        return shared_or(tp3d, definition.area)
+    return min_area(tp3d, "el_xArea")
 
 
 def cache_signature(kind):
@@ -557,6 +558,8 @@ def railways_widened(tp3d, scale_hor):
 # areas keep the map's mode; railways sit in the Roads card and keep it too.
 SINGLE_EXTRUDER_FLAG = "el_xSingleExtruder"
 SINGLE_EXTRUDER_MODE = "SINGLECOLORMODE_REMESH"
+# Set on a map whose roads or railways are level with the ground, in a cutout.
+FLUSH_ROADS_PROP = "roadsFlush"
 # Set on a map that got Extras lines as separate pieces through
 # SINGLE_EXTRUDER_FLAG (its own mode being Paint / Multi Extruder).
 SEPARATE_LINES_PROP = "extrasSeparateLines"

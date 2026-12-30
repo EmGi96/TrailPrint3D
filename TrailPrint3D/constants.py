@@ -118,6 +118,11 @@ class ignored_size_limits:
         return False
 
 
+# Real trees are fetched up to this map size (km), also with the limits above
+# ignored: beyond it a tree is far too small to print.
+TREES_MAXSIZE = 6
+
+
 def __getattr__(name):
     # PEP 562 module __getattr__ -- only reached for names not defined above,
     # i.e. the OSM size limits.

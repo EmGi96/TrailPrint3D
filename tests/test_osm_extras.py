@@ -42,7 +42,7 @@ from TrailPrint3D.utils import color_styles, ui_state
 from TrailPrint3D.utils import elevation as _elevation_module
 from TrailPrint3D.utils.dataclasses import GenerationContext
 from TrailPrint3D.utils.generation import elements as _elements
-from TrailPrint3D.utils.osm import extras, fetch_group, fetch_utils
+from TrailPrint3D.utils.osm import extras, fetch_group, fetch_utils, trees
 from TrailPrint3D.utils.osm.roads import TIER_TAGS
 
 # Synthetic Overpass data must never land in the user's real cache.
@@ -340,11 +340,11 @@ def test_slope_areas():
         tp3d.el_xSkiAreaActive = False
         tp3d.el_xSkiActive = True
         assert not extras.kind_active(tp3d, "SKISLOPEAREA")
-        tp3d.el_xArea = 5
+        tp3d.el_minArea = 5
         assert extras.area_threshold(tp3d, "SKISLOPEAREA") == 0
         assert extras.area_threshold(tp3d, "PLAZA") == 5
     finally:
-        tp3d.el_xArea = 0
+        tp3d.el_minArea = 0
         _all_extras_off(tp3d)
 
 
@@ -680,7 +680,10 @@ def test_custom_slot_activation_and_registry():
     # An Area slot keeps open ways as Width lines (a lift matched by its tags).
     assert extras.is_line_way("CUSTOM1", {}, closed=False)
     assert not extras.is_line_way("CUSTOM1", {}, closed=True)
+    assert extras.area_threshold(tp3d, "CUSTOM1") == tp3d.el_minArea
+    tp3d.el_minAreaOwn = True  # from before the shared Smallest area
     assert extras.area_threshold(tp3d, "CUSTOM1") == 2.5
+    tp3d.el_minAreaOwn = False
     assert extras.area_threshold(tp3d, "CUSTOM2") == 0.0
     assert math.isclose(extras.line_width(tp3d, "CUSTOM2"), 0.9, rel_tol=1e-6)
     assert extras.overpass_filters(["CUSTOM2"]) == ['way["barrier"="fence"]']
@@ -846,7 +849,7 @@ def _reset_generation_scene(mode):
     for road_id in TIER_TAGS:
         set_road_active(tp3d, road_id, False)
     tp3d.col_grActive = True  # vineyard square
-    tp3d.col_grArea = 0
+    tp3d.el_minArea = 0
     tp3d.show_extras = True
     for flag in extras.SUB_FLAGS:
         setattr(tp3d, flag, True)
@@ -859,7 +862,7 @@ def _reset_generation_scene(mode):
     # Lines have their own height, different from the roads' and railways'.
     tp3d.el_sHeight = 0.4
     tp3d.el_xLineHeight = 0.3
-    tp3d.el_xArea = 0
+    tp3d.el_minArea = 0
     _set_custom(tp3d, [
         {"name": "Parking", "geometry": "AREA", "tags": "amenity=parking", "area": 0},
         {"name": "Fences", "geometry": "LINE", "tags": "barrier=fence", "width": 0.7},
@@ -1304,6 +1307,89 @@ def test_generation_paint():
         _cleanup(new)
 
 
+def _tree_node(nid, lat, lon, **tags):
+    return {"type": "node", "id": nid, "lat": lat, "lon": lon, "tags": {"natural": "tree", **tags}}
+
+
+def test_real_trees_query_and_buckets():
+    settings = fetch_utils.OsmFetchSettings(0, 1, 10.0, {}, False, False, False)
+    query = fetch_group._build_union_query(46, 7, 46.1, 7.1, ["GREENSPACE", "TREES"], settings)
+    assert 'node["natural"="tree"]' in query and 'way["natural"="tree_row"]' in query
+    assert "tree" not in fetch_group._build_union_query(46, 7, 46.1, 7.1, ["GREENSPACE"], settings)
+    tp3d = _tp3d()
+    source = tp3d.elementSource
+    try:
+        tp3d.elementSource, tp3d.el_tActive = "OSM", True
+        assert trees.fetch_status(tp3d, 3) is None
+        assert trees.fetch_status(tp3d, 6.5) == "too-big"
+        tp3d.el_tActive = False
+        assert trees.fetch_status(tp3d, 3) == "off"
+        tp3d.elementSource = "WORLDCOVER"
+        assert trees.fetch_status(tp3d, 3) == "worldcover"
+    finally:
+        tp3d.elementSource, tp3d.el_tActive = source, True
+
+
+def test_real_trees_collect():
+    data = {"elements": [
+        _tree_node(1, 1.0, 1.0, diameter_crown="8 m", leaf_type="needleleaved"),
+        _tree_node(2, 2.0, 2.0, height="40 ft"),
+        _tree_node(3, 50.0, 50.0),
+        {"type": "node", "id": 4, "lat": 0.0, "lon": 0.0},
+        {"type": "node", "id": 5, "lat": 0.0, "lon": 10.0},
+        _way(6, {"natural": "tree_row", "leaf_type": "broadleaved"}, [4, 5]),
+    ]}
+    # Two tiles holding the same trees: each one counts once.
+    tiles = {(0, 0, 1, 1): (data, False), (1, 0, 2, 1): (data, True)}
+    found, rows = trees.collect(tiles, lambda lat, lon: (lon, lat), lambda x, y: x < 20)
+    assert found == [[1.0, 1.0, 8.0, 0.0, 2], [2.0, 2.0, 0.0, 12.2, 0]], found
+    assert rows == [[1, [[0.0, 0.0], [10.0, 0.0]]]], rows
+    assert trees.crown_width(8.0, 0, 0, 18) == 8.0
+    assert trees.crown_width(0, 10.0, 2, 18) == 4.0 and trees.crown_width(0, 10.0, 1, 18) == 6.0
+    assert trees.crown_width(0, 0, 0, 18) == 18
+    assert trees._meters("12-15", 1, 40) == 0.0 and trees._meters("400", 1, 40) == 0.0
+    line = trees.row_points([(0.0, 0.0), (5.0, 0.0), (5.0, 5.0)], 4.0)
+    assert line == [(0, 2.0, 0.0), (1, 5.0, 1.0), (2, 5.0, 5.0)], line
+
+
+def test_generation_keeps_real_trees():
+    """The fetched trees end up on the map, in its own mm: one mapped in the
+    middle of the beach stands on the beach."""
+    from unittest.mock import patch
+
+    from shapely.geometry import Point, Polygon
+
+    fixture = _fake_overpass
+    centers = []
+
+    def with_trees(query, *args, **kwargs):
+        data = fixture(query, *args, **kwargs)
+        if 'node["natural"="tree"]' in query:
+            s, w, n, e = (float(v) for v in re.search(r"\[bbox:([^\]]+)\]", query).group(1).split(","))
+            lat, lon = (s + n) / 2 - 2.5 * (n - s) / 10, (w + e) / 2 + 1.5 * (e - w) / 10
+            centers.append((lat, lon))
+            data["elements"].append(_tree_node(900000 + len(centers), lat, lon, diameter_crown="9"))
+            data["elements"].append(_tree_node(990000 + len(centers), lat + 5, lon))  # far away
+        return data
+
+    new = []
+    try:
+        with patch.dict(globals(), _fake_overpass=with_trees), patch.object(const, "TREES_MAXSIZE", 1000):
+            new, errors = _generate("PAINT")
+        assert not errors, errors
+        assert centers, "trees were not asked for"
+        map_obj = next(o for o in new if o.get("Object type") == "MAP" and o.type == "MESH")
+        found, rows = trees.read(map_obj)
+        assert trees.TREES_STATUS_PROP not in map_obj, map_obj.get(trees.TREES_STATUS_PROP)
+        assert found and not rows and all(t[2] == 9.0 for t in found), (found, rows)
+        mesh = map_obj.data
+        beach = [Polygon([mesh.vertices[v].co.xy for v in p.vertices]) for p in mesh.polygons
+                 if mesh.materials[p.material_index].name == "BEACH"]
+        assert any(p.distance(Point(t[0], t[1])) < 0.1 for t in found for p in beach), found
+    finally:
+        _cleanup(new)
+
+
 for _test in (
     test_every_kind_has_color_role_in_every_style,
     test_every_kind_has_texture_material_and_raster_slot,
@@ -1333,6 +1419,9 @@ for _test in (
     test_custom_rule_parser,
     test_custom_slot_activation_and_registry,
     test_custom_slot_add_remove_and_state,
+    test_real_trees_query_and_buckets,
+    test_real_trees_collect,
+    test_generation_keeps_real_trees,
     test_generation_paint,
     test_generation_texture_lines_ignore_paint_roads,
     test_generation_ski_difficulty,

@@ -11,6 +11,7 @@ from ... import progress as _progress
 from .bbox_snap import snap as snap_bbox
 from .date_line import near_date_line, request_elements, wrapped_parts
 from . import extras as _extras
+from . import trees as _trees
 from .fetch_utils import (
     OVERPASS_URL,
     _overpass_request,
@@ -189,6 +190,9 @@ def _build_union_query(south, west, north, east, kinds, settings=None):
 
     if "COASTLINE" in kinds:
         filters.append('way["natural"="coastline"]')
+
+    if _trees.KIND in kinds:
+        filters += _trees.FILTERS
 
     filters += _extras.overpass_filters(kinds)
 
@@ -489,11 +493,16 @@ def fetch_osm_combined(
     slope_edges = _extras.slope_edges(elements)
     for element in elements:
         if element.get("type") == "node":
+            # The only feature that is a node: a single tree.
+            if _trees.KIND in per_kind and _trees.is_tree(element):
+                per_kind[_trees.KIND]["elements"].append(element)
             continue
         # One classic kind at most, plus any extras on top: a ski slope that
         # is also a highway=track must reach both STREETS and SKISLOPE.
         kinds_hit = [_classify_element(element, missing, settings)]
         kinds_hit += _extras.classify(element, missing, slope_edges)
+        if _trees.KIND in per_kind and _trees.is_tree_row(element):
+            kinds_hit.append(_trees.KIND)
         for kind in kinds_hit:
             if kind is None:
                 continue

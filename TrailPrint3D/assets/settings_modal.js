@@ -487,16 +487,9 @@ var ELEMENT_CARD_LABELS = {
 // instead (tp3dBuildElementsTab), sitting to the right of Roads rather
 // than crowding the small single-field cards up top.
 var SIMPLE_ELEMENT_ORDER = ['forest', 'scree', 'city', 'greenspace', 'farmland', 'glacier'];
-// Shared by every element's area threshold (and Water's Lake/Pond one).
 var ELEMENT_THRESHOLD_PREVIEW = 'https://trailprint3d.com/images/howto/ElementTreshold.webp';
 var ELEMENT_THRESHOLD_CAPTION = 'Filter out smaller occurrences of the elements for simpler printing.';
 var SIMPLE_ELEMENT_FIELDS = {
-    forest: [{ key: 'colFArea', label: 'Area Threshold', step: 0.5, min: 0, preview: ELEMENT_THRESHOLD_PREVIEW, previewCaption: ELEMENT_THRESHOLD_CAPTION }],
-    scree: [{ key: 'colScrArea', label: 'Area Threshold', step: 0.5, min: 0, preview: ELEMENT_THRESHOLD_PREVIEW, previewCaption: ELEMENT_THRESHOLD_CAPTION }],
-    city: [{ key: 'colCArea', label: 'Area Threshold', step: 0.5, min: 0, preview: ELEMENT_THRESHOLD_PREVIEW, previewCaption: ELEMENT_THRESHOLD_CAPTION }],
-    greenspace: [{ key: 'colGrArea', label: 'Area Threshold', step: 0.5, min: 0, preview: ELEMENT_THRESHOLD_PREVIEW, previewCaption: ELEMENT_THRESHOLD_CAPTION }],
-    farmland: [{ key: 'colFaArea', label: 'Area Threshold', step: 0.5, min: 0, preview: ELEMENT_THRESHOLD_PREVIEW, previewCaption: ELEMENT_THRESHOLD_CAPTION }],
-    glacier: [{ key: 'colGlArea', label: 'Area Threshold', step: 0.5, min: 0, preview: ELEMENT_THRESHOLD_PREVIEW, previewCaption: ELEMENT_THRESHOLD_CAPTION }],
     buildings: [
         { key: 'elBHeightMultiplier', label: 'Height Multiplier', step: 0.1, min: 0.01,
           preview: 'https://trailprint3d.com/images/howto/BuildingsHeight.webp',
@@ -507,11 +500,7 @@ var SIMPLE_ELEMENT_FIELDS = {
     ]
 };
 
-// ESA WorldCover's own card order -- no per-category threshold fields (see
-// SIMPLE_ELEMENT_FIELDS not having entries for these keys below); a single
-// shared field (WORLDCOVER_MIN_AREA_FIELD) covers all of them at once,
-// mirroring panels.py's "5. Map Elements" layout (one el_wcMinFeatureArea
-// row above the whole _LANDCOVER_COLOR_ROWS box, not one per category).
+// ESA WorldCover's own card order.
 var LANDCOVER_ELEMENT_ORDER = ['water', 'forest', 'mountain', 'city', 'greenspace', 'farmland', 'glacier'];
 // OSM-only, next to Element Smoothing like panels.py's _osm_processing_box,
 // and greyed out outside Single Extruder mode the same way.
@@ -558,11 +547,20 @@ var ROAD_MIN_WIDTH_FIELD = {
     enabledWhen: function() { return !tp3dIsWorldCover(); },
     title: 'Widen roads that would come out too thin to print up to a minimum printable width. Off keeps every road at its true scaled width.'
 };
-var WORLDCOVER_MIN_AREA_FIELD = {
-    key: 'elWcMinFeatureArea', source: 'ADVANCED_SETTINGS_STATE', endpoint: 'update_advanced_setting',
-    label: 'Min Feature Area', type: 'number', step: 0.5, min: 0,
-    title: 'Smallest land-cover feature area to keep before it gets discarded',
-    preview: 'https://trailprint3d.com/images/howto/ESA_MinFeatureSize.webp'
+// Post-processing's Trees tool plants them (utils/osm/trees.py).
+var REAL_TREES_FIELD = {
+    key: 'elTActive', source: 'ADVANCED_SETTINGS_STATE', endpoint: 'update_advanced_setting',
+    label: 'Real Trees', type: 'checkbox', default: true,
+    title: 'Also downloads the trees and tree rows mapped in OpenStreetMap (maps up to 6 km). Nothing changes on the map itself: the Trees tool in Post-processing plants them where they stand.',
+    enabledWhen: function() { return !tp3dIsWorldCover(); }
+};
+// The one smallest area every element shares (utils/min_area.py), for both
+// element sources.
+var MIN_AREA_FIELD = {
+    key: 'elMinArea', source: 'ADVANCED_SETTINGS_STATE', endpoint: 'update_advanced_setting',
+    label: 'Smallest area (in mm²)', type: 'number', step: 0.5, min: 0,
+    title: 'Patches of an element smaller than this on the print are left out. Shared by all elements.',
+    preview: ELEMENT_THRESHOLD_PREVIEW, previewCaption: ELEMENT_THRESHOLD_CAPTION
 };
 
 var WORLDCOVER_MIN_ISLAND_FIELD = {
@@ -581,7 +579,6 @@ var COMPOSITE_ELEMENTS = {
             { key: 'elOActive', label: 'Ocean' }
         ],
         numberFields: [
-            { key: 'colWArea', label: 'Lake/Pond Threshold (in mm²)', step: 0.1, min: 0, preview: ELEMENT_THRESHOLD_PREVIEW, previewCaption: ELEMENT_THRESHOLD_CAPTION },
             { key: 'colWStreamWidth', label: 'River Width (multiplicator)', step: 0.1, min: 0.1, max: 100 },
             { key: 'elOMinIslandArea', label: 'Min Island Area (in mm²)', step: 0.5, min: 0 }
         ],
@@ -607,7 +604,7 @@ var COMPOSITE_ELEMENTS = {
             { key: 'elSMultiplier', label: 'Width Multiplier', step: 0.1, min: 0.2 },
             { key: 'elSHeight', label: 'Height', step: 0.05, min: 0.2,
               preview: 'https://trailprint3d.com/images/howto/RoadHeight.webp',
-              previewCaption: 'How high the roads stick out of the map.' },
+              previewCaption: 'How high the roads stick out of the map. With Flush with Terrain on: how deep they go into it.' },
             { key: 'elSCutTolerance', label: 'Cut Tolerance', step: 0.05, min: 0, singleExtruderOnly: true,
               preview: 'https://trailprint3d.com/images/howto/RoadCutTolerance.webp',
               previewCaption: 'Tolerance for the roads in Single Extruder Mode.' }
@@ -636,8 +633,7 @@ var COMPOSITE_ELEMENTS = {
             { key: 'elXWallMultiplier', label: 'Wall Width Multiplier', step: 0.5, min: 0.1,
               title: 'Width of city walls: 1 is their real width, 2 is twice as wide. Real walls are thin, so on maps of large areas they need a higher value to be printable' },
             { key: 'elXLineHeight', label: 'Line Height (mm)', step: 0.05, min: 0,
-              title: 'Height of ski slopes, ski lifts, cross-country trails, runways, city walls and custom lines above the terrain, independent of the road height' },
-            { key: 'elXArea', label: 'Area Threshold', step: 0.5, min: 0, preview: ELEMENT_THRESHOLD_PREVIEW, previewCaption: ELEMENT_THRESHOLD_CAPTION }
+              title: 'Height of ski slopes, ski lifts, cross-country trails, runways, city walls and custom lines above the terrain, independent of the road height' }
         ],
         extraFields: tp3dBuildSkiDifficultyField
     }
@@ -1079,11 +1075,7 @@ function tp3dBuildSimpleElementCard(key) {
     label.textContent = meta.label;
     card.appendChild(tp3dWithPreview(label, meta.preview, meta.previewCaption, meta.label, card));
 
-    // SIMPLE_ELEMENT_FIELDS is OSM-only -- WorldCover shares several of
-    // these same keys (forest/city/greenspace/farmland/glacier) for its own
-    // cards, which have no per-category threshold of their own (one shared
-    // WORLDCOVER_MIN_AREA_FIELD covers all of them, see tp3dBuildElementsTab),
-    // so the lookup must never apply here even though the key string matches.
+    // SIMPLE_ELEMENT_FIELDS is OSM-only.
     if (!tp3dIsWorldCover()) {
         (SIMPLE_ELEMENT_FIELDS[key] || []).forEach(function(field) {
             card.appendChild(tp3dBuildNumberField(field, meta.label));
@@ -1210,6 +1202,11 @@ function tp3dBuildRoadsPaintField() {
     MAP_TAB_ROWS.push({ field: field, row: label });
     var checklist = document.createElement('div');
     checklist.className = 'card-checklist';
+    checklist.appendChild(tp3dBuildCheckboxField({
+        key: 'elSFlush',
+        label: 'Flush with Terrain',
+        title: 'The roads are level with the ground instead of standing on it. They sit in a matching cutout in the map, as deep as Height says (at least 0.2 mm). Contour Lines, Snow and Color by Height are not available on such maps.'
+    }));
     checklist.appendChild(checkbox);
     checklist.appendChild(tp3dBuild3mfDisabledNote());
     return checklist;
@@ -2590,8 +2587,8 @@ function tp3dBuildCustomOsmCard() {
         }
         tags.addEventListener('input', checkAndSend);
 
-        // Printed width for both types (an Area slot's open ways become
-        // lines too); Area adds its area threshold.
+        // Printed width for both types: an Area slot's open ways become
+        // lines too.
         var numberHost = document.createElement('div');
         wrap.appendChild(numberHost);
         function addNumber(label, key, step, min, max) {
@@ -2616,7 +2613,6 @@ function tp3dBuildCustomOsmCard() {
             numberHost.innerHTML = '';
             var isLine = geometry.value === 'LINE';
             addNumber(isLine ? 'Width (mm)' : 'Line Width (mm)', 'width', '0.1', '0.1', '10');
-            if (!isLine) addNumber('Area Threshold', 'area', '0.5', '0');
         }
         buildNumber();
         geometry.addEventListener('change', function() {
@@ -2651,16 +2647,15 @@ function tp3dBuildElementsTab() {
 
     // Top card: the source switch, then Element Smoothing (both sources:
     // ESA WorldCover's extruder-mode polygons are smoothed the same way),
-    // plus Min Feature Area under ESA WorldCover.
+    // plus the Smallest area all elements share.
     var sourceSection = tp3dBuildSection('Element Source', 'settings-grid-2');
     if (typeof ELEMENT_SOURCE !== 'undefined') {
         sourceSection.grid.appendChild(tp3dBuildElementSourceSwitch());
     }
-    if (tp3dIsWorldCover()) {
-        sourceSection.grid.appendChild(tp3dBuildFieldRow(WORLDCOVER_MIN_AREA_FIELD));
-        sourceSection.grid.appendChild(tp3dBuildFieldRow(WORLDCOVER_MIN_ISLAND_FIELD));
-    }
+    sourceSection.grid.appendChild(tp3dBuildFieldRow(MIN_AREA_FIELD));
+    if (tp3dIsWorldCover()) sourceSection.grid.appendChild(tp3dBuildFieldRow(WORLDCOVER_MIN_ISLAND_FIELD));
     sourceSection.grid.appendChild(tp3dBuildOsmSmoothingToggle());
+    sourceSection.grid.appendChild(tp3dBuildFieldRow(REAL_TREES_FIELD));
     wrap.appendChild(sourceSection.card);
 
     // The Paint/Single/Multi Extruder switch on its own line, then the
@@ -2676,10 +2671,8 @@ function tp3dBuildElementsTab() {
     var cardsSection = tp3dBuildSection('Elements', 'elements-grid');
     wrap.appendChild(cardsSection.card);
 
-    // ESA WorldCover has none of OSM's per-category thresholds or
-    // Water/Roads composites -- one shared Min Feature Area field (in the
-    // options row above) plus a row of plain toggle cards, mirroring
-    // panels.py's "5. Map Elements" WORLDCOVER branch structure.
+    // ESA WorldCover has none of OSM's Water/Roads composites: a row of
+    // plain toggle cards, like panels.py's "5. Map Elements".
     if (tp3dIsWorldCover()) {
         var landcoverRow = document.createElement('div');
         landcoverRow.className = 'elements-row';

@@ -2896,6 +2896,86 @@ def test_trees_preview_changes_nothing_and_matches_apply():
     assert second.data.materials[0] == first.data.materials[0]
 
 
+def test_real_trees_stand_where_they_are_mapped():
+    """Trees and tree rows from OpenStreetMap: planted on their spot at their
+    own width, on any ground, without a second one next to them."""
+    import json
+
+    from TrailPrint3D.utils.osm import trees as osm_trees
+
+    m = _terrain_map("RealTrees")
+    m["Horizontal Scale"], m["latitude"] = 1000.0, 0.0
+    m[osm_trees.TREES_DATA_PROP] = json.dumps({
+        "trees": [[-30, 30, 6, 0, 1], [-30, 30.5, 6, 0, 1], [30, 30, 0, 10, 2], [500, 0, 5, 0, 0]],
+        "rows": [[1, [[-40, -40], [40, -40]]]]})
+    m.location = (3.0, 0.0, 0.0)
+    bpy.context.view_layer.update()
+    session = _session([m])
+    info = session.info(bpy.context)["maps"][0]
+    assert info["realTrees"] == {"trees": 4, "rows": 1, "status": None}, info["realTrees"]
+    params = {"size": 8, "spacing": 12, "shape": "mixed"}
+    preview = session.handle(bpy.context, {"kind": "preview", "action": "trees", "params": params})["preview"]
+    entry, stride = preview["trees"][0], preview["stride"]
+    flat = entry["trees"]
+    planted = [flat[i:i + stride] for i in range(0, len(flat), stride)]
+    assert entry["real"] == entry["mapped"] == len(planted) == 12, (entry["real"], entry["mapped"], len(planted))
+    assert all(t[9] == post_process.TREE_REAL for t in planted)
+    single = [t for t in planted if t[8] == 0]
+    assert [(round(t[0], 2), round(t[1], 2), round(2 * t[4], 2), bool(t[5])) for t in single] == [
+        (-27.0, 30.0, 6.0, False), (33.0, 30.0, 4.0, True)], single
+
+    off = session.handle(bpy.context, {"kind": "preview", "action": "trees",
+                                       "params": dict(params, osm=False)})["preview"]["trees"][0]
+    assert not off["trees"]
+    result = session.handle(bpy.context, {"kind": "apply", "action": "trees", "params": params})
+    assert "12 of 12 real trees" in _messages_text(result), _messages_text(result)
+    assert len(_trees_of(m)) == 1 and _all_manifold(_trees_of(m)[0])
+    # Planted: they don't come a second time.
+    again = session.handle(bpy.context, {"kind": "preview", "action": "trees", "params": params})["preview"]
+    assert not again["trees"][0]["trees"]
+
+
+def test_real_trees_beside_the_forest_and_roads():
+    import json
+
+    from TrailPrint3D.utils.osm import trees as osm_trees
+
+    m = _tree_map("RealForest")
+    mesh = m.data
+    mesh.materials.append(_material("ROADS", (0.1, 0.1, 0.1)))
+    for poly in mesh.polygons:
+        if poly.normal.z > 0.5 and 20 < poly.center.x < 25:
+            poly.material_index = 2
+    road = [mesh.vertices[v].co.x for p in mesh.polygons if p.material_index == 2 for v in p.vertices]
+    beside, middle = min(road) - 2.6, (min(road) + max(road)) / 2
+    m[osm_trees.TREES_DATA_PROP] = json.dumps({
+        "trees": [[-20, 20, 10, 0, 1], [beside, 20, 8, 0, 1], [middle, -20, 8, 0, 1]], "rows": []})
+    session = _session([m])
+    entry = session.handle(bpy.context, {"kind": "preview", "action": "trees", "params": {
+        "size": 8, "spacing": 12, "shape": "mixed"}})["preview"]
+    stride, entry = entry["stride"], entry["trees"][0]
+    flat = entry["trees"]
+    planted = [flat[i:i + stride] for i in range(0, len(flat), stride)]
+    real = [t for t in planted if t[9] == post_process.TREE_REAL]
+    # The street tree keeps its full crown over the road; the one in the
+    # middle of the road is left out.
+    assert entry["mapped"] == 3 and [round(2 * t[4], 1) for t in real] == [10.0, 8.0], (entry["mapped"], real)
+    forest = [t for t in planted if t[9] != post_process.TREE_REAL]
+    assert forest, "no forest around the real trees"
+    assert min(math.hypot(t[0] + 20, t[1] - 20) for t in forest) > 6.0
+    keys = [post_process.tree_key(t) for t in planted]
+    assert len(set(keys)) == len(keys)
+
+
+def test_real_trees_status():
+    from TrailPrint3D.utils.osm import trees as osm_trees
+
+    m = _terrain_map("NoRealTrees")
+    m[osm_trees.TREES_STATUS_PROP] = "too-big"
+    info = _session([m]).info(bpy.context)["maps"][0]["realTrees"]
+    assert info["trees"] == 0 and "6 km" in info["status"], info
+
+
 def test_trees_fill_thin_forest_strips():
     """A forest strip about one crown wide still gets a row of trees: the
     gap-filling pass and smaller crowns cover what the grid misses."""
@@ -3129,7 +3209,7 @@ def test_trees_remembered_elsewhere_stay_put():
 
 
 def test_trees_planted_with_thin_crown_warning():
-    m = _tree_map("TreeMapThin", scale_mm_per_km=20.0)  # 1:50,000; 8 m crowns are under 0.8 mm
+    m = _tree_map("TreeMapThin", scale_mm_per_km=20.0)  # 1:50,000; 8 m crowns are under 1 mm
     session = _session([m])
     assert session.info(bpy.context)["maps"][0]["treesReason"] is None
     params = {"size": 8, "spacing": 12, "shape": "mixed"}
@@ -3137,10 +3217,9 @@ def test_trees_planted_with_thin_crown_warning():
     assert preview["trees"][0]["count"] > 0
     result = session.handle(bpy.context, {"kind": "apply", "action": "trees", "params": params})
     assert _trees_of(m)
-    assert "Trees may be too thin for printing" in _messages_text(result)
     assert any(message["level"] == "WARNING"
-               and message["text"] == "Trees may be too thin for printing"
-               for message in result["messages"])
+               and "narrower than 1 mm" in message["text"] and "at least 50 m" in message["text"]
+               for message in result["messages"]), _messages_text(result)
     assert "Planted " in _messages_text(result)
 
 

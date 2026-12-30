@@ -845,12 +845,59 @@ def compute_full_depth_bottom_z(
     Returns None if the polygon/tris yield no geometry under the footprint
     (caller should treat this the same as "no road here").
     """
+    # A negative height is a depth below the ground (flush_road_height).
     top_verts, _top_tris = g2d.clip_triangles_to_polygon(
-        terrain_tris, road_polygon, el_sHeight
+        terrain_tris, road_polygon, 0.0
     )
     if not top_verts:
         return None
-    return min(z for _x, _y, z in top_verts) - el_sHeight
+    return min(z for _x, _y, z in top_verts) + min(0.0, el_sHeight)
+
+
+# mm of map that always stay under a road level with the ground.
+_FLUSH_FLOOR = 0.2
+
+
+def flush_road_height(terrain_tris, road_polygon, el_sHeight, map_bottom, cut_depth=0.0):
+    """The height of roads that are level with the ground (Flush with
+    Terrain): minus their depth, as deep as they would be high. None where the
+    map is too thin for 0.2 mm of road."""
+    ground, tris = g2d.clip_triangles_to_polygon(terrain_tris, road_polygon, 0.0)
+    if not tris:
+        return None
+    _ground, bottoms, _wet = _ground_down_to_water(ground, tris, terrain_tris)
+    depth = min(max(0.2, el_sHeight), min(bottoms) - map_bottom - _FLUSH_FLOOR - cut_depth)
+    return -depth if depth >= 0.2 - 1e-6 else None
+
+
+def _flush_slab(terrain_tris, road_polygon, depth):
+    """(top vertices, triangles, bottom Z per vertex) of a road level with
+    the ground: the terrain itself, *depth* thick."""
+    ground, tris = g2d.clip_triangles_to_polygon(terrain_tris, road_polygon, 0.0)
+    if not tris:
+        return [], [], []
+    ground, bottoms, _wet = _ground_down_to_water(ground, tris, terrain_tris)
+    return ground, tris, [z - depth for z in bottoms]
+
+
+def flush_road_cutter(terrain_tris, road_polygon, depth, outline, top_z):
+    """(verts, faces) of what is cut out of the map for such a road: its slab
+    up to *top_z*, a hair past the map's *outline* where the road runs off it."""
+    from shapely.geometry import Point
+
+    ground, tris, bottoms = _flush_slab(terrain_tris, road_polygon, depth)
+    if not tris:
+        return None, None
+    top = [(x, y, top_z) for x, y, _z in ground]
+    if outline is not None and not outline.is_empty:
+        edge = outline.boundary
+        beyond = outline.buffer(0.02, join_style="mitre").boundary
+        for i, (x, y, z) in enumerate(top):
+            point = Point(x, y)
+            if edge.distance(point) < 2e-3:
+                out = beyond.interpolate(beyond.project(point))
+                top[i] = (out.x, out.y, z)
+    return _build_variable_extruded_mesh(top, tris, bottoms)
 
 
 def finalize_roads(
@@ -890,7 +937,11 @@ def finalize_roads(
     *under_trail*: the part of the road left out of *road_polygon* because a
     trail lies on the map there: over sunk water it is filled up to the
     ground's old height, so the trail has something to lie on.
+    A negative *el_sHeight* (flush_road_height): the top is the ground itself,
+    and the road goes that deep into it.
     """
+    depth = max(0.0, -el_sHeight)
+    el_sHeight = max(0.0, el_sHeight)
     _t0 = 0
     _t1 = 0
     _t2 = 0
@@ -922,8 +973,10 @@ def finalize_roads(
         return
 
     if full_depth:
-        bottom_z = min(z for _x, _y, z in top_verts) - el_sHeight - cut_depth
+        bottom_z = min(z for _x, _y, z in top_verts) - el_sHeight - depth - cut_depth
         bottom_zs = [bottom_z] * len(top_verts)
+    elif depth:
+        top_verts, top_tris, bottom_zs = _flush_slab(terrain_tris, road_polygon, depth)
     else:
         # top = terrain_z + el_sHeight; bottom = terrain_z (slab sits on surface, not inside it)
         ground, bottom_zs, _wet = _ground_down_to_water(
@@ -1031,6 +1084,11 @@ def roads_geometry_for_polygon(
     road_polygon = _separate_pinched_parts(road_polygon)
     if road_polygon is None or road_polygon.is_empty:
         return None, None
+    if el_sHeight < 0:  # level with the ground, see flush_road_height
+        top_verts, top_tris, bottom_zs = _flush_slab(terrain_tris, road_polygon, -el_sHeight)
+        if not top_tris:
+            return None, None
+        return _build_variable_extruded_mesh(top_verts, top_tris, bottom_zs)
     top_verts, top_tris = g2d.clip_triangles_to_polygon(
         terrain_tris, road_polygon, el_sHeight
     )

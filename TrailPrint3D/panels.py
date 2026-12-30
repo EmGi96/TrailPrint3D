@@ -621,6 +621,7 @@ def _draw_element_box(layout, props):
         semSetting = elementSettings.column(align=True)
         semSetting.enabled = _elem_scm
         semSetting.prop(props, "toleranceElements", text=_("Tolerance"))
+        box.prop(props, "el_minArea")
         if _elem_scm or props.singleColorMode or props.el_xSingleExtruder:
             box.prop(props, "el_keepEdge")
         if props.elementMode == "MULTI_EXTRUDER":
@@ -649,9 +650,6 @@ def _draw_element_box(layout, props):
                     if props.col_wBodiesActive
                     else "CHECKBOX_DEHLT",
                 )
-                bodyThresh = col.row(align=True)
-                bodyThresh.enabled = props.col_wBodiesActive
-                bodyThresh.prop(props, "col_wArea", text=_("Area Threshold"))
                 row = col.row(align=True)
                 row.prop(
                     props,
@@ -723,7 +721,6 @@ def _draw_element_box(layout, props):
             label,
             icon,
             max_size_const,
-            area_prop=None,
         ):
             is_active = getattr(props, active_prop)
             sub = _create_box_with_header(
@@ -732,8 +729,6 @@ def _draw_element_box(layout, props):
             if not is_active:
                 return sub
             settings = sub.column(align=True)
-            if area_prop:
-                settings.prop(props, area_prop, text=_("Area Threshold"))
             est_km = estimate_map_km(props)
             if est_km is not None and est_km > max_size_const:
                 warning = settings.column(align=True)
@@ -781,8 +776,6 @@ def _draw_element_box(layout, props):
                         )
                 # An Area slot's open ways become lines too, so both use Width.
                 body.prop(slot, "width")
-                if slot.geometry == "AREA":
-                    body.prop(slot, "area")
             add = col.row()
             add.enabled = count < 5
             add.operator("tp3d.custom_osm_add", icon="ADD")
@@ -821,8 +814,6 @@ def _draw_element_box(layout, props):
             row.prop(props, "el_xLineHeight")
             if props.el_xCityWallActive:
                 sub.row(align=True).prop(props, "el_xWallMultiplier")
-            row = sub.row(align=True)
-            row.prop(props, "el_xArea")
             # Like the trail's: separate pieces in any Element Mode; locked
             # on in Single Extruder Mode, where every element already is one.
             _elem_scm = props.elementMode == "SINGLECOLORMODE_REMESH"
@@ -906,6 +897,7 @@ def _draw_element_box(layout, props):
                 row = sub.row(align=True)
                 row.prop(props, "el_sMultiplier")
                 row.prop(props, "el_sHeight")
+                sub.prop(props, "el_sFlush")
                 # Only Single Extruder roads are cut into the map; Paint and
                 # Multi Extruder roads sit on it. The Extras' Single Extruder
                 # lines are cut in with the same tolerance and depth.
@@ -937,8 +929,8 @@ def _draw_element_box(layout, props):
             _("Forests"),
             "FORCE_WIND",
             const.FOREST_MAXSIZE,
-            area_prop="col_fArea",
         )
+        box.prop(props, "el_tActive")
         # Scree
         _create_element_category(
             box,
@@ -947,7 +939,6 @@ def _draw_element_box(layout, props):
             _("Scree"),
             "RNDCURVE",
             const.SCREE_MAXSIZE,
-            area_prop="col_scrArea",
         )
         # City Boundaries
         _create_element_category(
@@ -957,7 +948,6 @@ def _draw_element_box(layout, props):
             _("City Boundaries"),
             "HOME",
             const.CITY_MAXSIZE,
-            area_prop="col_cArea",
         )
         # Greenspaces
         _create_element_category(
@@ -967,7 +957,6 @@ def _draw_element_box(layout, props):
             _("Greenspaces"),
             "OUTLINER_OB_POINTCLOUD",
             const.GREENSPACE_MAXSIZE,
-            area_prop="col_grArea",
         )
         # Farmland
         _create_element_category(
@@ -977,7 +966,6 @@ def _draw_element_box(layout, props):
             _("Farmland"),
             "OUTLINER_OB_SURFACE",
             const.FARMLAND_MAXSIZE,
-            area_prop="col_faArea",
         )
         # Glaciers
         _create_element_category(
@@ -987,14 +975,12 @@ def _draw_element_box(layout, props):
             _("Glaciers"),
             "FREEZE",
             const.GLACIER_MAXSIZE,
-            area_prop="col_glArea",
         )
         _draw_extras_category(box, props)
         # Roads and Buildings
         _draw_3d_element_category(box, props)
 
     def _draw_worldcover_elements(box, props):
-        box.prop(props, "el_wcMinFeatureArea")
         box.prop(props, "el_oMinIslandArea")
         lc_box = box.box()
         for prop_name, mat_name, label in _LANDCOVER_COLOR_ROWS:

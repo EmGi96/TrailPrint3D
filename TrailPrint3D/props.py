@@ -282,6 +282,11 @@ ROAD_TYPE_DEFS = [
 _ROAD_TYPE_IDS = {d[0] for d in ROAD_TYPE_DEFS}
 
 
+def _shared_min_area_edited(self, context):
+    if self.el_minAreaOwn:
+        self.el_minAreaOwn = False
+
+
 class TP3D_RoadTypeItem(bpy.types.PropertyGroup):
     """One row of the Roads UIList. `name` (inherited) holds the translated
     display label; `road_id` is the stable, untranslated lookup key."""
@@ -1308,6 +1313,19 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
         ),
         min=0,
     )  # type: ignore
+    el_minArea: FloatProperty(
+        name=_("Smallest area"),
+        default=10.0,
+        min=0.0,
+        step=50,
+        description=_tip(
+            "Patches of an element smaller than this on the print (mm²) are left out. Shared by all elements"
+        ),
+        update=_shared_min_area_edited,
+    )  # type: ignore
+    # A scene from before el_minArea: every element keeps its own old threshold
+    # until el_minArea is edited (utils/min_area.py).
+    el_minAreaOwn: BoolProperty(default=False, options={"HIDDEN"})  # type: ignore
     el_keepEdge: BoolProperty(
         name=_("Keep outer edge"),
         default=True,
@@ -1501,6 +1519,13 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
         description=_tip("Forests smaller than the threshold won't be included"),
         min=0,
     )  # type: ignore
+    el_tActive: BoolProperty(
+        name=_("Real Trees"),
+        default=True,
+        description=_tip(
+            "Also downloads the trees and tree rows mapped in OpenStreetMap (maps up to 6 km). Nothing changes on the map itself: the Trees tool in Post-processing plants them where they stand"
+        ),
+    )  # type: ignore
     col_scrActive: BoolProperty(
         name=_("Include Scree"),
         default=False,
@@ -1671,7 +1696,14 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
         name=_("Height"),
         default=0.4,
         min=0.2,
-        description=_tip("Height of road geometry above terrain"),
+        description=_tip("Height of road geometry above terrain. With Flush with Terrain on: how deep they go into it"),
+    )  # type: ignore
+    el_sFlush: BoolProperty(
+        name=_("Flush with Terrain"),
+        default=False,
+        description=_tip(
+            "The roads are level with the ground instead of standing on it. They sit in a matching cutout in the map, as deep as Height says (at least 0.2 mm). Contour Lines, Snow and Color by Height are not available on such maps"
+        ),
     )  # type: ignore
     el_sCutTolerance: FloatProperty(
         name=_("Tolerance"),
