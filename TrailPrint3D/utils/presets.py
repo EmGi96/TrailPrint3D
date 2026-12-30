@@ -262,6 +262,8 @@ def load_myproperties_from_csv(filename):
             keep_old_areas(props)
         if "ownRoadsMode" not in seen:
             upgrade_own_modes(props, slots=False)
+        if "el_minPartWidth" not in seen:
+            props.el_minPartWidth = 0.0  # as maps were made before it
         if "plateBorder" not in seen:
             keep_old_border(props)
 

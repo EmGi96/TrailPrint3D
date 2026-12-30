@@ -29,6 +29,8 @@ from bpy.app.translations import pgettext_iface as _
 from . import export, operators, panels
 from .utils.min_area import upgrade_scene as _upgrade_min_area
 from .utils.own_modes import upgrade_scene as _upgrade_own_modes
+from .utils.part_width import keep_scene_value as _keep_part_width
+from .utils.part_width import upgrade_scene as _upgrade_part_width
 from .utils.plate_settings import upgrade_scene as _upgrade_plate_settings
 
 # Base (non-premium) classes — built once at import time.
@@ -126,11 +128,19 @@ _PREMIUM_CLASS_NAMES = [
 
 
 @persistent
+def write_out_settings(*_args):
+    """Before a file is saved: what tells it apart from an older one."""
+    for scn in bpy.data.scenes:
+        _keep_part_width(scn.tp3d)
+
+
+@persistent
 def startup_function(scene, dummy=None):
 
     print("Trailprint3D Launching Startup functions")
 
     for scn in bpy.data.scenes:
+        _upgrade_part_width(scn.tp3d, bool(bpy.data.filepath))
         props.repair_invalid_shape(scn)
         props.ensure_road_types(scn.tp3d)
         props.ensure_custom_osm(scn.tp3d)
@@ -204,6 +214,7 @@ def register():
     bpy.types.VIEW3D_MT_editor_menus.append(panels.draw_tp3d_viewport_menu)
 
     bpy.app.handlers.load_post.append(startup_function)
+    bpy.app.handlers.save_pre.append(write_out_settings)
 
     # Populate special collections immediately so the UI isn't empty after a
     # reload. load_post only fires on the next file-open, so we schedule a
@@ -236,6 +247,7 @@ def _load_collections_deferred():
         # reload/update leaving `shape` pointed at a now-removed enum item.
         # Implicitly returns None, so the timer only runs once
         for scn in bpy.data.scenes:
+            _upgrade_part_width(scn.tp3d, bool(bpy.data.filepath))
             props.repair_invalid_shape(scn)
             props.ensure_road_types(scn.tp3d)
             props.ensure_custom_osm(scn.tp3d)
@@ -301,6 +313,10 @@ def unregister():
 
     try:
         bpy.app.handlers.load_post.remove(startup_function)
+    except ValueError:
+        pass
+    try:
+        bpy.app.handlers.save_pre.remove(write_out_settings)
     except ValueError:
         pass
 

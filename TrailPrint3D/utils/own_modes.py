@@ -273,6 +273,20 @@ def any_single_extruder(tp3d):
     return forces_separate_trail(tp3d) or any(row[3] == SINGLE for row in _on_with_mode(tp3d))
 
 
+def any_single_area(tp3d):
+    """Whether any area, or anything ski, can be a separate piece: what
+    Minimum part width is for."""
+    if tp3d.elementMode == SINGLE:
+        return True
+    for name, kind, _label, mode in _on_with_mode(tp3d):
+        if mode != SINGLE:
+            continue
+        slot, element = custom_slot(tp3d, kind), _BY_KIND.get(_kind(kind))
+        if name == "Ski" or (slot.geometry != "LINE" if slot is not None else element is not None and element.is_area):
+            return True
+    return False
+
+
 def any_multi_extruder(tp3d):
     return tp3d.elementMode == MULTI or any(row[3] == MULTI for row in _on_with_mode(tp3d))
 

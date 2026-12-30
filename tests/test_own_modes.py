@@ -634,13 +634,15 @@ def test_old_scene():
     bpy.data.scenes.remove(scene)
 
 
-# Only some: set TP3D_TESTS to a part of their names.
-_only = os.environ.get("TP3D_TESTS", "")
-for _name, _test in list(globals().items()):
-    if _name.startswith("test_") and callable(_test) and _only in _name:
-        _run(_name, _test)
+# test_part_width_maps.py uses the maps of this file.
+if __name__ == "__main__":
+    # Only some: set TP3D_TESTS to a part of their names.
+    _only = os.environ.get("TP3D_TESTS", "")
+    for _name, _test in list(globals().items()):
+        if _name.startswith("test_") and callable(_test) and _only in _name:
+            _run(_name, _test)
 
-_TEMP_DIR.cleanup()
-print(f"\n{_passed} passed, {_failed} failed")
-if _failed:
-    raise SystemExit(1)
+    _TEMP_DIR.cleanup()
+    print(f"\n{_passed} passed, {_failed} failed")
+    if _failed:
+        raise SystemExit(1)

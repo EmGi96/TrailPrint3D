@@ -621,6 +621,8 @@ def _draw_element_box(layout, props):
         semSetting = elementSettings.column(align=True)
         semSetting.enabled = _elem_scm
         semSetting.prop(props, "toleranceElements", text=_("Tolerance"))
+        if own_modes.any_single_area(props):
+            box.prop(props, "el_minPartWidth")
         box.prop(props, "el_minArea")
         if _elem_scm or props.singleColorMode or own_modes.any_single_extruder(props):
             box.prop(props, "el_keepEdge")
@@ -819,6 +821,11 @@ def _draw_element_box(layout, props):
             add.enabled = count < 5
             add.operator("tp3d.custom_osm_add", icon="ADD")
 
+        def _ski_option(col, props, attr):
+            row = col.row(align=True)
+            row.separator(factor=2.0)
+            row.prop(props, attr, icon="CHECKBOX_HLT" if getattr(props, attr) else "CHECKBOX_DEHLT")
+
         def _draw_extras_category(box, props):
             # The less-used OSM elements (utils/osm/extras.py), one composite
             # like Water & Ocean: master checkbox + one row per sub-flag.
@@ -848,6 +855,12 @@ def _draw_element_box(layout, props):
                         _osm_extras.DIFFICULTY_FLAG,
                         icon="CHECKBOX_HLT" if props.el_xSkiDifficulty else "CHECKBOX_DEHLT",
                     )
+                    # Options of its separate pieces.
+                    if own_modes.strip_apart(props, "SKISLOPE"):
+                        if props.el_xSkiActive or props.el_xSkiAreaActive:
+                            _ski_option(col, props, "el_xSkiUnion")
+                        if props.el_xSkiActive and props.el_minPartWidth > 0:
+                            _ski_option(col, props, "el_xSkiGaps")
             for flag, attrs in (
                 ("el_xSkiActive", ("ownSkiWidth", "ownSkiHeight")),
                 ("el_xRunwayActive", ("ownRunwayWidth", "ownRunwayHeight")),

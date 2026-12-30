@@ -356,6 +356,8 @@ def coloring_main(
     prebuilt_geom=None,
     min_area=None,
     lines_out=None,
+    region_out=None,
+    planned=False,
 ):
     """Build one coloring element (*kind*) from OSM data and paint it onto,
     or build it as solids against, the map.
@@ -364,6 +366,10 @@ def coloring_main(
     from another source (ESA WorldCover, satellite.landcover_polygons) --
     skips the OSM fetch and feeds the same union/clip/smooth/extrude steps.
     min_area: overrides the kind's own OSM area threshold.
+    region_out: a dict for what the element covers, which is planned further
+    before it is built (generation/part_plan.py). Gets "region", and "rivers":
+    the middle lines of water mapped as lines. Nothing is built then.
+    planned: *prebuilt_geom* is such a planned region, built exactly as it is.
     """
     from . import geometry2d as _g2d  # Shapely-based 2D geometry helpers
     from .geo import (
@@ -468,6 +474,7 @@ def coloring_main(
 
     pos_geoms = []
     neg_geoms = []
+    river_lines = []  # their middle lines
     river_geoms = []  # WATER ribbons built from open ways (rivers/streams), tracked separately so smoothing can skip only these
     _dbg_filtered_small = []  # polygons dropped for being below col_Area (debug only)
 
@@ -708,6 +715,8 @@ def coloring_main(
                     pos_geoms.append(ribbon)
                     if kind == "WATER" or _is_extra:
                         river_geoms.append(ribbon)
+                    if kind == "WATER":
+                        river_lines.append(xy)
                     waterCreated += 1
                 else:
                     waterDeleted += 1
@@ -763,7 +772,7 @@ def coloring_main(
 
     # ── Shapely: union all → subtract negatives → area-filter → ONE mesh ────────────
     _t_shapely = time.time()
-    _smooth_r = int(gen.elevation.el_Smoothing * 20)
+    _smooth_r = 0 if planned else int(gen.elevation.el_Smoothing * 20)
     merged_pos = _g2d.union(pos_geoms)
     merged_neg = _g2d.union(neg_geoms)
     final_geom = _g2d.subtract(merged_pos, merged_neg)
@@ -889,13 +898,21 @@ def coloring_main(
 
     def _keep_patch(poly):
         """Big enough, or a bit of a river (Smallest area)."""
-        if poly.area >= col_Area:
+        if planned or poly.area >= col_Area:
             return True
         return (
             poly.area >= _river_area
             and _river_marks is not None
             and _river_marks.intersects(poly)
         )
+
+    if region_out is not None:
+        kept = [p for p in _g2d.iter_polygons(final_geom) if _keep_patch(p)]
+        if not kept:
+            return _COLORING_FILTERED
+        region_out["region"] = _g2d.union(kept)
+        region_out["rivers"] = river_lines
+        return _COLORING_PAINTED
 
     if gen.texture.useTexture and elementMode == "PAINT":
         if col_Area > 0:
@@ -907,7 +924,7 @@ def coloring_main(
         return _ColoringTextureResult(kind=kind, polygon=final_geom)
 
     # Smooth raw OSM GPS-traced nodes so extruded solids have clean edges.
-    _simplified = final_geom.simplify(0.075, preserve_topology=True)
+    _simplified = final_geom.simplify(0.004 if planned else 0.075, preserve_topology=True)
     _simplified = _g2d.validate(_simplified)
     if _simplified is not None and not _simplified.is_empty:
         final_geom = _simplified

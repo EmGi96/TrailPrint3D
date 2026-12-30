@@ -16,7 +16,7 @@ function tp3dElSwitch(key, label, help, image, when) {
 // One for all elements, water and ESA WorldCover included (utils/min_area.py).
 function tp3dElMinAreaRow() {
     return Object.assign(tp3dElNum('elMinArea', 'Smallest area', 'mm²', 0.5, 0,
-        'Patches of an element smaller than this on the print are left out. Shared by all elements.',
+        'Patches of an element smaller than this on the print are left out. With Minimum part width, it counts for the finished pieces, and holes smaller than this are closed. Shared by all elements.',
         'ElementTreshold.webp'), { shared: 'for all elements' });
 }
 function tp3dElState(key) { return ADVANCED_SETTINGS_STATE[key]; }
@@ -69,7 +69,11 @@ var TP3D_ELEMENTS = {
     ski: { name: 'Ski', desc: 'Slopes, lifts and ski areas', color: '#7ea6ee', kind: 'line', own: 'Ski', flags: ['elXSkiActive', 'elXSkiAreaActive'],
         groups: [['Include', [['elXSkiActive', 'Slopes & lifts'], ['elXSkiAreaActive', 'Ski areas']]]],
         rows: [
-            tp3dElSwitch('elXSkiDifficulty', 'Color by difficulty', 'Green, blue, red, black and orange slope lines. Off prints them all blue. Slopes mapped as areas are always gray.', 'SkiSlopeColorByDifficulty.webp', tp3dElSlopes),
+            tp3dElSwitch('elXSkiDifficulty', 'Color by difficulty', 'Green, blue, red, black and orange slope lines. Off prints them all blue. Slopes mapped as areas come with Ski areas and are always gray.', 'SkiSlopeColorByDifficulty.webp', tp3dElSlopes),
+            tp3dElSwitch('elXSkiUnion', 'Combine ski parts into one object', 'Slopes, lifts and ski areas are one piece that keeps their colors, with a gap only to the map. Needs a multi-color printer.', tp3dPictureUrl('howto/CombineSkiParts'),
+                function(mode) { return mode === TP3D_EL_SEM && (tp3dElSlopes() || tp3dElFlag('extras', 'elXSkiAreaActive')); }),
+            tp3dElSwitch('elXSkiGaps', 'Fill tiny gaps between slopes', 'Gaps between slopes and lifts too small to print take the color of the slope beside them. Off keeps every gap. Minimum part width sets how small.', null,
+                function(mode) { return mode === TP3D_EL_SEM && tp3dElSlopes() && ADVANCED_SETTINGS_STATE.elMinPartWidth > 0 && tp3dElOnMapGenerator(); }),
             tp3dElNum('ownSkiWidth', 'Line width', 'mm', 0.1, 0.1, 'Printed width of slopes and lifts.', null, tp3dElSlopes),
             tp3dElNum('ownSkiHeight', 'Height', 'mm', 0.05, 0, 'How far slopes and lifts stand above the ground.', null, tp3dElSlopes)
         ] },
@@ -254,17 +258,32 @@ function tp3dElKeepEdgeRow() {
     return Object.assign(tp3dElSwitch('elKeepEdge', 'Keep outer edge',
         'Leaves the outer 1 mm of the map whole: separate pieces and their cutouts end before it. Off: they reach the edge. Shared by everything in Single Extruder Mode, the trail included.', tp3dPictureUrl('howto/KeepOuterEdge')), { shared: 'for all elements' });
 }
-/** The row everything in Single Extruder Mode shares, on the map generator. */
-function tp3dElSharedRows() {
-    return typeof TP3D_IS_MAP_GENERATOR !== 'undefined' ? [tp3dElKeepEdgeRow()] : [];
+/** Shared by all areas in Single Extruder Mode (utils/part_width.py), and by the gaps between slopes (utils/ski_shapes.py); roads and lines have a width of their own. */
+function tp3dElPartWidthRow() {
+    return Object.assign(tp3dElNum('elMinPartWidth', 'Minimum part width', 'mm', 0.1, 0,
+        'Dense patches merge into one smooth piece. Thin lines and islands under the Smallest area become part of the map. Narrow rivers are widened, narrow gaps filled, also tiny ones between ski slopes. 0 is off. Shared by all areas in Single Extruder Mode.',
+        tp3dPictureUrl('howto/MinimumPartWidth')), { max: 10, shared: 'for all elements' });
+}
+function tp3dElOnMapGenerator() { return typeof TP3D_IS_MAP_GENERATOR !== 'undefined'; }
+/** The rows everything in Single Extruder Mode shares, on the map generator. */
+function tp3dElSharedRows(areas) {
+    return tp3dElOnMapGenerator() ? (areas ? [tp3dElPartWidthRow()] : []).concat([tp3dElKeepEdgeRow()]) : [];
 }
 function tp3dElAnySingleExtruder() {
     return SETTINGS_STATE.elementMode === TP3D_EL_SEM || tp3dTrailIsSingleExtruder()
         || [].concat.apply([], tp3dElIds()).some(function(id) { return tp3dElIsOn(id) && tp3dElOwnMode(id) === TP3D_EL_SEM; });
 }
+/** Whether any area (no road or line), or anything ski, is a separate piece: what Minimum part width is for (utils/own_modes.py any_single_area). */
+function tp3dElAnySingleArea() {
+    return SETTINGS_STATE.elementMode === TP3D_EL_SEM
+        || [].concat.apply([], tp3dElIds()).some(function(id) { return tp3dElIsOn(id) && (tp3dElDef(id).kind === 'area' || id === 'ski') && tp3dElOwnMode(id) === TP3D_EL_SEM; });
+}
 function tp3dElAllRows() {
     var fit = tp3dElFitRow('all', null, SETTINGS_STATE.elementMode);
-    return (fit ? [fit] : []).concat([tp3dElMinAreaRow()], tp3dElAnySingleExtruder() ? tp3dElSharedRows() : [], [
+    var shared = tp3dElAnySingleExtruder() ? tp3dElSharedRows(tp3dElAnySingleArea()) : [];
+    // In every print mode, right after Minimum part width where that is shown.
+    shared.splice(shared.length && shared[0].key === 'elMinPartWidth' ? 1 : 0, 0, tp3dElMinAreaRow());
+    return (fit ? [fit] : []).concat(shared, [
         { type: 'range', key: 'colOsmSmoothing', label: 'Smooth outlines', help: 'Rounds the edges of all elements, so they are easier to print.', image: 'ElementSmoothing.webp' }]);
 }
 function tp3dElModeGuide(id, kind, mode) {
@@ -649,7 +668,7 @@ function tp3dElDetail() {
     }
     if (kind !== 'none') body.appendChild(tp3dElModeTiles(id, def, mode, own));
     var fit = def ? tp3dElFitRow(id, def, mode, own) : null;
-    var rows = def ? (fit ? [fit] : []).concat(fit && mode === TP3D_EL_SEM ? tp3dElSharedRows() : [], def.kind === 'area' ? [tp3dElMinAreaRow()] : [], def.rows.filter(function(r) { return !r.when || r.when(mode); })) : tp3dElAllRows();
+    var rows = def ? (fit ? [fit] : []).concat(fit && mode === TP3D_EL_SEM ? tp3dElSharedRows(def.kind === 'area') : [], def.kind === 'area' ? [tp3dElMinAreaRow()] : [], def.rows.filter(function(r) { return !r.when || r.when(mode); })) : tp3dElAllRows();
     if (rows.length) {
         var settings = tp3dEl('div', 'el-settings');
         rows.forEach(function(r) { settings.appendChild(tp3dElBuildRow(id, def, r)); });

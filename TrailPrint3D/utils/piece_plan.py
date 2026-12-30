@@ -22,6 +22,7 @@ class Element:
     mode: str
     region: object
     gap: float
+    final: bool = False  # planned before (part_plan.py): it keeps its gaps already
 
 
 @dataclass
@@ -116,6 +117,12 @@ def plan_pieces(elements, painted_strips=None, on_land=None, edge=None):
     for e in elements:
         own = _g2d.validate(e.region)
         if _nothing(own):
+            continue
+        if e.final:
+            slot = _grown(own, e.gap)
+            slots = _union([slots, slot])
+            apart.append((own, e.gap, slot))
+            out.append(Planned(e.key, e.mode, own, slot if edge is None else edge.slot(slot)))
             continue
         if e.mode == SINGLE and any(gap < e.gap for _own, gap, _slot in apart):
             # Two separate pieces keep the wider of their two gaps from each
