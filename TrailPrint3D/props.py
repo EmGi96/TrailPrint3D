@@ -890,7 +890,7 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
                 _("The trail is a strip standing on the terrain with a level top across its width"),
             ),
         ],
-        default="ROUND",
+        default="EXTRUDED",
         description=_tip("Shape of the trail. Single Extruder Mode and Trail in texture build their own trail and ignore this"),
     )  # type: ignore
     trailHeight: FloatProperty(
@@ -1143,12 +1143,12 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
     )  # type: ignore
     plateInsertValue: FloatProperty(
         name=_("Map Inset Depth (mm)"),
-        default=0,
+        default=1.0,
         description=_tip("How far down the map object should be in the plate"),
     )  # type: ignore
     plateBevel: FloatProperty(
         name=_("Plate Bevel"),
-        default=0.0,
+        default=1.0,
         min=0.0,
         max=50.0,
         description=_tip("Bevel the top and bottom edges of the plate (0 to disable)"),
@@ -1195,7 +1195,7 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
     )  # type: ignore
     shellWallThickness: FloatProperty(
         name=_("Shell Width"),
-        default=2.0,
+        default=1.0,
         min=0.1,
         description=_tip("Width of the Shell extra's side walls"),
     )  # type: ignore
@@ -1451,7 +1451,7 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
     )  # type: ignore
     col_wFlattenTop: BoolProperty(
         name=_("Flatten Water Surface"),
-        default=True,
+        default=False,
         description=_tip(
             "Flatten each water body's surface to its own median height instead of following every terrain bump. In Paint on Map mode (faces or texture) the terrain itself is flattened under the water"
         ),
@@ -1718,7 +1718,7 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
     )  # type: ignore
     el_xSkiDifficulty: BoolProperty(
         name=_("Color by Difficulty"),
-        default=False,
+        default=True,
         description=_tip(
             "Give downhill ski slopes a color per difficulty: green novice, blue easy, red intermediate, black advanced/expert, orange freeride/extreme. Slopes without a difficulty stay blue"
         ),

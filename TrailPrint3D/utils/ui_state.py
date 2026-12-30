@@ -307,7 +307,7 @@ def apply_element_toggle(tp3d, key):
     custom property (shown greyed out while off, see
     build_composite_remembered_state); toggling ON with no sub-flag ticked
     ticks the category's default sub-flags (Ponds & Lakes for water, Major +
-    Minor Roads for roads).
+    Minor Roads for roads, none for extras).
 
     ESA WorldCover (tp3d.elementSource == "WORLDCOVER") has none of the OSM
     composites -- every _LANDCOVER_SINGLE_FLAGS category is a plain
@@ -1098,15 +1098,10 @@ def apply_generator_settings_snapshot(tp3d, data):
 
 
 # _SETTINGS_ROW_FIELDS keys the Settings popup's "Reset All Settings" button
-# (reset_generator_settings) leaves alone: the page's own fields -- Size,
-# Resolution and Shape Rotation live on the page itself, which keeps and sends
-# its own values -- and the Shape Extras "Text Settings" popup, whose titles
-# and texts are the user's content rather than settings.
+# (reset_generator_settings) leaves alone: the Shape Extras "Text Settings"
+# popup, whose titles and texts are the user's content rather than settings.
 _RESET_SKIPPED_SETTINGS = frozenset(
     {
-        "objSize",
-        "resolution",
-        "shapeRotation",
         "textFont",
         "textSize",
         "textSizeTitle",
@@ -1198,6 +1193,20 @@ def _generator_settings_path(generator):
     return os.path.join(const.generator_settings_dir, f"{generator}.json")
 
 
+# Written into every settings file since these two defaults changed (water no
+# longer flattened, ski slopes colored by difficulty). A file from before holds
+# every setting, so it would keep the old defaults forever: they are left out of
+# it once. What is picked after that stays.
+_SETTINGS_FILE_DEFAULTS = 1
+_CHANGED_DEFAULTS = ("colWFlattenTop", "elXSkiDifficulty")
+
+
+def _drop_old_defaults(data):
+    if data.get("defaults") != _SETTINGS_FILE_DEFAULTS and isinstance(data.get("advanced"), dict):
+        for key in _CHANGED_DEFAULTS:
+            data["advanced"].pop(key, None)
+
+
 def save_generator_settings(tp3d):
     """Write the scene's generator settings to the open generator's file, for
     restore_generator_settings in the next session. Written to a temp file
@@ -1209,7 +1218,11 @@ def save_generator_settings(tp3d):
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(tmp_path, "w", encoding="utf-8") as f:
-            json.dump(build_generator_settings_snapshot(tp3d), f, indent=1)
+            json.dump(
+                {**build_generator_settings_snapshot(tp3d), "defaults": _SETTINGS_FILE_DEFAULTS},
+                f,
+                indent=1,
+            )
         os.replace(tmp_path, path)
     except OSError as e:
         print(f"[TP3D] Failed to write {path}: {e}")
@@ -1344,6 +1357,7 @@ def restore_generator_settings(tp3d, generator):
         print(f"[TP3D] Could not read {path}: {e}")
         return
     if isinstance(data, dict):
+        _drop_old_defaults(data)
         with _suppress_slicer_profile_save():
             apply_generator_settings_snapshot(tp3d, data)
         _redraw_all_areas()

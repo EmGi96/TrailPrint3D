@@ -409,6 +409,13 @@ def test_city_walls_use_their_real_width():
     assert math.isclose(2 * extras.ribbon_half_width("CITYWALL", {}, 1.0, 0.6), 0.02)
 
 
+def test_slope_kind_in_the_preview():
+    for difficulty, kind in ((None, "SKISLOPE"), ("easy", "SKISLOPE"), ("novice", "SKINOVICE"),
+                             ("intermediate", "SKIINTERMEDIATE"), ("expert", "SKIADVANCED"),
+                             ("extreme", "SKIFREERIDE")):
+        assert extras.slope_kind({"piste:difficulty": difficulty} if difficulty else {}) == kind, difficulty
+
+
 # ---------------------------------------------------------------------------
 # Composite chip
 # ---------------------------------------------------------------------------
@@ -422,9 +429,11 @@ def test_extras_toggle_and_fetch_items():
     with patch.object(ui_state, "save_generator_settings", lambda _t: None):
         assert ui_state.build_element_toggle_states(tp3d)["extras"] is False
         ui_state.apply_element_toggle(tp3d, "extras")
-        assert tp3d.show_extras and tp3d.el_xSkiActive  # bootstrap
+        assert tp3d.show_extras
+        assert not any(getattr(tp3d, f) for f in extras.SUB_FLAGS)  # nothing ticked by itself
         assert ui_state.build_element_toggle_states(tp3d)["extras"] is True
         tp3d.el_xGolfActive = True
+        tp3d.el_xSkiActive = True
         ui_state.apply_element_toggle(tp3d, "extras")  # off: remembers the mix
         assert not tp3d.show_extras and tp3d.el_xGolfActive
         remembered = ui_state.build_composite_remembered_state(tp3d)["extras"]
@@ -1109,6 +1118,7 @@ for _test in (
     test_closed_way_rules,
     test_ribbon_half_width,
     test_city_walls_use_their_real_width,
+    test_slope_kind_in_the_preview,
     test_extras_toggle_and_fetch_items,
     test_railways_are_a_roads_subcategory,
     test_coloring_elements_include_extras,

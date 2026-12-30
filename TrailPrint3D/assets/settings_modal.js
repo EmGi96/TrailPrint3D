@@ -99,6 +99,15 @@ var SETTINGS_MODAL_TRAIL_FIELDS = [
       title: 'Thickness of the path in mm',
       preview: 'https://trailprint3d.com/images/howto/PathThicknessGif.webp',
       previewCaption: 'Thickness of the trail in mm.' },
+    { key: 'overwritePathElevation', source: 'SETTINGS_STATE', endpoint: 'update_setting',
+      label: 'Snap Trail to Terrain', type: 'checkbox',
+      title: 'Cast each point of the trail onto the Terrain Mesh — should usually always be enabled',
+      preview: 'https://trailprint3d.com/images/howto/SnapTrailToTerrain.webp',
+      previewCaption: [
+          'GPX files usually have their own elevation data, but sometimes they don\'t, and sometimes their values come from a different dataset.',
+          'To make sure the trail and terrain match perfectly, enable this to snap each point of the trail onto the terrain.',
+          'This should usually always be enabled.'
+      ] },
     // Normal / Single Extruder Mode / Paint Trail -- one switch over
     // singleColorMode and texIncludeTrail (tp3dBuildTrailAppearanceSwitch).
     { type: 'custom', build: tp3dBuildTrailAppearanceSwitch },
@@ -159,16 +168,7 @@ var SETTINGS_MODAL_OTHER_FIELDS = [
       preview: 'https://trailprint3d.com/images/howto/TextureResolution.webp',
       previewCaption: 'Resolution of the texture the map is painted with in Paint mode — used for both OSM and ESA WorldCover.',
       enabledWhen: tp3dTextureOn,
-      lockedTitle: tp3dTextureOnLockedTitle },
-    { key: 'overwritePathElevation', source: 'SETTINGS_STATE', endpoint: 'update_setting',
-      label: 'Snap Trail to Terrain', type: 'checkbox',
-      title: 'Cast each point of the trail onto the Terrain Mesh — should usually always be enabled',
-      preview: 'https://trailprint3d.com/images/howto/SnapTrailToTerrain.webp',
-      previewCaption: [
-          'GPX files usually have their own elevation data, but sometimes they don\'t, and sometimes their values come from a different dataset.',
-          'To make sure the trail and terrain match perfectly, enable this to snap each point of the trail onto the terrain.',
-          'This should usually always be enabled.'
-      ] }
+      lockedTitle: tp3dTextureOnLockedTitle }
 ];
 
 // Other tab, Scene card: whether generating takes the earlier generations
@@ -1034,15 +1034,19 @@ function tp3dBuildCheckboxField(field, compositeKey) {
     input.type = 'checkbox';
     input.setAttribute('data-advanced-checkbox', field.key);
     var remembered = compositeKey ? ((ADVANCED_SETTINGS_STATE._compositeRemembered || {})[compositeKey] || {}) : {};
-    var locked = compositeKey && !tp3dCompositeIsActive(compositeKey) && remembered.hasOwnProperty(field.key);
-    input.checked = locked ? !!remembered[field.key] : !!ADVANCED_SETTINGS_STATE[field.key];
+    var extrasOff = compositeKey === 'extras' && !tp3dCompositeIsActive('extras');
+    var locked = compositeKey && !extrasOff && !tp3dCompositeIsActive(compositeKey) && remembered.hasOwnProperty(field.key);
+    input.checked = extrasOff ? false : locked ? !!remembered[field.key] : !!ADVANCED_SETTINGS_STATE[field.key];
     input.disabled = locked;
     if (locked) label.classList.add('locked');
     input.addEventListener('change', function() {
         // Keep the page's copy current too -- the chip flyouts and the
         // tutorials read sub-flags from it.
+        var switchOn = compositeKey === 'extras' && input.checked && !tp3dCompositeIsActive('extras');
+        if (switchOn) tp3dUntickExtras(field.key);
         ADVANCED_SETTINGS_STATE[field.key] = input.checked;
         tp3dSendAdvancedUpdate(field.key, input.checked);
+        if (switchOn) tp3dToggleElement('extras');
         if (field.key === 'elXCustomActive' && tp3dRenderCustomOsmHint) tp3dRenderCustomOsmHint();
     });
     label.appendChild(input);
@@ -1591,8 +1595,9 @@ var TP3D_REOPEN_SETTINGS_KEY = 'tp3dReopenSettingsAfterReset';
 // its default: all Settings popup tabs, the enabled elements and their
 // sub-selections, colors and the 3MF export profile (Blender side:
 // ui_state.reset_generator_settings, via POST /reset_settings). The page's own
-// fields shown in the Puzzle tab are reset here, to their HTML defaults. The
-// drawn area, trail, Size, Resolution, Shape Extras and typed texts are kept.
+// fields (shape, rotation, Size, Resolution, puzzle fields) are reset here, to
+// their HTML defaults. The drawn area, trail, Shape Extras and typed texts are
+// kept.
 // Reloads the page afterwards, since every tab is built from the snapshots
 // the server injects on load.
 function tp3dBuildResetSettingsRow() {
@@ -1604,8 +1609,8 @@ function tp3dBuildResetSettingsRow() {
     label.textContent = 'All Settings';
     row.appendChild(tp3dWithPreview(label, null, [
         'Reset All Settings',
-        'Sets every setting of this generator back to its default: all tabs of this popup, which elements are enabled and selected, the colors and the 3MF export profile.',
-        'Your drawn area, trail, Size, Resolution, Shape Extras and any texts you typed are kept.'
+        'Sets every setting of this generator back to its default: all tabs of this popup, shape, rotation, size, Resolution, puzzle settings, which elements are enabled and selected, the colors and the 3MF export profile.',
+        'Your drawn area, trail, Shape Extras and any texts you typed are kept.'
     ], 'Reset All Settings', row));
 
     var btn = document.createElement('button');
@@ -1614,7 +1619,7 @@ function tp3dBuildResetSettingsRow() {
     btn.textContent = 'Reset to Defaults';
     btn.addEventListener('click', function() {
         tp3dConfirm(
-            'Reset every setting of this generator to its default? This includes the enabled elements, colors and export profile. Your drawn area and trail are kept.',
+            'Reset every setting of this generator to its default? This includes the shape, rotation, size, Resolution, puzzle settings, enabled elements, colors and export profile. Your drawn area, trail, Shape Extras and texts are kept.',
             'Reset All Settings', 'Reset', 'Cancel'
         ).then(function(yes) {
             if (!yes) return;
@@ -1648,10 +1653,27 @@ function tp3dBuildResetSettingsRow() {
     return row;
 }
 
-// The page-owned fields the Puzzle tab relocates (tp3dBuildPuzzleTab) aren't
-// scene settings -- put each back to its value in the page's HTML and fire
-// the events the page listens to, so it regenerates and saves them.
+// The shape button the page starts with (this runs before a saved state is applied).
+var TP3D_DEFAULT_SHAPE_BTN = document.querySelector('.shape-btn[data-shape].active');
+
+// The page-owned fields (shape, rotation, size and the ones the Puzzle tab
+// relocates, tp3dBuildPuzzleTab) aren't scene settings -- put each back to its
+// value in the page's HTML and fire the events the page listens to, so it
+// regenerates and saves them.
 function tp3dResetPageSettingFields() {
+    if (typeof tp3dSetShapeRotation === 'function') tp3dSetShapeRotation(0);
+    // Shape before sizes: choosing a puzzle shape rewrites some of them.
+    [TP3D_DEFAULT_SHAPE_BTN, document.getElementById('shapeSquareBtn')].forEach(function(btn) {
+        if (btn && !btn.classList.contains('active')) btn.click();
+    });
+    ['resolutionSlider', 'objSizeInput', 'hexSizeInput', 'hexGridInput', 'lengthInput', 'widthInput',
+     'rowsInput', 'colsInput'].forEach(function(id) {
+        var el = document.getElementById(id);
+        if (!el || el.value === el.defaultValue) return;
+        el.value = el.defaultValue;
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+    });
     var panel = document.getElementById('settings-panel-puzzle');
     if (!panel) return;
     // Free text (the holder/frame label) is the user's content, kept like the

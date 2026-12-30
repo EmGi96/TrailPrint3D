@@ -13,6 +13,7 @@ import threading
 import traceback
 import urllib.request
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import bpy  # type: ignore
 
@@ -129,6 +130,35 @@ def test_same_name_different_trails_get_their_own_files():
         server.server_close()
         for path in paths:
             pathlib.Path(path).unlink(missing_ok=True)
+
+
+def test_long_trail_on_a_small_map():
+    """Only the part near the map is split into short steps when the whole
+    trail would take too many points."""
+
+    from TrailPrint3D.utils import geo
+    from TrailPrint3D.utils.generation.terrain_gen import _rg_prepare_trail_coords
+
+    tile = _tile()  # 20 mm
+
+    def prepare(points):
+        gen = SimpleNamespace(
+            settings=SimpleNamespace(flags={"gpx_file"}, pathThickness=1.0, size=100),
+            runtime=SimpleNamespace(pathCoordinates=points, pathSegs=[points], pathSegsByFile=None,
+                                    blenderPathSegs=None, mapObject=tile),
+        )
+        with patch.object(geo, "convert_to_blender_coordinates_batch", lambda c: [tuple(p[:3]) for p in c]):
+            _rg_prepare_trail_coords(gen)
+        return gen.runtime.blenderCoords
+
+    crossing = [(-500.0, 0.0, 0.0), (500.0, 1.0, 0.0)]
+    # Zigzag far outside: 100 segments with 4000 steps each.
+    far = [(500.0 + i, 5000.0 * (i % 2), 0.0) for i in range(1, 101)]
+    short = prepare(crossing)
+    assert len(short) == 4001, len(short)
+    long = prepare(crossing + far)
+    assert 4001 < len(long) < 4001 + 2 * len(far), len(long)
+    assert long[:4001] == short
 
 
 if __name__ == "__main__":

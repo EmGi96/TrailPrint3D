@@ -3484,8 +3484,8 @@ class PostProcessSession:
     @staticmethod
     def _tree_params(params):
         """(crown width m, spacing m, shape, seed) from a page request."""
-        size_m = min(max(float(params.get("size", 8.0)), 2.0), TREE_MAX_SIZE_M)
-        spacing_m = min(max(float(params.get("spacing", 10.0)), 1.0), TREE_MAX_SPACING_M)
+        size_m = min(max(float(params.get("size", 18.0)), 2.0), TREE_MAX_SIZE_M)
+        spacing_m = min(max(float(params.get("spacing", 18.0)), 1.0), TREE_MAX_SPACING_M)
         shape = params.get("shape", "mixed")
         try:
             seed = max(0, int(params.get("seed", 0)))
@@ -4071,14 +4071,17 @@ SNOW_PROP = "Snow"
 # on a slope.
 _TREE_SINK_MM = 0.25
 # Height / crown width.
-_PINE_HEIGHT = 2.4
+_PINE_HEIGHT = 1.8
 _ROUND_HEIGHT = 1.5
 _TREE_SIDES = 8
 # (radius factor, height fraction) per ring, bottom up; -1 is the sunk
-# bottom ring, 0 the lowest ground under the crown. Every ring is no wider
-# than ~30° out from the one below it, so they print without supports.
+# bottom ring, 0 the lowest ground under the crown. No ring sticks out more
+# than 45° from the one below it, so they print without supports. The pine is
+# a fir with three tiers and a flat tip: a point is thinner than a nozzle.
 _TREE_PROFILES = {
-    "pine": [(1.0, -1.0)],
+    "pine": [
+        (1.0, -1.0), (1.0, 0.0), (0.55, 0.32), (0.84, 0.403), (0.42, 0.68), (0.64, 0.745), (0.24, 1.0),
+    ],
     "round": [(0.55, -1.0), (0.55, 0.0), (1.0, 0.3), (0.85, 0.65), (0.45, 0.9)],
 }
 # Where a tree's full crown doesn't fit (a thin forest strip), these

@@ -96,6 +96,12 @@ def _difficulty_regex(values):
 _by_difficulty = False
 
 
+def slope_kind(tags):
+    """The kind a downhill piste is colored as with Color by Difficulty."""
+    difficulty = tags.get("piste:difficulty")
+    return next((k for k, values in _DIFFICULTY_GROUPS.items() if difficulty in values), "SKISLOPE")
+
+
 def _skislope_match(tags, element):
     if tags.get("piste:type") != "downhill" or not _area_or_multipolygon(element):
         return False
@@ -292,8 +298,9 @@ assert set(SUB_FLAGS) == {x.flag for x in EXTRA_KINDS if x.master == MASTER_FLAG
 # Pseudo road-tier id of the railway checkbox inside the Roads composite.
 RAILWAY_ROAD_ID = "railway"
 RAILWAY_FLAG = EXTRAS_BY_KIND["RAILWAY"].flag
-# Sub-flag ticked when the composite is switched on with nothing ticked.
-BOOTSTRAP_FLAGS = ("el_xSkiActive",)
+# Sub-flags ticked when the composite is switched on with nothing ticked: none,
+# the user picks what they want.
+BOOTSTRAP_FLAGS = ()
 
 
 @dataclass(frozen=True)

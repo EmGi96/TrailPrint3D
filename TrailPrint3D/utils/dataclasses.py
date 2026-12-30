@@ -48,14 +48,14 @@ class RunSettings:
     num_subdivisions: int
     plateThickness: float
     outerBorderSize: int = 20
-    plateBevel: float = 0.0
+    plateBevel: float = 1.0
     rectangleHeight: int = 100
     ellipseRatio: float = 0.75
     customFilePath: str = ""
     geojsonFilePath: str = ""
     tolerance: float = 0.2
-    shellWallThickness: float = 2.0
-    plateInsertValue: float = 0.0
+    shellWallThickness: float = 1.0
+    plateInsertValue: float = 1.0
     pathThickness: float = 1.2
     extrudedTrail: bool = False
     trailHeight: float = 0.6

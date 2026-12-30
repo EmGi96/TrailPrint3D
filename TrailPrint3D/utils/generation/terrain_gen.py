@@ -572,12 +572,27 @@ def _rg_prepare_trail_coords(gen: GenerationContext):
     _MAX_SEGMENT_STEPS = 4000  # 1 m of print at _MAX_TRAIL_SEG_BU
     _MAX_TRAIL_POINTS = 250_000
 
-    def _subdivide_long_segments(coords, max_xy_dist, depsgraph=None):
+    def _segment_steps(p, q, max_xy_dist, box):
+        """How many pieces the segment p-q is split into: 1 for a short one,
+        and for one that doesn't touch *box* (min x, min y, max x, max y)."""
+        dist_xy = math.hypot(q[0] - p[0], q[1] - p[1])
+        if dist_xy <= max_xy_dist or (box is not None and (
+            max(p[0], q[0]) < box[0] or max(p[1], q[1]) < box[1]
+            or min(p[0], q[0]) > box[2] or min(p[1], q[1]) > box[3]
+        )):
+            return 1
+        # Capped: a real trail never gets near it, but a broken GPS point
+        # thousands of km away would otherwise insert (and raycast) millions
+        # of points.
+        return min(_MAX_SEGMENT_STEPS, math.ceil(dist_xy / max_xy_dist))
+
+    def _subdivide_long_segments(coords, max_xy_dist, depsgraph=None, box=None):
         """Split trail segments longer than max_xy_dist Blender units to prevent clipping through hills.
 
         Inserts linearly-spaced intermediate points and raycasts downward against the
         terrain mesh to get the correct Z for each one.  Falls back to linear Z if the
-        ray misses (e.g. point outside map bounds).
+        ray misses (e.g. point outside map bounds).  With *box*, segments that
+        don't touch it stay as they are.
         """
         if len(coords) < 2:
             return coords
@@ -586,12 +601,8 @@ def _rg_prepare_trail_coords(gen: GenerationContext):
             x1, y1, z1 = result[-1]
             x2, y2, z2 = coords[i]
             dx, dy = x2 - x1, y2 - y1
-            dist_xy = math.sqrt(dx * dx + dy * dy)
-            if dist_xy > max_xy_dist:
-                # Capped: a real trail never gets near it, but a broken GPS
-                # point thousands of km away would otherwise insert (and
-                # raycast) millions of points.
-                n = min(_MAX_SEGMENT_STEPS, math.ceil(dist_xy / max_xy_dist))
+            n = _segment_steps(result[-1], coords[i], max_xy_dist, box)
+            if n > 1:
                 for j in range(1, n):
                     t = j / n
                     xi, yi = x1 + t * dx, y1 + t * dy
@@ -651,57 +662,76 @@ def _rg_prepare_trail_coords(gen: GenerationContext):
     blender_coords = simplify_curve(blender_coords, 0.12)
     print("Removing duplicates")
     blender_coords = separate_duplicate_xy(blender_coords, 0.05)
-    gen.runtime.blenderCoords = _subdivide_long_segments(
-        blender_coords, _MAX_TRAIL_SEG_BU, _depsgraph
-    )
 
     # --- Per-segment paths ---
     if (
         "separate_paths" in gen.settings.flags or len(gen.runtime.pathSegs or []) > 1
     ) and "trail_map" not in gen.settings.flags:
-        gen.runtime.blenderPathSegs = [
-            _subdivide_long_segments(
-                separate_duplicate_xy(
-                    simplify_curve(_finite(convert_to_blender_coordinates_batch(path)), 0.12),
-                    0.05,
-                ),
-                _MAX_TRAIL_SEG_BU,
-                _depsgraph,
+        path_segs = [
+            separate_duplicate_xy(
+                simplify_curve(_finite(convert_to_blender_coordinates_batch(path)), 0.12),
+                0.05,
             )
             for path in (gen.runtime.pathSegs or [])
         ]
     else:
-        gen.runtime.blenderPathSegs = None
+        path_segs = None
 
     # --- Per-file paths ---
     if gen.runtime.pathSegsByFile and "trail_map" not in gen.settings.flags:
-        gen.runtime.blenderPathSegsByFile = [
+        path_segs_by_file = [
             [
-                _subdivide_long_segments(
-                    separate_duplicate_xy(
-                        simplify_curve(_finite(convert_to_blender_coordinates_batch(seg)), 0.12),
-                        0.05,
-                    ),
-                    _MAX_TRAIL_SEG_BU,
-                    _depsgraph,
+                separate_duplicate_xy(
+                    simplify_curve(_finite(convert_to_blender_coordinates_batch(seg)), 0.12),
+                    0.05,
                 )
                 for seg in file_segs
             ]
             for file_segs in gen.runtime.pathSegsByFile
         ]
     else:
-        gen.runtime.blenderPathSegsByFile = None
+        path_segs_by_file = None
 
-    _n_points = len(gen.runtime.blenderCoords or [])
-    _n_points = max(
-        _n_points,
-        sum(len(seg) for seg in gen.runtime.blenderPathSegs or []),
-        sum(len(seg) for f in gen.runtime.blenderPathSegsByFile or [] for seg in f),
-    )
-    if _n_points > _MAX_TRAIL_POINTS:
-        raise GenerationError(
-            _rpt("GPX trail has too many points. Simplify the track and try again.")
+    # --- Subdivide, unless that takes too many points ---
+    def _count_points(box):
+        def count(segs):
+            return sum(
+                1 + sum(_segment_steps(p, q, _MAX_TRAIL_SEG_BU, box) for p, q in zip(seg, seg[1:]))
+                for seg in segs
+            )
+
+        return max(
+            count([blender_coords]),
+            count(path_segs or []),
+            count([seg for file_segs in path_segs_by_file or [] for seg in file_segs]),
         )
+
+    box = None
+    if _count_points(None) > _MAX_TRAIL_POINTS:
+        # A long trail on a very small map: only what is on or near the map
+        # needs the short steps.
+        map_obj = gen.runtime.mapObject
+        corners = [map_obj.matrix_world @ Vector(c) for c in map_obj.bound_box]
+        margin = 10.0 + 2.0 * gen.settings.pathThickness
+        box = (
+            min(c.x for c in corners) - margin,
+            min(c.y for c in corners) - margin,
+            max(c.x for c in corners) + margin,
+            max(c.y for c in corners) + margin,
+        )
+        if _count_points(box) > _MAX_TRAIL_POINTS:
+            raise GenerationError(
+                _rpt("GPX trail has too many points. Simplify the track and try again.")
+            )
+
+    def _subdivide(coords):
+        return _subdivide_long_segments(coords, _MAX_TRAIL_SEG_BU, _depsgraph, box)
+
+    gen.runtime.blenderCoords = _subdivide(blender_coords)
+    gen.runtime.blenderPathSegs = path_segs and [_subdivide(seg) for seg in path_segs]
+    gen.runtime.blenderPathSegsByFile = path_segs_by_file and [
+        [_subdivide(seg) for seg in file_segs] for file_segs in path_segs_by_file
+    ]
 
     # --- Store real-world map scale ---
     if len(coordinates) >= 2:

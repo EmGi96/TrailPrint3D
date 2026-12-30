@@ -406,7 +406,7 @@ def test_reset_restores_every_default():
     ui_state.apply_element_toggle(tp3d, "roads")  # off again: remembers Track + the bootstrap tiers
     ui_state.apply_color_update(tp3d, {"action": "apply", "style": list(color_styles.BUILT_IN_STYLES)[-1]})
     tp3d.disable_3mf_export = True
-    ui_state.apply_setting_update(tp3d, "objSize", 150)  # page field: kept
+    ui_state.apply_setting_update(tp3d, "objSize", 150)
     ui_state.apply_setting_update(tp3d, "titlefield", "My Title")  # Shape Extras text: kept
     assert "_toggle_remember_roads" in tp3d.keys()
 
@@ -419,11 +419,32 @@ def test_reset_restores_every_default():
     assert tp3d.tex_use_texture_choice is True
     assert tp3d.disable_3mf_export is False
     assert "_toggle_remember_roads" not in tp3d.keys()
-    assert tp3d.objSize == 150
+    assert tp3d.objSize == 100
     assert tp3d.titlefield == "My Title"
     # Saved, so the next session also starts from the defaults.
     with open(MAP_FILE, encoding="utf-8") as f:
-        assert _without_skipped(json.load(f)) == _without_skipped(json.loads(json.dumps(expected)))
+        saved = json.load(f)
+    saved.pop("defaults")
+    assert _without_skipped(saved) == _without_skipped(json.loads(json.dumps(expected)))
+
+
+def test_changed_defaults_replace_old_saved_ones_once():
+    tp3d = _open_map_generator()
+    ui_state.apply_advanced_setting_update(tp3d, "colWFlattenTop", True)
+    ui_state.apply_advanced_setting_update(tp3d, "elXSkiDifficulty", False)
+
+    def reopened():
+        fresh = _fresh_tp3d()
+        ui_state.restore_generator_settings(fresh, "map")
+        return fresh.col_wFlattenTop, fresh.el_xSkiDifficulty
+
+    assert reopened() == (True, False)  # picked now: kept
+    with open(MAP_FILE, encoding="utf-8") as f:
+        data = json.load(f)
+    del data["defaults"]  # a file from before the defaults changed
+    with open(MAP_FILE, "w", encoding="utf-8") as f:
+        json.dump(data, f)
+    assert reopened() == (False, True)
 
 
 
@@ -496,6 +517,7 @@ def test_generator_menu_lists_the_registered_generators():
 
 _run("page edits survive into a new session", test_page_edits_survive_into_a_new_session)
 _run("reset restores every default", test_reset_restores_every_default)
+_run("changed defaults replace old saved ones once", test_changed_defaults_replace_old_saved_ones_once)
 _run("WorldCover keeps its element mode", test_worldcover_keeps_its_element_mode)
 _run("reopening a generator keeps sidebar changes", test_reopening_a_generator_keeps_sidebar_changes)
 _run("generators keep separate settings across sessions", test_generators_keep_separate_settings_across_sessions)
