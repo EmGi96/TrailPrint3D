@@ -4432,19 +4432,19 @@ def _recess_kind(map_obj):
 
 def snow_reason(map_obj):
     """Why Procedural Snow can't go on *map_obj*, or None. Unlike Contour
-    Lines it goes on Multi Extruder maps: the snow is painted onto the
-    terrain and onto the tops of the element shells in its recesses
-    (snow_shells). Not on Multi Extruder puzzle pieces, whose shells may
-    be joined into them."""
-    from .utils.osm.extras import FLUSH_ROADS_PROP
-
-    if (
-        _recess_kind(map_obj) == "MULTI_EXTRUDER"
-        and "PuzzleRow" not in map_obj
-        and not map_obj.get(FLUSH_ROADS_PROP)
-    ):
+    Lines it goes on Multi Extruder maps and maps with flush roads: the snow
+    is painted onto the terrain and onto the tops of the element shells in
+    its recesses (snow_shells). Not on puzzle pieces made that way, whose
+    shells may be joined into them, and not with a Single Extruder piece."""
+    reason = recess_elements_reason(map_obj)
+    if reason is None or "PuzzleRow" in map_obj:
+        return reason
+    single = _recess_element_piece(map_obj, "SINGLECOLORMODE_REMESH")
+    if single is None:
         return None
-    return recess_elements_reason(map_obj)
+    if single.get("LineKind") and map_obj.get("elementMode") != "SINGLECOLORMODE_REMESH":
+        return _rpt("Not for maps with the Extras in Single Extruder Mode")
+    return _rpt("Not for maps generated in Single Extruder Mode")
 
 
 # Multi Extruder shells snow never covers (snow.PROTECTED_ROLES).
@@ -4452,13 +4452,13 @@ _SNOW_PROTECTED_KINDS = {"WATER", "ROADS", "BUILDINGS", "TRAIL"}
 
 
 def snow_shells(map_obj, companions):
-    """(shells, covers) for a Multi Extruder map. shells: the element shells
+    """(shells, covers) for a map with parts in its recesses. shells: the element shells
     seated in its recesses that snow goes on (forest, scree, glacier, ...,
     not water); covers: every piece lying in or on it (shells, roads,
     buildings, the trail), whose map faces underneath can't be seen."""
     from .utils.osm.extras import EXTRA_KIND_NAMES
 
-    if _recess_kind(map_obj) != "MULTI_EXTRUDER" or "PuzzleRow" in map_obj:
+    if recess_elements_reason(map_obj) is None or "PuzzleRow" in map_obj:
         return [], []
     box = [_world_bounds(map_obj)]
     pieces = _ELEMENT_KINDS | set(EXTRA_KIND_NAMES) | {"BUILDINGS", "TRAIL"}
@@ -4477,17 +4477,18 @@ def snow_shells(map_obj, companions):
     return shells, covers
 
 
-def _recess_element_piece(map_obj):
+def _recess_element_piece(map_obj, mode=None):
     """An element piece seated in a recess of *map_obj* (_fills_map_recess:
     not the trail, not Color by Height's pieces), hidden ones included --
-    their recess is still cut. None if it has none."""
+    their recess is still cut. None if it has none. *mode*: only one of that
+    element mode."""
     home = home_collection(map_obj)
     candidates = home.all_objects if home is not None else bpy.context.scene.objects
     box = None
     for obj in candidates:
         if obj == map_obj or obj.get("Object type") == "TRAIL" or obj.get("IsMountainPiece"):
             continue
-        if not _fills_map_recess(obj):
+        if not _fills_map_recess(obj) or (mode and obj.get("elementMode") != mode):
             continue
         if getattr(obj.get("PARENT"), "name", None) == map_obj.name:
             return obj

@@ -1,4 +1,5 @@
 import copy
+import math
 import time
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -689,9 +690,10 @@ def _build_variable_extruded_mesh(
 
 
 _LEVEL_TERRAIN_CACHE: dict = {}
-# level_road_tops: how fast (mm per mm) ground past one road width stops
-# counting.
-_LEVEL_FALLOFF = 1.0
+# _smooth_ground: grid cells per side at most, and how often it averages
+# (three box averages come close to a round, soft one).
+_LEVEL_MAX_CELLS = 2048
+_LEVEL_PASSES = 3
 # On the roads object (create_roads): the road width level_road_tops uses.
 _LEVEL_RADIUS_PROP = "tp3d_road_level_radius"
 
@@ -705,15 +707,12 @@ def road_level_radius(roads) -> float:
         return 0.0
 
 
-def _road_ground(terrain_tris: list, road_polygon, known=None):
-    """The ground of the whole road: (KDTree of its points in XY, relative
-    to (ox, oy) -- maps sit hundreds of km out and the KDTree is float32 --
-    their Z, ox, oy). The terrain clipped to the road: every terrain vertex
-    inside it plus where the terrain's edges cross the road's edge. Cached
-    for the last (terrain, road): a puzzle levels every piece against it."""
-    from mathutils.kdtree import KDTree
-
-    key = (id(terrain_tris), len(terrain_tris), id(road_polygon))
+def _road_ground(terrain_tris: list, road_polygon, width: float, known=None):
+    """_smooth_ground of the whole road, or None. The terrain clipped to the
+    road: every terrain vertex inside it plus where the terrain's edges cross
+    the road's edge. Cached for the last (terrain, road): a puzzle levels
+    every piece against it."""
+    key = (id(terrain_tris), len(terrain_tris), id(road_polygon), width)
     if _LEVEL_TERRAIN_CACHE.get("key") == key:
         return _LEVEL_TERRAIN_CACHE["ground"]
     if known is not None:
@@ -722,57 +721,148 @@ def _road_ground(terrain_tris: list, road_polygon, known=None):
         verts, _tris = g2d.clip_triangles_to_polygon(terrain_tris, road_polygon, 0.0)
     ground = None
     if verts:
-        pts = np.asarray(verts, dtype=np.float64)
-        ox, oy = float(pts[0, 0]), float(pts[0, 1])
-        kd = KDTree(len(pts))
-        for i, (x, y, _z) in enumerate(pts):
-            kd.insert((x - ox, y - oy, 0.0), i)
-        kd.balance()
-        ground = (kd, pts[:, 2].copy(), ox, oy)
+        ground = _smooth_ground(
+            np.asarray(verts, dtype=np.float64), road_polygon, width, _terrain_spacing(terrain_tris)
+        )
     _LEVEL_TERRAIN_CACHE.clear()
     # The key's objects are held too, so their ids can't be reused.
     _LEVEL_TERRAIN_CACHE.update(key=key, ground=ground, refs=(terrain_tris, road_polygon))
     return ground
 
 
+def _terrain_spacing(terrain_tris: list) -> float:
+    """The terrain grid's spacing (mm), from a sample of its triangles."""
+    sample = np.asarray(terrain_tris[:: max(1, len(terrain_tris) // 2000)], dtype=np.float64)
+    e1, e2 = sample[:, 1, :2] - sample[:, 0, :2], sample[:, 2, :2] - sample[:, 0, :2]
+    return math.sqrt(float(np.median(np.abs(e1[:, 0] * e2[:, 1] - e1[:, 1] * e2[:, 0]))))
+
+
+def _box_average(a, r):
+    """Mean over 2 r + 1 cells in both directions, zeros outside."""
+    for axis in (0, 1):
+        pad = [(0, 0), (0, 0)]
+        pad[axis] = (r + 1, r)
+        total = np.cumsum(np.pad(a, pad), axis=axis)
+        n = a.shape[axis]
+        a = (np.take(total, np.arange(2 * r + 1, 2 * r + 1 + n), axis=axis)
+             - np.take(total, np.arange(n), axis=axis)) / (2 * r + 1)
+    return a
+
+
+def _box_max(a, r):
+    """Largest value within *r* cells in both directions (values >= 0)."""
+    for axis in (0, 1):
+        pad = [(0, 0), (0, 0)]
+        pad[axis] = (r, r)
+        a = np.pad(a, pad)
+        size = 1
+        while size < 2 * r + 1:  # a window of *size* cells, doubled until it's full
+            step = min(size, 2 * r + 1 - size)
+            n = a.shape[axis]
+            a = np.maximum(np.take(a, np.arange(n - step), axis=axis),
+                           np.take(a, np.arange(step, n), axis=axis))
+            size += step
+    return a
+
+
+def _smooth_ground(points, road_polygon, width: float, spacing: float):
+    """Function (N x 2 points) -> the ground heights a road's top is built
+    on: *points* (the ground under the road, never the hillside beside it)
+    averaged over about one road width, so close to level across the road,
+    then raised smoothly where the terrain sticks out above that. nan where
+    the road isn't."""
+    import shapely
+
+    min_x, min_y, max_x, max_y = road_polygon.bounds
+    reach = max(width, 2.0 * spacing)
+    cell = max(width / 6.0, spacing / 2.0, max(max_x - min_x, max_y - min_y) / _LEVEL_MAX_CELLS)
+    x0, y0 = min_x - cell, min_y - cell
+    w, h = math.ceil((max_x - x0) / cell) + 2, math.ceil((max_y - y0) / cell) + 2
+
+    # The cells on the road: its inside, plus the four around every bit of
+    # outline (so a thin road can't fall between them).
+    shapely.prepare(road_polygon)
+    gx, gy = np.meshgrid(x0 + np.arange(w) * cell, y0 + np.arange(h) * cell)
+    mask = shapely.contains_xy(road_polygon, gx, gy)
+    rim = shapely.get_coordinates(shapely.segmentize(road_polygon.boundary, cell))
+    i, j = ((rim[:, 0] - x0) / cell).astype(int), ((rim[:, 1] - y0) / cell).astype(int)
+    for di, dj in ((0, 0), (1, 0), (0, 1), (1, 1)):
+        mask[j + dj, i + di] = True
+
+    # Each cell's own height: the ground points within 1.5 cells, nearer ones
+    # counting more. They lie at most two cells apart.
+    base = float(points[:, 2].min())
+    px, py = (points[:, 0] - x0) / cell, (points[:, 1] - y0) / cell
+    total, weights = np.zeros(h * w), np.zeros(h * w)
+    for di in range(-1, 3):
+        for dj in range(-1, 3):
+            i, j = np.floor(px).astype(int) + di, np.floor(py).astype(int) + dj
+            part = np.clip(1.5 - np.abs(px - i), 0.0, None) * np.clip(1.5 - np.abs(py - j), 0.0, None)
+            part[(i < 0) | (j < 0) | (i >= w) | (j >= h)] = 0.0
+            at_cell = np.clip(j, 0, h - 1) * w + np.clip(i, 0, w - 1)
+            total += np.bincount(at_cell, part * (points[:, 2] - base), h * w)
+            weights += np.bincount(at_cell, part, h * w)
+    mask &= weights.reshape(h, w) > 1e-9
+    ground = np.where(mask, (total / np.maximum(weights, 1e-9)).reshape(h, w), 0.0)
+
+    radius = max(1, round(reach * 0.6 / cell))
+    on_road = np.zeros((h, w))
+    on_road[mask] = 1.0
+
+    def soft(a):
+        for _pass in range(_LEVEL_PASSES):
+            a = _box_average(a, radius)
+        return a
+
+    share = np.where(mask, soft(on_road), 1.0)
+
+    def average(a):
+        return np.where(mask, soft(a) / share, 0.0)
+
+    even = average(ground)
+    # Where the terrain is higher than the average: lifted by the largest
+    # shortfall within the average's reach, itself averaged. Every value in
+    # that average is at least the cell's own shortfall, so it's covered.
+    lift = np.where(mask, np.maximum(0.0, ground - even), 0.0)
+    even += average(np.where(mask, _box_max(lift, radius * _LEVEL_PASSES), 0.0))
+
+    def at(xy):
+        fx, fy = (xy[:, 0] - x0) / cell, (xy[:, 1] - y0) / cell
+        i = np.clip(np.floor(fx).astype(int), 0, w - 2)
+        j = np.clip(np.floor(fy).astype(int), 0, h - 2)
+        u, v = np.clip(fx - i, 0.0, 1.0), np.clip(fy - j, 0.0, 1.0)
+        total, weights = np.zeros(len(xy)), np.zeros(len(xy))
+        for di, dj, part in (
+            (0, 0, (1 - u) * (1 - v)), (1, 0, u * (1 - v)), (0, 1, (1 - u) * v), (1, 1, u * v)
+        ):
+            part = part * on_road[j + dj, i + di]
+            total += part * even[j + dj, i + di]
+            weights += part
+        return np.where(weights > 1e-6, base + total / np.maximum(weights, 1e-6), np.nan)
+
+    return at
+
+
 def level_road_tops(
     top_verts: list, terrain_tris: list, height: float, radius: float, road_polygon=None,
     whole=False,
 ) -> list:
-    """A road top that's level across the road, like the extruded trail's
-    (mesh_ops.extruded_trail_strip). *top_verts* are terrain Z + *height*;
-    each is raised to the highest ground of the whole road (*road_polygon*)
-    within *radius* -- the road's width -- of it, plus *height*. A point on
-    one edge then reaches over to the other edge, so both edges of a
-    cross-section get the same top, and the road is never thinner than
-    *height*. Ground beside the road (the hillside) doesn't count. Depends
-    only on the point and the whole road, so neighbouring puzzle pieces'
-    roads meet. *whole*: *top_verts* already are the whole road
-    (finalize_roads), so its ground needn't be clipped again."""
+    """A smooth road top, close to level across the road. *top_verts* are
+    terrain Z + *height*; each is raised to the even ground of the whole road
+    (*road_polygon*, *radius* mm wide; _smooth_ground), plus *height*, so the
+    road is never thinner than *height*. Ground beside the road (the
+    hillside) doesn't count. Depends only on the point and the whole road, so
+    neighbouring puzzle pieces' roads meet. *whole*: *top_verts* already are
+    the whole road (finalize_roads), so its ground needn't be clipped again."""
     if not top_verts or radius <= 0 or road_polygon is None or road_polygon.is_empty:
         return top_verts
     known = [(x, y, z - height) for x, y, z in top_verts] if whole else None
-    ground = _road_ground(terrain_tris, road_polygon, known)
+    ground = _road_ground(terrain_tris, road_polygon, radius, known)
     if ground is None:
         return top_verts
-    kd, zs, ox, oy = ground
-    # Ground up to one width away counts in full; past it, less by
-    # _LEVEL_FALLOFF mm per mm, gone at two widths. No hard cut-off: the top
-    # then changes smoothly from point to point (a ground point flipping in
-    # or out at exactly one width would step it -- and two puzzle pieces'
-    # seam vertices, 1 um apart, could disagree).
-    reach = 2.0 * radius
-    out = []
-    for x, y, z in top_verts:
-        best = None
-        for _co, idx, d in kd.find_range((x - ox, y - oy, 0.0), reach):
-            g = float(zs[idx]) - _LEVEL_FALLOFF * max(0.0, d - radius)
-            if best is None or g > best:
-                best = g
-        if best is not None:
-            z = max(z, best + height)
-        out.append((x, y, z))
-    return out
+    even = ground(np.asarray(top_verts, dtype=np.float64)[:, :2]) + height
+    return [(x, y, max(z, e) if e == e else z)
+            for (x, y, z), e in zip(top_verts, even.tolist())]
 
 
 # ---------------------------------------------------------------------------

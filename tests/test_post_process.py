@@ -3541,6 +3541,10 @@ def test_snow_on_multi_extruder_map_and_its_shells():
     forest, under_forest = _mem_shell(m, "MemSnow_FOREST", "FOREST", (0.05, 0.3, 0.05), (-14, 2), (-10, 10))
     water, under_water = _mem_shell(m, "MemSnow_WATER", "WATER", (0.1, 0.3, 0.8), (4, 14), (-6, 6))
 
+    # A road on part of the forest: the shell's top under it can't be seen.
+    _box_piece("MemSnow_Road", "ROADS", m.location.x - 15, m.location.x - 5, m.location.y - 11, m.location.y + 11,
+               max(v.co.z for v in m.data.vertices) + 2.0, elementMode="MULTI_EXTRUDER")
+
     session = _session([m])
     entry = session.info(bpy.context)["maps"][0]
     assert entry["recessReason"] and entry["snowReason"] is None, entry
@@ -3553,6 +3557,7 @@ def test_snow_on_multi_extruder_map_and_its_shells():
     assert _snow_faces(m), "no snow on the terrain"
     snowed_forest = _snow_faces(forest)
     assert snowed_forest, "no snow on the forest shell"
+    assert not [p for p in snowed_forest if (forest.matrix_world @ p.center).x < -6], "snow under the road"
     assert all(p.normal.z > 0 for p in snowed_forest), "snow only on the shell's top"
     assert not _snow_faces(water), "snow painted over a water shell"
     snowed_map = {p.index for p in _snow_faces(m)}
