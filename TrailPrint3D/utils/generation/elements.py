@@ -176,7 +176,7 @@ def _rg_create_text_and_overlays(gen: GenerationContext):
             map_obj,
             "SOLID_PLATE",
             shape=shape,
-            outer_border_pct=gen.settings.outerBorderSize,
+            outer_border=gen.settings.plateBorder,
             thickness=gen.settings.plateThickness,
             bevel=gen.settings.plateBevel,
             shape_rotation=gen.settings.shapeRotation,
@@ -209,7 +209,7 @@ def _rg_create_text_and_overlays(gen: GenerationContext):
             map_obj,
             gen.settings.tolerance,
             wall=gen.settings.shellWallThickness,
-            bottom_wall=gen.settings.plateThickness,
+            bottom_wall=gen.settings.shellExtraHeight,
             # The surface to follow when the map's element recesses are
             # already cut (post_process.shell_surface_bvh); None: the map.
             height_bvh=getattr(gen.runtime, "shellHeightBVH", None),
@@ -231,10 +231,10 @@ def _rg_create_text_and_overlays(gen: GenerationContext):
             # build_map_shell puts the pocket floor `tolerance` below the map's
             # lowest point; the extra tolerance lands the shell bottom on the
             # ground and the floor exactly under the map (lifted by
-            # plateThickness below).
-            shellobj.location.z += gen.settings.plateThickness + gen.settings.tolerance
-            # build_map_shell passes plateThickness as its bottom_wall.
-            shellobj["floorThickness"] = gen.settings.plateThickness
+            # shellExtraHeight below).
+            shellobj.location.z += gen.settings.shellExtraHeight + gen.settings.tolerance
+            # build_map_shell passes shellExtraHeight as its bottom_wall.
+            shellobj["floorThickness"] = gen.settings.shellExtraHeight
             shellobj["shapeRotation"] = gen.settings.shapeRotation
 
     # --- 2. Raise map/trail/elements with the plate ---------------------
@@ -245,7 +245,7 @@ def _rg_create_text_and_overlays(gen: GenerationContext):
             gen, gen.settings.plateThickness - gen.settings.plateInsertValue
         )
     elif shellobj is not None:
-        _raise_overlays_with_plate(gen, gen.settings.plateThickness)
+        _raise_overlays_with_plate(gen, gen.settings.shellExtraHeight)
 
     # --- 3. Text layout --------------------------------------------------
     only_fields = getattr(gen.settings, "textFields", None)

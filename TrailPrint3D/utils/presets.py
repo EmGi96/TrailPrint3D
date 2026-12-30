@@ -5,6 +5,7 @@ import bpy  # type: ignore
 
 from .. import constants as const
 from .min_area import keep_old_areas
+from .plate_settings import keep_old_border
 
 
 def _is_array_like(value):
@@ -50,7 +51,7 @@ def save_myproperties_to_csv(filename):
 
         for p in props.bl_rna.properties:
             name = p.identifier
-            if name == "rna_type" or p.is_readonly:
+            if name in ("rna_type", "outerBorderSize") or p.is_readonly:
                 continue
 
             if name == "road_types":
@@ -257,6 +258,8 @@ def load_myproperties_from_csv(filename):
 
         if "el_minArea" not in seen:
             keep_old_areas(props)
+        if "plateBorder" not in seen:
+            keep_old_border(props)
 
 
 def delete_preset_file(preset_name):

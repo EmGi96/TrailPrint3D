@@ -454,7 +454,7 @@ def get_effective_footprint_size(tp3d):
     applies), so anything scaled to fit the map (e.g. an imported holder)
     needs this instead of the bare objSize."""
     if tp3d.plateMode == "SOLID_PLATE":
-        return tp3d.objSize * (1 + tp3d.outerBorderSize / 100)
+        return tp3d.objSize + 2 * tp3d.plateBorder
     if tp3d.plateMode == "SHELL":
         return tp3d.objSize + 2 * (tp3d.tolerance + tp3d.shellWallThickness)
     return tp3d.objSize
@@ -1125,15 +1125,17 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
     # overwriteHeight: StringProperty(name= _("text2"), default = "")
     # overwriteTime: StringProperty(name= _("text3"), default = "")
 
-    outerBorderSize: IntProperty(
-        name=_("Border Thickness (%)"),
-        default=20,
-        subtype="PERCENTAGE",
-        min=0,
-        soft_max=100,
-        max=1000,
-        description=_tip("How thick the border is, as a percentage of the plate size"),
+    plateBorder: FloatProperty(
+        name=_("Border Thickness (mm)"),
+        default=10.0,
+        min=0.0,
+        max=500.0,
+        step=100,
+        description=_tip("How far the plate reaches past the map on each side"),
     )  # type: ignore
+    # Only read from files and presets older than plateBorder
+    # (utils.plate_settings): the border as a percentage of the map's size.
+    outerBorderSize: IntProperty(default=20, min=0, max=1000, options={"HIDDEN"})  # type: ignore
     text_angle_preset: IntProperty(
         name=_("Text Angle"),
         description=_tip("Rotate Text on Shape"),
@@ -1145,6 +1147,12 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
         name=_("Plate Height (mm)"),
         default=5,
         description=_tip("How tall the plate is"),
+    )  # type: ignore
+    shellExtraHeight: FloatProperty(
+        name=_("Shell Extra Height (mm)"),
+        default=2.0,
+        min=0.0,
+        description=_tip("How thick the Shell's floor under the map is"),
     )  # type: ignore
     plateInsertValue: FloatProperty(
         name=_("Map Inset Depth (mm)"),
@@ -1199,7 +1207,7 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
         description=_tip("Height of each ribbon slot (mm), lowered if the border is too narrow"),
     )  # type: ignore
     shellWallThickness: FloatProperty(
-        name=_("Shell Width"),
+        name=_("Shell Width (mm)"),
         default=1.0,
         min=0.1,
         description=_tip("Width of the Shell extra's side walls"),

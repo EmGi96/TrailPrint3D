@@ -724,7 +724,7 @@ class TP3D_OT_magnet_holes(bpy.types.Operator):
         tp3d = bpy.context.scene.tp3d
         obj_type = obj.get("Object type")
         if obj_type == "SHELL":
-            return obj.get("floorThickness", tp3d.plateThickness)
+            return obj.get("floorThickness", tp3d.shellExtraHeight)
         if obj_type == "PLATE":
             return obj.get("plateThickness", tp3d.plateThickness) - obj.get(
                 "plateInsertValue", tp3d.plateInsertValue
@@ -6327,7 +6327,7 @@ class TP3D_OT_backplate_generator(bpy.types.Operator):
         settings_state = {
             key: getattr(tp3d, key)
             for key in (
-                "objSize", "plateThickness", "outerBorderSize", "plateInsertValue",
+                "objSize", "plateThickness", "plateBorder", "plateInsertValue",
                 "plateBevel", "tolerance", "textSize", "textSizeTitle", "textFont",
                 "textPlacement", "handleStyle",
             )

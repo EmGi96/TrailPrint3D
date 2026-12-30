@@ -76,7 +76,7 @@ def _rg_validate_inputs(flags, gen_type: int = 0, locked_scale: float | None = N
         num_subdivisions: int = tp3d.num_subdivisions
         textFont: str = tp3d.textFont
         plateThickness: float = tp3d.plateThickness
-        outerBorderSize: int = tp3d.outerBorderSize
+        plateBorder: float = tp3d.plateBorder
         plateBevel: float = tp3d.plateBevel
         el_Smoothing: float = tp3d.col_osmSmoothing
         # Older .blend files can still hold less than the property's minimum.
@@ -87,6 +87,7 @@ def _rg_validate_inputs(flags, gen_type: int = 0, locked_scale: float | None = N
         geojsonFilePath: str = bpy.path.abspath(tp3d.geojson_path)
         tolerance: float = tp3d.tolerance
         shellWallThickness: float = tp3d.shellWallThickness
+        shellExtraHeight: float = tp3d.shellExtraHeight
         plateInsertValue: float = tp3d.plateInsertValue
         pathThickness: float = tp3d.pathThickness
         extrudedTrail: bool = extruded_trail_active(tp3d)
@@ -226,7 +227,7 @@ def _rg_validate_inputs(flags, gen_type: int = 0, locked_scale: float | None = N
             disableCache=disableCache,
             num_subdivisions=num_subdivisions,
             plateThickness=plateThickness,
-            outerBorderSize=outerBorderSize,
+            plateBorder=plateBorder,
             plateBevel=plateBevel,
             rectangleHeight=rectangleHeight,
             ellipseRatio=ellipseRatio,
@@ -234,6 +235,7 @@ def _rg_validate_inputs(flags, gen_type: int = 0, locked_scale: float | None = N
             geojsonFilePath=geojsonFilePath,
             tolerance=tolerance,
             shellWallThickness=shellWallThickness,
+            shellExtraHeight=shellExtraHeight,
             plateInsertValue=plateInsertValue,
             pathThickness=pathThickness,
             extrudedTrail=extrudedTrail,

@@ -482,6 +482,42 @@ def test_scene_from_before_the_shared_smallest_area():
     assert not tp3d.el_minAreaOwn and tp3d.el_minArea == 2
 
 
+def test_border_from_before_it_was_in_mm():
+    """A chosen percentage becomes mm on the map's size, an untouched one the
+    new default. Decided once."""
+    from TrailPrint3D.utils.plate_settings import upgrade_built_plate, upgrade_scene
+
+    tp3d = _fresh_tp3d()
+    upgrade_scene(tp3d)
+    assert (tp3d.plateBorder, tp3d.shellExtraHeight, tp3d.plateThickness) == (10, 2, 5)
+    tp3d.objSize = 150
+    tp3d.outerBorderSize = 20
+    upgrade_scene(tp3d)
+    assert tp3d.plateBorder == 10 and not tp3d.is_property_set("outerBorderSize")
+    tp3d.outerBorderSize = 30
+    upgrade_scene(tp3d)
+    assert tp3d.plateBorder == 22.5
+    tp3d.outerBorderSize = 80
+    upgrade_scene(tp3d)
+    assert tp3d.plateBorder == 22.5
+
+    shell = {"outerBorderSize": 20, "plateThickness": 7, "shellWallThickness": 1.2}
+    upgrade_built_plate("SHELL", shell, 200)
+    assert shell == {"plateBorder": 20, "shellExtraHeight": 7, "shellWallThickness": 1.2}
+
+
+def test_a_file_opens_with_the_upgrades():
+    """startup_function runs on every opened file."""
+    import TrailPrint3D as addon
+
+    tp3d = _fresh_tp3d()
+    tp3d.objSize = 100
+    tp3d.outerBorderSize = 40
+    tp3d.col_grArea = 3
+    addon.startup_function(bpy.context.scene)
+    assert tp3d.plateBorder == 20 and tp3d.el_minAreaOwn
+
+
 def test_changed_defaults_replace_old_saved_ones_once():
     tp3d = _open_map_generator()
     ui_state.apply_advanced_setting_update(tp3d, "colWFlattenTop", True)

@@ -42,6 +42,7 @@ from mathutils import Vector  # type: ignore
 from . import constants as const
 from . import temp
 from .utils.osm import trees as osm_trees
+from .utils.plate_settings import keep_old_border, upgrade_built_plate
 from .utils.trail_strips import PART_OF_KEY
 
 # Steps kept for the page's Undo button. Each holds a full copy of every
@@ -135,8 +136,8 @@ BACKPLATE_CLIP_PROP = "BackplateClip"
 _TEXT_FIELD_KEYS = ("titlefield",) + tuple(f"textfield{i}" for i in range(1, 8))
 _ICON_KEYS = ("titleIcon",) + tuple(f"iconText{i}" for i in range(1, 8))
 BACKPLATE_SETTING_KEYS = (
-    "plateThickness", "outerBorderSize", "plateInsertValue", "plateBevel",
-    "shellWallThickness", "handleStyle", "ribbonSlots", "ribbonCutoutWidth", "ribbonSlotHeight",
+    "plateThickness", "plateBorder", "plateInsertValue", "plateBevel",
+    "shellWallThickness", "shellExtraHeight", "handleStyle", "ribbonSlots", "ribbonCutoutWidth", "ribbonSlotHeight",
     "textFont", "textSize", "textSizeTitle", "textPlacement",
 ) + _TEXT_FIELD_KEYS + _ICON_KEYS + tuple(k + "Mdi" for k in _ICON_KEYS)
 
@@ -212,6 +213,9 @@ def restore_settings(scene, settings) -> None:
             setattr(tp3d, attr, value)
         except (AttributeError, TypeError, ValueError) as e:
             print(f"[TP3D library] could not restore {attr}: {e}")
+    if isinstance(values, dict) and "outerBorderSize" in values and "plateBorder" not in values:
+        tp3d.outerBorderSize = int(values["outerBorderSize"])
+        keep_old_border(tp3d)
     page = settings.get("page")
     if isinstance(page, dict):
         try:
@@ -1391,7 +1395,7 @@ def _tile_plate_outlines(map_obj, clip):
     poly = _shapely_outline(map_obj)
     if poly is None:
         return None, None
-    full = _expand_outline(poly, tp3d.objSize * tp3d.outerBorderSize / 200.0, shape=map_obj.get("Shape"))
+    full = _expand_outline(poly, tp3d.plateBorder, shape=map_obj.get("Shape"))
     rotation = float(map_obj.get("shapeRotation", 0) or 0)
     if rotation:
         full = shp_rotate(full, rotation, origin=(0, 0))
@@ -1496,7 +1500,11 @@ def backplate_settings(map_obj):
         data = json.loads(map_obj.get(BACKPLATE_SETTINGS_PROP) or "null")
     except (TypeError, ValueError):
         return None
-    return data if isinstance(data, dict) else None
+    if not isinstance(data, dict):
+        return None
+    if isinstance(data.get("settings"), dict):
+        upgrade_built_plate(data.get("plateMode"), data["settings"], map_obj.get("objSize", 100))
+    return data
 
 
 def backplate_ineligible_reason(map_obj, companions):
@@ -3222,9 +3230,10 @@ class PostProcessSession:
             settings=SimpleNamespace(
                 flags=frozenset(), shapeExtrasActive=True, shape=shape,
                 plateMode=plate_mode, textLayout=text_layout,
-                textPlacement=tp3d.textPlacement, outerBorderSize=tp3d.outerBorderSize,
+                textPlacement=tp3d.textPlacement, plateBorder=tp3d.plateBorder,
                 plateThickness=tp3d.plateThickness, plateBevel=tp3d.plateBevel,
                 plateInsertValue=tp3d.plateInsertValue, shellWallThickness=tp3d.shellWallThickness,
+                shellExtraHeight=tp3d.shellExtraHeight,
                 tolerance=tp3d.tolerance, shapeRotation=rotation,
                 xTerrainOffset=0.0, yTerrainOffset=0.0, plateClip=clip, textFields=text_fields,
                 ribbonSlots=tp3d.ribbonSlots, ribbonCutoutWidth=tp3d.ribbonCutoutWidth,

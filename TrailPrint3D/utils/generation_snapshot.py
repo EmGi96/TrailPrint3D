@@ -164,6 +164,7 @@ _SNAPSHOT_SECTIONS = (
             "plateThickness",
             "plateBevel",
             "plateInsertValue",
+            "plateBorder",
             "outerBorderSize",
             "textFont",
             "textSize",

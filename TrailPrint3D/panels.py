@@ -453,11 +453,11 @@ def _draw_shape_extras(box, props):
         body = box.column(align=True)
         if props.plateMode == "SOLID_PLATE":
             body.prop(props, "plateThickness")
-            body.prop(props, "outerBorderSize")
+            body.prop(props, "plateBorder")
             body.prop(props, "plateBevel")
             body.prop(props, "plateInsertValue")
         elif props.plateMode == "SHELL":
-            body.prop(props, "plateThickness", text=_("Shell Extra Height"))
+            body.prop(props, "shellExtraHeight")
             body.prop(props, "shellWallThickness")
 
     def _draw_text_group(extras, props):

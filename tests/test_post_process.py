@@ -858,7 +858,7 @@ def _backplate_map(name="PlateMap", offset=(30.0, 20.0), shape="SQUARE"):
 
 
 _BACKPLATE_SETTINGS = {
-    "plateThickness": 4.0, "outerBorderSize": 20, "plateInsertValue": 1.5, "plateBevel": 0.0,
+    "plateThickness": 4.0, "plateBorder": 10, "plateInsertValue": 1.5, "plateBevel": 0.0,
     "textFont": "", "textSize": 5, "textSizeTitle": 0, "textPlacement": False,
     "titlefield": "Hello", "titleIcon": "no",
     "textfield1": "", "textfield2": "", "textfield3": "",

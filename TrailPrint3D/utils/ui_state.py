@@ -15,6 +15,7 @@ import bpy  # type: ignore
 
 from .. import constants as const
 from .min_area import keep_old_areas
+from .plate_settings import keep_old_border
 from .osm import extras as _extras
 
 
@@ -412,10 +413,11 @@ _SETTINGS_ROW_FIELDS = {
     "iconText7Mdi": ("iconText7Mdi", str),
     "textPlacement": ("textPlacement", bool),
     "plateThickness": ("plateThickness", float),
-    "outerBorderSize": ("outerBorderSize", int),
+    "plateBorder": ("plateBorder", float),
     "plateInsertValue": ("plateInsertValue", float),
     "plateBevel": ("plateBevel", float),
     "shellWallThickness": ("shellWallThickness", float),
+    "shellExtraHeight": ("shellExtraHeight", float),
     "handleStyle": ("handleStyle", str),
     "ribbonSlots": ("ribbonSlots", bool),
     "ribbonCutoutWidth": ("ribbonCutoutWidth", float),
@@ -1083,6 +1085,9 @@ def apply_generator_settings_snapshot(tp3d, data):
         field = _SETTINGS_ROW_FIELDS.get(key)
         if field:
             assign(field[0], value, field[1])
+    if "outerBorderSize" in data.get("settings", {}):
+        assign("outerBorderSize", data["settings"]["outerBorderSize"], int)
+        keep_old_border(tp3d)
     for key, value in data.get("advanced", {}).items():
         field = _ADVANCED_SETTINGS_BY_KEY.get(key)
         if field:
@@ -1126,10 +1131,11 @@ _RESET_SKIPPED_SETTINGS = frozenset(
         *(f"iconText{i}Mdi" for i in range(1, 8)),
         "textPlacement",
         "plateThickness",
-        "outerBorderSize",
+        "plateBorder",
         "plateInsertValue",
         "plateBevel",
         "shellWallThickness",
+        "shellExtraHeight",
         "handleStyle",
         "ribbonSlots",
         "ribbonCutoutWidth",
