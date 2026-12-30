@@ -1289,7 +1289,7 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
         min=0.0,
         max=10.0,
         description=_tip(
-            "How far the Single Extruder Mode trail strip rises above the terrain surface (mm). 0 = flush with terrain."
+            "How far the Single Extruder Mode trail strip rises above the terrain surface (mm). 0 = flush with terrain. With Snap Trail to Terrain off, it is added to the elevation in the GPX file instead, where that is above the terrain"
         ),
     )  # type: ignore
     tolerance: FloatProperty(
@@ -1307,6 +1307,13 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
             "Controls the clearance around the Elements (Water, Forest) for the Single Extruder Mode"
         ),
         min=0,
+    )  # type: ignore
+    el_keepEdge: BoolProperty(
+        name=_("Keep outer edge"),
+        default=True,
+        description=_tip(
+            "Leaves the outer 1 mm of the map whole: separate pieces and their cutouts end before it. Off: they reach the edge. Shared by everything in Single Extruder Mode, the trail included. Maps from the Map Generator only"
+        ),
     )  # type: ignore
     disableCache: BoolProperty(
         name=_("disableCache"),

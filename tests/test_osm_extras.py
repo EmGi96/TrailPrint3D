@@ -765,6 +765,8 @@ def _fake_get_tile_elevation(gen_or_obj, progress_cb=None):
 
 # Extra (wid, tags, x) N-S lines a test adds to _fake_overpass.
 _FIXTURE_EXTRA_LINES = []
+# Extra (wid, tags, x0, x1, y0, y1) boxes, the same way.
+_FIXTURE_EXTRA_BOXES = []
 
 
 def _fake_overpass(query, *_args, **_kwargs):
@@ -811,6 +813,9 @@ def _fake_overpass(query, *_args, **_kwargs):
     line(108, {"amenity": "parking"}, -3.5, -1.5, 1.5)
     for wid, tags, x in _FIXTURE_EXTRA_LINES:
         line(wid, tags, x, -1.5, 1.5)
+    for wid, tags, x0, x1, y0, y1 in _FIXTURE_EXTRA_BOXES:
+        ids = [node(clat + y * dlat, clon + x * dlon) for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1))]
+        elements.append(_way(wid, tags, ids + [ids[0]]))
     return {"elements": elements}
 
 
@@ -1071,6 +1076,69 @@ def test_generation_ski_difficulty():
         tp3d.el_xSkiDifficulty = False
 
 
+def _outline_of(map_obj):
+    from shapely.affinity import translate
+
+    from TrailPrint3D.utils.outline import map_outline_local
+
+    return translate(map_outline_local(map_obj), xoff=map_obj.location.x, yoff=map_obj.location.y)
+
+
+def test_generation_keep_outer_edge():
+    """Single Extruder Mode: with Keep outer edge the map keeps its full
+    height all around, and every piece ends more than 1 mm before the
+    outline. Without it, or in Paint, elements reach the edge."""
+    from TrailPrint3D.utils import geometry2d as g2d
+
+    tp3d = _tp3d()
+    # A golf course across the whole map, a beach only in the very edge.
+    _FIXTURE_EXTRA_BOXES[:] = [
+        (301, {"leisure": "golf_course"}, -9, 9, 3.2, 3.8),
+        (302, {"natural": "beach"}, -4.95, -4.85, -2, 2),
+    ]
+    _FIXTURE_EXTRA_LINES[:] = [(303, {"railway": "rail"}, 4.5)]
+    try:
+        for keep, mode in ((True, "SINGLECOLORMODE_REMESH"), (False, "SINGLECOLORMODE_REMESH"), (True, "PAINT")):
+            _reset_generation_scene(mode)
+            tp3d.el_keepEdge = keep
+            before = set(bpy.data.objects)
+            _run_generation()
+            new = [o for o in bpy.data.objects if o not in before]
+            try:
+                notes = [m for m, _icon in WarningsOverlay._messages]
+                map_obj = next(o for o in new if o.get("Object type") == "MAP" and o.type == "MESH")
+                if mode == "PAINT":
+                    assert not any("Keep outer edge" in m for m in notes), notes
+                    continue
+                outline = _outline_of(map_obj)
+                pieces = [o for o in new if o.type == "MESH" and o is not map_obj
+                          and o.get("Object type") not in ("BUILDINGS", None)]
+                assert len(pieces) > 8, [o.name for o in pieces]
+                reach = {}
+                for o in pieces:
+                    fp = g2d.footprint_with_holes(o)
+                    reach[o.name] = outline.boundary.distance(fp)
+                golf = next(d for n, d in reach.items() if n.endswith("GOLF"))
+                if keep:
+                    assert min(reach.values()) > 1.0, reach
+                    assert golf < 1.2, golf
+                    # The map's own rim is whole: no recess floor in it.
+                    rim = outline.difference(outline.buffer(-0.9, join_style="mitre"))
+                    x, y = rim.bounds[0] + 0.45, outline.centroid.y
+                    top = _hit_from_above(map_obj, x, y + 34)
+                    inner = _hit_from_above(map_obj, x + 2, y + 34)
+                    assert top > inner + 0.5, (top, inner)
+                else:
+                    assert golf < 0.01, golf
+                    assert not any("Keep outer edge" in m for m in notes), notes
+            finally:
+                _cleanup(new)
+    finally:
+        tp3d.el_keepEdge = True
+        _FIXTURE_EXTRA_BOXES.clear()
+        _FIXTURE_EXTRA_LINES.clear()
+
+
 def test_generation_single_extruder():
     _check_solid_mode("SINGLECOLORMODE_REMESH")
 
@@ -1268,6 +1336,7 @@ for _test in (
     test_generation_paint,
     test_generation_texture_lines_ignore_paint_roads,
     test_generation_ski_difficulty,
+    test_generation_keep_outer_edge,
     test_generation_single_extruder,
     test_generation_multi_extruder,
     test_extras_single_extruder_kinds,

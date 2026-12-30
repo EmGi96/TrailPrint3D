@@ -10,6 +10,7 @@ from ... import constants as const
 from ... import progress as _progress
 from ... import temp
 from ..dataclasses import GenerationContext, GenerationError
+from ..keep_edge import outer_edge, strip_thin, warn_left_out
 from ..osm import extras as _extras
 from ..terrain import _ColoringTextureResult
 
@@ -955,6 +956,7 @@ def _rg_build_buildings_and_roads(
                     roads_polygon = _beside_buildings(
                         gen, terrain, roads_polygon, road_level_radius(roads), "Roads"
                     )
+                    roads_polygon = _inside_edge(gen, roads_polygon, road_level_radius(roads), "Roads")
                     if roads_polygon is None:
                         bpy.data.objects.remove(roads, do_unlink=True)
                         roads = gen.runtime.roadObj = gen.runtime.roadUnion = None
@@ -1009,6 +1011,16 @@ def _rg_build_buildings_and_roads(
             )
 
     _rg_build_line_roads(gen, terrain, obj, _surface)
+
+
+def _inside_edge(gen, polygon, width, label):
+    """A separate strip's footprint within the kept outer edge."""
+    edge = outer_edge(gen)
+    if edge is None or polygon is None or polygon.is_empty:
+        return polygon
+    return edge.piece(
+        polygon, max(0.025, float(gen.elevation.el_sCutTolerance)), strip_thin(width), label
+    )
 
 
 def _beside_railways(gen, terrain, roads_polygon, full_depth):
@@ -1109,6 +1121,8 @@ def _rg_build_line_roads(gen, terrain, obj, surface):
             polygon = _beside_buildings(
                 gen, terrain, polygon, width, _extras.EXTRAS_BY_KIND[kind].label
             )
+        if full_depth:
+            polygon = _inside_edge(gen, polygon, width, _extras.EXTRAS_BY_KIND[kind].label)
         taken = add(taken, polygon)
         if full_depth:
             separate = add(separate, polygon)
@@ -1280,7 +1294,9 @@ def _rg_apply_single_color_mode(
 
             try:
                 for tcrv in gen.runtime.curveObjs:
-                    result = single_color_mode_curve(tcrv, obj, True, dpt, dup)
+                    result = single_color_mode_curve(
+                        tcrv, obj, True, dpt, dup, edge=outer_edge(gen)
+                    )
                     if result is not None:
                         if result[1] is not None:
                             survivingCurveObjs.append(result[0])
@@ -1623,6 +1639,10 @@ def _rg_apply_single_color_mode(
                     bpy.data.objects.remove(_e, do_unlink=True)
                     terrain[_k] = None
 
+            edge = outer_edge(gen)
+            if edge is not None:
+                _keep_edge_of_elements(edge, obj, terrain, TERRAIN_PRIORITY_ORDER)
+
             _active_scm_keys = [k for k in TERRAIN_PRIORITY_ORDER if terrain.get(k)]
             if not _active_scm_keys:
                 # No area elements (e.g. roads only) -- nothing to remesh or
@@ -1679,6 +1699,7 @@ def _rg_apply_single_color_mode(
                     obj,
                     map_outline=gen.runtime.mapOutline,
                     shared_bottom_z=_bottom_z,
+                    edge=edge,
                 )
                 thicker_by_key[key] = thicker
 
@@ -1713,6 +1734,28 @@ def _rg_apply_single_color_mode(
             raise GenerationError(
                 _("Failed to apply single extruder mode booleans: {e}").format(e=str(e))
             ) from e
+
+    def _keep_edge_of_elements(edge, obj, terrain: dict, keys):
+        """Keep outer edge: cut every area element's piece back from it."""
+        from .. import geometry2d as _g2d
+        from ..keep_edge import clip_element
+        from ..terrain import flatten_terrain_water
+
+        tp3d = bpy.context.scene.tp3d
+        gap = max(0.025, tp3d.toleranceElements)
+        for key in keys:
+            elem_obj = terrain.get(key)
+            if not elem_obj or elem_obj.type != "MESH":
+                continue
+            if key == "water" and tp3d.col_wFlattenTop:
+                # The water in the edge is level, too, but in the base color.
+                footprint = _g2d.footprint_with_holes(elem_obj, down_only=True)
+                if footprint is not None and not edge.inset(1.0).contains(footprint):
+                    flatten_terrain_water(obj, polygon=footprint)
+            label = _extras.EXTRAS_BY_KIND.get(key.upper())
+            if not clip_element(elem_obj, edge, gap, label.label if label else key.capitalize()):
+                bpy.data.objects.remove(elem_obj, do_unlink=True)
+                terrain[key] = None
 
     def _apply_multi_extruder_booleans(
         gen: GenerationContext, obj, terrain: dict, thickerCurves
@@ -1835,6 +1878,9 @@ def _rg_apply_single_color_mode(
                 _buffered = _road_poly.buffer(
                     max(0.025, cut_tolerance), join_style="mitre"
                 )
+                edge = outer_edge(gen)
+                if edge is not None:
+                    _buffered = edge.slot(_buffered)
                 if _buffered and not _buffered.is_empty:
                     _all_v2d, _all_tris = [], []
                     for _part in _g2d.iter_polygons(_buffered):
@@ -2139,6 +2185,17 @@ def _rg_apply_single_color_mode(
                 _groove_ribbons if _line_road.get("full_depth") else trail_thick_ribbons,
                 _line_road,
             )
+
+        # Step 7b: A trail standing on the map must not hold down a separate
+        # strip it crosses.
+        if not gen.settings.singleColorMode and any(
+            r.get("full_depth") for r in terrain.get("_line_roads") or ()
+        ):
+            from ..trail_strips import cut_trail_at_strips  # deferred to avoid circular import at load time
+
+            for tcrv in list(gen.runtime.curveObjs or []):
+                gen.runtime.curveObjs.extend(cut_trail_at_strips(obj, tcrv))
     finally:
+        warn_left_out(outer_edge(gen))
         # Step 8: Clean up temporary thicker curves even when a phase fails.
         _cleanup_thicker_curves(thickerCurves, bpy.app.debug, gen.settings.size)

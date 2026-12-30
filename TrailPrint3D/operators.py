@@ -5809,6 +5809,12 @@ class TP3D_OT_map_generator(bpy.types.Operator):
         # neighbor's -- there's no seam to protect.
         requested_shape_rotation = props.shapeRotation
         props.shapeRotation = 0
+        # A rotated shape is cut out of the finished map below.
+        final_outline = None
+        if needs_shape_cut:
+            from shapely.affinity import translate as _shp_translate
+
+            final_outline = _shp_translate(rotated_poly, xoff=center_x, yoff=center_y)
         try:
             tile_gen = utils.runTileGeneration(
                 manage_overlay=False,
@@ -5816,6 +5822,7 @@ class TP3D_OT_map_generator(bpy.types.Operator):
                 progress_start=0.33,
                 progress_end=0.92,
                 snap_trails=bool(early_trails),
+                keep_edge=final_outline if final_outline is not None else True,
             )
         finally:
             props.shapeRotation = requested_shape_rotation

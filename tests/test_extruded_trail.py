@@ -198,6 +198,73 @@ def test_clipped_to_map_outline():
     assert max(ys) > HALF - 0.1 and min(ys) < -HALF + 0.1, "strip doesn't reach the edges"
 
 
+def _single_extruder_piece(own_z, edge=None):
+    """The Single Extruder trail piece with Snap Trail to Terrain off, its
+    curve at OWN_Z(y); returns (map, piece, groove cutter)."""
+    _clear_scene()
+    tp3d = bpy.context.scene.tp3d
+    tp3d.pathThickness = 1.2
+    tp3d.tolerance = 0.2
+    tp3d.minThickness = 2.0
+    tp3d.singleColorModeHeight = 0.4
+    map_obj = _make_map()
+    trail = _make_trail([(3.0, -30.0 + 6 * i) for i in range(11)])  # points 6 mm apart
+    for p in trail.data.splines[0].points:
+        p.co.z = own_z(p.co.y)
+    under = map_obj.copy()
+    under.data = map_obj.data.copy()
+    bpy.context.collection.objects.link(under)
+    tp3d.overwritePathElevation = False
+    try:
+        piece, cutter, _r = mesh_ops.single_color_mode_curve(trail, map_obj, True, 1, under, edge=edge)
+    finally:
+        tp3d.overwritePathElevation = True
+    bpy.data.objects.remove(under, do_unlink=True)
+    return map_obj, piece, cutter
+
+
+def test_single_extruder_piece_at_its_own_elevation():
+    """Snap Trail to Terrain off: a wall up to the trail's own elevation plus
+    Trail Height, measured between its points; on the ground elsewhere."""
+    def own_z(y):
+        return 12.0 + y / 2 if y > -6 else 0.0  # a flight from -6 on, buried before
+
+    _map, piece, cutter = _single_extruder_piece(own_z)
+    assert _is_manifold(piece.data)
+    assert all(v > 0 for v in _island_volumes(piece))
+    for y in (3.0, 9.0, 15.0):  # between the points, too
+        assert abs(_ray_down(piece, 3.0, y) - (12.0 + y / 2 + 0.4)) < 0.05, y
+    for y in (-18.0, -13.0):
+        assert abs(_ray_down(piece, 3.0, y) - (_terrain_z(3.0, y) + 0.4)) < 0.1, y
+    co = [(piece.matrix_world @ v.co) for v in piece.data.vertices]
+    bottom = min(c.z for c in co)
+    ground = min(_terrain_z(3.0, y / 4) for y in range(-80, 81))
+    assert abs(bottom - (ground - 1.0)) < 0.1, (bottom, ground)  # not from the buried curve
+    assert max(c.x for c in co) < 3.0 + 0.65
+    assert max((cutter.matrix_world @ v.co).z for v in cutter.data.vertices) > max(c.z for c in co)
+
+
+def test_single_extruder_piece_without_elevation_follows_the_ground():
+    from TrailPrint3D.progress import WarningsOverlay
+
+    WarningsOverlay.clear()
+    _map, piece, _c = _single_extruder_piece(lambda y: 0.0)
+    for y in (-13.0, 0.0, 13.0):
+        assert abs(_ray_down(piece, 3.0, y) - (_terrain_z(3.0, y) + 0.4)) < 0.1, y
+    assert any("no elevation data" in m for m, _i in WarningsOverlay._messages)
+
+
+def test_higher_pass_counts_at_a_crossing():
+    _clear_scene()
+    trail = _make_trail([(-10, 0), (10, 0), (10, 10), (0, 10), (0, -10)])
+    for p, z in zip(trail.data.splines[0].points, (5, 5, 5, 9, 9)):
+        p.co.z = z
+    z_at = mesh_ops._trail_curve_z_lookup(trail, 0.0, 0.0, 0.0, 1.0)
+    assert abs(z_at(0, 0) - 9) < 1e-6 and abs(z_at(-5, 0.2) - 5) < 1e-6
+    assert abs(z_at(5, 10) - 7) < 1e-6
+    assert z_at(-5, 5) is None
+
+
 def test_bottom_embedded_and_top_above_terrain():
     map_obj, (strip, _r) = _build()
     mw = strip.matrix_world

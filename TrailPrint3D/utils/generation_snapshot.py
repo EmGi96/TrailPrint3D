@@ -137,6 +137,7 @@ _SNAPSHOT_SECTIONS = (
             "elementMode",
             "tolerance",
             "toleranceElements",
+            "el_keepEdge",
             "elementShellThickness",
             "elementModeInset",
             "singleColorMode",

@@ -4,6 +4,7 @@ import time
 import bmesh  # type: ignore
 import bpy  # type: ignore
 from bpy.app.translations import pgettext_iface as _  # type: ignore
+from bpy.app.translations import pgettext_rpt as _rpt  # type: ignore
 from mathutils import Matrix, Vector  # type: ignore
 
 from .. import constants as const
@@ -191,6 +192,36 @@ def boolean_operation(
     obj_b.hide_viewport = prev_hide
 
     return obj_a
+
+
+def prism_object(name, polygon, z_low, z_high, origin):
+    """A new solid prism of the world-space *polygon* from *z_low* to
+    *z_high*, placed at *origin* and built around it: maps sit far from the
+    world origin, where world coordinates lose precision. None if there is
+    nothing to build. The caller removes it."""
+    from shapely.affinity import translate as _shp_translate
+
+    from . import geometry2d as _g2d
+
+    if polygon is None or polygon.is_empty:
+        return None
+    ox, oy, oz = (float(c) for c in origin)
+    polygon = _shp_translate(polygon, xoff=-ox, yoff=-oy)
+    verts, faces = [], []
+    for poly in _g2d.iter_polygons(polygon):
+        for part in _g2d.iter_polygons(_g2d.validate(poly, force=True)):
+            _extrude_flat_polygon(_g2d, part, z_low - oz, z_high - oz, verts, faces)
+    if not verts:
+        return None
+    mesh = bpy.data.meshes.new(name)
+    mesh.from_pydata(verts, [], faces)
+    mesh.update()
+    _clean_solid_mesh(mesh)
+    prism = bpy.data.objects.new(name, mesh)
+    bpy.context.collection.objects.link(prism)
+    prism.location = (ox, oy, oz)
+    bpy.context.view_layer.update()
+    return prism
 
 
 def grown_cutter(obj, tolerance):
@@ -2537,7 +2568,7 @@ def _smooth_polyline_2d(pts, passes=3):
 
 
 def single_color_mode_curve(
-    crv, map, keepTolTrail=False, cutDepth=2, projectionObj=None
+    crv, map, keepTolTrail=False, cutDepth=2, projectionObj=None, edge=None
 ):
     """Build the single-color-mode trail strip + groove cutter for one curve.
 
@@ -2576,6 +2607,10 @@ def single_color_mode_curve(
         bm_d.free()
 
     lowest_z = None
+    # Snap Trail to Terrain off: the piece reaches up to the trail's own
+    # elevation, where that is above the terrain (a flight).
+    curve_z = None
+    highest_z = -float("inf")
 
     if crv.type == "CURVE":
         mw = crv.matrix_world
@@ -2589,6 +2624,7 @@ def single_color_mode_curve(
                 w = mw @ Vector((p.co.x, p.co.y, p.co.z))
                 if lowest_z is None or w.z < lowest_z:
                     lowest_z = w.z
+                highest_z = max(highest_z, w.z)
                 line.append((w.x, w.y))
             coords_list.append(line)
         if not coords_list:
@@ -2599,8 +2635,22 @@ def single_color_mode_curve(
         # operators, which left curves in states that crashed object.convert.
         coords_list = [_smooth_polyline_2d(c, passes=3) for c in coords_list]
 
+        from .io_gpx import trail_snaps_to_terrain  # deferred to avoid circular import at load time
+
+        if not trail_snaps_to_terrain(crv, bpy.context.scene.tp3d.overwritePathElevation):
+            if highest_z - lowest_z < 1e-6:
+                from .. import progress as _progress  # deferred to avoid circular import at load time
+
+                _progress.WarningsOverlay.add_warning(
+                    _rpt("The trail has no elevation data, so it follows the terrain."), "warn"
+                )
+            else:
+                curve_z = _trail_curve_z_lookup(crv, 0.0, 0.0, 0.0, pathThickness / 2 + 0.5)
+            # The groove follows the ground, not the curve above or below it.
+            lowest_z = _lowest_ground(projectionObj, coords_list)
+
         print(
-            f"[TP3D trail] '{crv.name}': {len(coords_list)} spline(s), pts per spline={[len(s) for s in coords_list]}, lowest_z={lowest_z:.4f}"
+            f"[TP3D trail] '{crv.name}': {len(coords_list)} spline(s), pts per spline={[len(s) for s in coords_list]}, lowest_z={lowest_z}"
         )
         print(
             f"[TP3D trail] pathThickness={pathThickness} tol={tol} trailCutDepth={trailCutDepth}"
@@ -2636,12 +2686,25 @@ def single_color_mode_curve(
         floor = map_bottom + min(const.INSERT_FLOOR, minThickness / 2)
         lowest_z = max(lowest_z, floor + trailCutDepth)
 
+    if edge is not None and ribbon is not None and not ribbon.is_empty:
+        from .keep_edge import strip_thin  # deferred to avoid circular import at load time
+
+        whole = ribbon
+        ribbon = edge.piece(ribbon, tol, strip_thin(pathThickness), "Trail")
+        if ribbon is not None and ribbon is not whole and thick_ribbon is not None:
+            # No groove where the edge left the trail out.
+            thick_ribbon = thick_ribbon.intersection(ribbon.buffer(tol + 0.001))
+        thick_ribbon = edge.slot(thick_ribbon)
+
     if ribbon is None or ribbon.is_empty or lowest_z is None:
         bpy.data.objects.remove(crv, do_unlink=True)
         return None
 
     bottom_z = lowest_z - trailCutDepth
     top_z = bottom_z + 100.0  # tall enough to clear any terrain
+    if curve_z is not None:
+        # ... and the trail itself: the groove cutter also cuts buildings.
+        top_z = max(top_z, highest_z + 10.0)
     trail_height = bpy.context.scene.tp3d.singleColorModeHeight
     # The trail groove cuts to trailCutDepth below the surface, matching other
     # SCM elements. Roads are excluded from the trail footprint in 2D before
@@ -2707,7 +2770,11 @@ def single_color_mode_curve(
     # not on the flat bottom face.  Extrude-region on a partial selection
     # creates non-manifold edges at the top/side-wall boundary; vertex
     # translation never changes topology.
-    if trail_height > 0:
+    if curve_z is not None and _raise_to_own_elevation(
+        crv, curve_z, bottom_z, trail_height, max(0.2, pathThickness * 0.3)
+    ):
+        _dbg_manifold(crv.data, "trail strip at its own elevation")
+    elif trail_height > 0:
         _bm = bmesh.new()
         _bm.from_mesh(crv.data)
         _bottom_threshold = bottom_z + 1e-3
@@ -2817,16 +2884,17 @@ def _trail_centerlines(crv, ox=0.0, oy=0.0):
     return lines
 
 
-def _trail_curve_z_lookup(crv, ox, oy, oz, radius, spacing):
+def _trail_curve_z_lookup(crv, ox, oy, oz, radius):
     """Lookup of trail CURVE CRV's own elevation, relative to world point
-    (OX, OY, OZ): returns f(x, y) -> the highest curve Z within RADIUS of
-    (x, y), or None where the curve doesn't pass. Segments are sampled every
-    SPACING mm so sparse points still cover the stretch between them. Double
+    (OX, OY, OZ): returns f(x, y) -> the curve's Z where it comes closest to
+    (x, y), measured between its points, or None where it doesn't pass within
+    RADIUS. Where it passes more than once, the highest pass counts. Double
     precision, like _trail_centerlines."""
-    from mathutils.kdtree import KDTree
+    from shapely import STRtree
+    from shapely.geometry import LineString, Point
 
     m = [[float(c) for c in row] for row in crv.matrix_world]
-    pts = []
+    segments = []  # (a, b), None between two splines: never one pass
     for spline in crv.data.splines:
         raw = spline.points if len(spline.points) > 0 else spline.bezier_points
         world = []
@@ -2836,24 +2904,32 @@ def _trail_curve_z_lookup(crv, ox, oy, oz, radius, spacing):
                 tuple(m[r][0] * x + m[r][1] * y + m[r][2] * z + m[r][3] - o for r, o in ((0, ox), (1, oy), (2, oz)))
             )
         if len(world) == 1:
-            pts.append(world[0])
-        for (ax, ay, az), (bx, by, bz) in zip(world, world[1:]):
-            n = max(1, math.ceil(math.hypot(bx - ax, by - ay) / spacing))
-            for k in range(n):
-                t = k / n
-                pts.append((ax + (bx - ax) * t, ay + (by - ay) * t, az + (bz - az) * t))
-        if len(world) > 1:
-            pts.append(world[-1])
-    if not pts:
+            world *= 2
+        segments += [*zip(world, world[1:]), None]
+    owner = [i for i, segment in enumerate(segments) if segment is not None]
+    if not owner:
         return None
-    kd = KDTree(len(pts))
-    for i, (x, y, _z) in enumerate(pts):
-        kd.insert((x, y, 0.0), i)
-    kd.balance()
+    tree = STRtree([LineString((segments[i][0][:2], segments[i][1][:2])) for i in owner])
 
     def lookup(x, y):
-        hits = kd.find_range((x, y, 0.0), radius)
-        return max(pts[idx][2] for _co, idx, _d in hits) if hits else None
+        best = pass_z = None
+        nearest = previous = float("inf")
+        for i in sorted(owner[k] for k in tree.query(Point(x, y), predicate="dwithin", distance=radius)):
+            if i != previous + 1:  # another pass
+                if pass_z is not None:
+                    best = pass_z if best is None else max(best, pass_z)
+                nearest, pass_z = float("inf"), None
+            previous = i
+            (ax, ay, az), (bx, by, bz) = segments[i]
+            dx, dy = bx - ax, by - ay
+            length2 = dx * dx + dy * dy
+            t = 0.0 if length2 < 1e-12 else min(1.0, max(0.0, ((x - ax) * dx + (y - ay) * dy) / length2))
+            distance = math.hypot(ax + dx * t - x, ay + dy * t - y)
+            if distance < nearest:
+                nearest, pass_z = distance, az + (bz - az) * t
+        if pass_z is not None:
+            best = pass_z if best is None else max(best, pass_z)
+        return best
 
     return lookup
 
@@ -2956,6 +3032,70 @@ def _clean_trail_sheet(bm):
         boundary = [e for e in v.link_edges if len(e.link_faces) == 1]
         if len(boundary) > 2:
             bmesh.utils.vert_separate(v, boundary)
+
+
+def _densify_sheet(sheet, max_edge):
+    """Split the triangles of terrain sheet SHEET until no edge is longer than
+    MAX_EDGE (mm), at most 6 times over."""
+    # Triangulate first: the boolean leaves concave n-gons along the
+    # trail's edge, and subdivide_edges' fill folds those into overlapping
+    # faces that every later pass copies again (edges shared by 4, 8, 16
+    # faces -- an open, inside-out strip). Triangles always split cleanly.
+    bmesh.ops.triangulate(sheet, faces=sheet.faces[:])
+    for _pass in range(6):
+        long_edges = [e for e in sheet.edges if e.calc_length() > max_edge]
+        if not long_edges:
+            break
+        bmesh.ops.subdivide_edges(sheet, edges=long_edges, cuts=1, use_grid_fill=True)
+        bmesh.ops.triangulate(sheet, faces=sheet.faces[:])
+
+
+def _raise_to_own_elevation(obj, curve_z, bottom_z, height, max_edge):
+    """Build the top of Single Extruder trail piece OBJ (identity matrix,
+    flat bottom at BOTTOM_Z) anew: HEIGHT mm above CURVE_Z(x, y), the trail's
+    own elevation, and above the terrain where that is higher. Its outline and
+    bottom stay. False (OBJ unchanged) when none of it is above the terrain."""
+    sheet = _element_top_sheet(obj)
+    try:
+        _clean_trail_sheet(sheet)
+        if not sheet.faces:
+            return False
+        _densify_sheet(sheet, max_edge)
+        above = False
+        bottom = sheet.verts[:]
+        ret = bmesh.ops.extrude_face_region(sheet, geom=sheet.faces[:])
+        for v in ret["geom"]:
+            if isinstance(v, bmesh.types.BMVert):
+                own = curve_z(v.co.x, v.co.y)
+                if own is not None and own > v.co.z:
+                    v.co.z = own
+                    above = True
+                v.co.z += height
+        if not above:
+            return False
+        for v in bottom:
+            v.co.z = bottom_z
+        _orient_closed_outward(sheet)
+        sheet.to_mesh(obj.data)
+        obj.data.update()
+        return True
+    finally:
+        sheet.free()
+
+
+def _lowest_ground(obj, lines):
+    """The lowest Z of map OBJ under the world-space 2D LINES, or None where
+    they all miss it."""
+    from shapely import segmentize
+    from shapely.geometry import LineString
+
+    from .osm.roads import GroundSampler, _triangulated_terrain_faces
+
+    ground = GroundSampler(_triangulated_terrain_faces(obj))
+    heights = [
+        ground.z(x, y) for line in lines for x, y in segmentize(LineString(line), 0.5).coords
+    ]
+    return min((z for z in heights if z is not None), default=None)
 
 
 def _orient_closed_outward(bm):
@@ -3164,7 +3304,7 @@ def extruded_trail_strip(
     # The curve's own elevation, the base of the top where it's above the terrain
     # (read before CRV is turned into the strip below).
     curve_z = (
-        _trail_curve_z_lookup(crv, ox, oy, oz, half_width + step, step * 0.5)
+        _trail_curve_z_lookup(crv, ox, oy, oz, half_width + step)
         if follow_curve_z
         else None
     )
@@ -3185,17 +3325,7 @@ def extruded_trail_strip(
     # the terrain's own (possibly coarse) triangles. Splitting a planar
     # triangle keeps the bottom exactly on the terrain.
     max_edge = max(0.2, half_width * 0.6)
-    # Triangulate first: the boolean leaves concave n-gons along the
-    # trail's edge, and subdivide_edges' fill folds those into overlapping
-    # faces that every later pass copies again (edges shared by 4, 8, 16
-    # faces -- an open, inside-out strip). Triangles always split cleanly.
-    bmesh.ops.triangulate(sheet, faces=sheet.faces[:])
-    for _pass in range(6):
-        long_edges = [e for e in sheet.edges if e.calc_length() > max_edge]
-        if not long_edges:
-            break
-        bmesh.ops.subdivide_edges(sheet, edges=long_edges, cuts=1, use_grid_fill=True)
-        bmesh.ops.triangulate(sheet, faces=sheet.faces[:])
+    _densify_sheet(sheet, max_edge)
 
     kd = None
     owners = []
@@ -3506,12 +3636,14 @@ def remeshClearing(obj, voxelSize2, tolerance, map_obj=None):
 
 
 def single_color_mode_mesh_remesh(
-    original, map, tolerance=None, map_outline=None, shared_bottom_z=None, min_tolerance=0.025
+    original, map, tolerance=None, map_outline=None, shared_bottom_z=None, min_tolerance=0.025,
+    edge=None,
 ):
     """Cut *original*'s footprint (grown by *tolerance*) out of *map* as a
     recess the element then sits in as its own part. *min_tolerance*: the
     smallest gap used -- 0 together with tolerance 0 gives an exact fit
-    (the Post-processing page's MEM, Multi Extruder Mode)."""
+    (the Post-processing page's MEM, Multi Extruder Mode). *edge*: the kept
+    outer edge (keep_edge.OuterEdge) the recess stays out of."""
 
     # Original = Element usually
 
@@ -3587,6 +3719,10 @@ def single_color_mode_mesh_remesh(
             "[single_color_mode_mesh_remesh] footprint empty after simplify -- skipping"
         )
         return None
+    if edge is not None:
+        fp = edge.slot(fp)
+        if fp is None or fp.is_empty:
+            return None
 
     mw = original.matrix_world
     if map is not None and map.data.vertices:
@@ -4315,6 +4451,7 @@ def merge_active_with_map(map_obj, active_obj):
     from .scene import (
         show_message_box,  # deferred to avoid circular import at load time
     )
+    from .trail_strips import cut_trail_at_strips
 
     if map_obj is None:
         show_message_box("No Map Selected")
@@ -4350,6 +4487,7 @@ def merge_active_with_map(map_obj, active_obj):
             )
 
             writeMetadata(dup, "TRAIL")
+            cut_trail_at_strips(map_obj, dup)
 
     elif active_obj.type == "CURVE":
         if not single_extruder_active(bpy.context.scene.tp3d):
@@ -4379,6 +4517,7 @@ def merge_active_with_map(map_obj, active_obj):
                     )
 
                     set_origin_to_3d_cursor(duplicate)
+                    cut_trail_at_strips(map_obj, duplicate)
                 except ReferenceError:
                     pass
         else:

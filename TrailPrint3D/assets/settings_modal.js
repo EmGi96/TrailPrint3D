@@ -136,7 +136,7 @@ var SETTINGS_MODAL_TRAIL_FIELDS = [
     { type: 'subsection', title: 'Single Extruder Mode', fields: [
         { key: 'singleColorModeHeight', source: 'SETTINGS_STATE', endpoint: 'update_setting',
           label: 'Trail Height', type: 'number', step: 0.05, min: 0, max: 10,
-          title: 'How far the SCM trail strip rises above the terrain surface (mm)',
+          title: 'How far the Single Extruder Mode trail strip rises above the terrain surface (mm). 0 = flush with terrain. With Snap Trail to Terrain off, it is added to the elevation in the GPX file instead, where that is above the terrain',
           preview: 'https://trailprint3d.com/images/howto/SEM%20-%20Trail%20Height.webp',
           previewCaption: 'How far the trail sticks out of the map in Single Extruder Mode.',
           enabledWhen: tp3dTrailIsSingleExtruder },
@@ -522,6 +522,14 @@ var ELEMENT_TOLERANCE_FIELD = {
     preview: 'https://trailprint3d.com/images/howto/ElementTolerance.webp',
     previewCaption: 'Tolerance between the elements.',
     enabledWhen: function() { return SETTINGS_STATE.elementMode === 'SINGLECOLORMODE_REMESH'; }
+};
+// Map Generator only (TP3D_IS_MAP_GENERATOR): neighboring tiles and puzzle
+// pieces would get an edge at every seam -- keep_edge.py ignores it there.
+var KEEP_EDGE_FIELD = {
+    key: 'elKeepEdge', source: 'ADVANCED_SETTINGS_STATE', endpoint: 'update_advanced_setting',
+    label: 'Keep outer edge', type: 'checkbox', default: true,
+    title: 'Leaves the outer 1 mm of the map whole: separate pieces and their cutouts end before it. Off: they reach the edge. Shared by everything in Single Extruder Mode, the trail included.',
+    enabledWhen: function() { return tp3dTrailIsSingleExtruder() || !!ADVANCED_SETTINGS_STATE.elXSingleExtruder; }
 };
 // Multi Extruder Mode only: how thick each terrain-following element shell is.
 var ELEMENT_SHELL_THICKNESS_FIELD = {
@@ -2662,6 +2670,7 @@ function tp3dBuildElementsTab() {
     if (typeof ELEMENT_SOURCE !== 'undefined') modeSection.grid.appendChild(tp3dBuildElementModeSwitch());
     modeSection.grid.appendChild(tp3dBuildFieldRow(ELEMENT_TOLERANCE_FIELD));
     modeSection.grid.appendChild(tp3dBuildFieldRow(ELEMENT_SHELL_THICKNESS_FIELD));
+    if (typeof TP3D_IS_MAP_GENERATOR !== 'undefined') modeSection.grid.appendChild(tp3dBuildFieldRow(KEEP_EDGE_FIELD));
     if (modeSection.grid.children.length) wrap.appendChild(modeSection.card);
 
     var cardsSection = tp3dBuildSection('Elements', 'elements-grid');

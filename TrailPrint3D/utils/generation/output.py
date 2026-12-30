@@ -96,6 +96,7 @@ def _rg_assign_materials(gen: GenerationContext):
     from ..metadata import (
         writeMetadata,  # deferred to avoid circular import at load time
     )
+    from ..trail_strips import PART_OF_KEY
 
     obj = gen.runtime.mapObject
     curveObjs = gen.runtime.curveObjs
@@ -106,7 +107,7 @@ def _rg_assign_materials(gen: GenerationContext):
     if curveObjs:
         for tcrv in curveObjs:
             try:
-                if tcrv and tcrv.name in bpy.data.objects:
+                if tcrv and tcrv.name in bpy.data.objects and PART_OF_KEY not in tcrv:
                     writeMetadata(tcrv, "TRAIL")
             except ReferenceError:
                 pass

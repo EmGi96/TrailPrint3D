@@ -621,6 +621,8 @@ def _draw_element_box(layout, props):
         semSetting = elementSettings.column(align=True)
         semSetting.enabled = _elem_scm
         semSetting.prop(props, "toleranceElements", text=_("Tolerance"))
+        if _elem_scm or props.singleColorMode or props.el_xSingleExtruder:
+            box.prop(props, "el_keepEdge")
         if props.elementMode == "MULTI_EXTRUDER":
             box.prop(props, "elementShellThickness")
 

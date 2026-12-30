@@ -616,6 +616,7 @@ _ADVANCED_SETTINGS_FIELDS = [
         "type": float,
         "group": "OSM",
     },
+    {"key": "elKeepEdge", "attr": "el_keepEdge", "type": bool, "group": "OSM"},
     {
         "key": "elementShellThickness",
         "attr": "elementShellThickness",
