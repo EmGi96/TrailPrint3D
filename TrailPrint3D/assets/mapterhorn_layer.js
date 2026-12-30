@@ -71,6 +71,6 @@ var tp3dMapterhornLayer = (function () {
         tileSize: 512,
         minZoom: 1,
         maxZoom: 18,
-        attribution: '<a href="https://mapterhorn.com/attribution" target="_blank" rel="noopener">&copy; Mapterhorn</a>, contains modified Copernicus Sentinel data'
+        attribution: '<a href="https://mapterhorn.com/attribution" target="_blank" rel="noopener">&copy; Mapterhorn</a> | Contains modified Copernicus Sentinel data | &copy; swisstopo | NASA Blue Marble'
     });
 })();

@@ -107,7 +107,7 @@ TrailPrint3D downloads data from the following services. Please credit them when
 | --- | --- | --- |
 | [OpenStreetMap](https://www.openstreetmap.org/copyright) tiles | "OpenStreetMap" background | © OpenStreetMap contributors |
 | [OpenTopoMap](https://opentopomap.org) | "Topographic" background | Map data © OpenStreetMap contributors, SRTM · Style © OpenTopoMap, [CC BY-SA](https://creativecommons.org/licenses/by-sa/3.0/) |
-| [Mapterhorn](https://mapterhorn.com/) | "Satellite" background | [© Mapterhorn](https://mapterhorn.com/attribution), contains modified Copernicus Sentinel data |
+| [Mapterhorn](https://mapterhorn.com/) | "Satellite" background | [© Mapterhorn](https://mapterhorn.com/attribution) · Contains modified Copernicus Sentinel data · © swisstopo · NASA Blue Marble |
 | [Nominatim](https://nominatim.org/) | Location search | © OpenStreetMap contributors, [usage policy](https://operations.osmfoundation.org/policies/nominatim/) |
 
 ### Libraries & Assets
