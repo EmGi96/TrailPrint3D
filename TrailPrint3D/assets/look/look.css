@@ -98,9 +98,8 @@ body { font-variant-numeric: tabular-nums; }
 :is(.shape-btn, .shape-toggle-btn, .element-mode-btn, .icon-tile, .se-icon-btn, .ch-icon) { border-color: transparent; border-radius: var(--radius-control); font-weight: 500; }
 :is(.shape-btn, .shape-toggle-btn, .element-mode-btn, .icon-tile, .icon-chip, .ch-icon):is(.active, [aria-pressed="true"]) { background: var(--accent); border-color: transparent; color: #fff; }
 .element-mode-btn:hover:not(:disabled):not(.active) { background: var(--surface-hover); border-color: transparent; }
-:is(.element-mode-btn, .element-card .card-icon, .adv-field-row, .element-chip):is(:disabled, .disabled, .locked, .premium-locked, .premium-locked:hover) { color: var(--text-muted); }
-.adv-field-row.locked :is(input, select), .settings-section .adv-field-row.locked, .element-card .card-field.locked, .element-card .card-field.locked input[type=number],
-.element-card .card-checklist label.locked, .element-flyout label.locked { color: #8f9397; }
+:is(.element-mode-btn, .adv-field-row, .element-chip):is(:disabled, .disabled, .locked, .premium-locked, .premium-locked:hover) { color: var(--text-muted); }
+.adv-field-row.locked :is(input, select), .settings-section .adv-field-row.locked, .element-flyout label.locked { color: #8f9397; }
 .source-switch-btn { color: var(--text-secondary); }
 .tp3d-mode-switch button.active, .source-switch-btn.active { background: var(--accent); }
 
@@ -117,7 +116,7 @@ body { font-variant-numeric: tabular-nums; }
 
 /* A selected card or option: a light outline */
 .settings-modal-box { --set-input-bg: #101112; --set-input-border: #44484d; --set-accent-tint: #33363a; }
-:is(.trail-option.active, .settings-modal-box :is(.element-source-switch .shape-btn, .element-mode-switch .element-mode-btn, .picture-select .element-mode-btn).active,
+:is(.trail-option.active, .settings-modal-box :is(.element-mode-switch .element-mode-btn, .picture-select .element-mode-btn).active,
   .tp3d-generator-tile.current, .palette-mine-item.current, #profileList li.current) { border-color: var(--text-secondary); box-shadow: none; }
 .ramp-seg.selected { box-shadow: inset 0 0 0 2px #fff; }
 
@@ -147,7 +146,7 @@ body { font-variant-numeric: tabular-nums; }
 .tool { border-color: transparent; border-radius: 12px; background: var(--surface-field); }
 .tool.open { background: var(--accent); border-color: transparent; }
 .tool-tiles .tool-badge.done { background: #22382a; }
-:is(.history-entry, .tp3d-library-tile, .tp3d-generator-tile, .tp3d-generator-switch, #profileList li, .palette-mine-item, .tp3d-tut-menu-item, .element-card, .settings-subsection) { border-radius: 12px; }
+:is(.history-entry, .tp3d-library-tile, .tp3d-generator-tile, .tp3d-generator-switch, #profileList li, .palette-mine-item, .tp3d-tut-menu-item, .settings-subsection) { border-radius: 12px; }
 :is(.history-entry, .tp3d-library-tile, .tp3d-generator-switch, .tp3d-tut-menu-item, #profileList li):hover { border-color: var(--line-strong); }
 .tp3d-tut-menu-item:hover:not(:disabled) { background: var(--surface-raised); }
 .history-toggle-btn { background: var(--float); border-color: transparent; border-radius: 10px 0 0 10px; font-weight: 600; letter-spacing: 0; }
@@ -157,9 +156,9 @@ body { font-variant-numeric: tabular-nums; }
 /* Element chips: green meant "on"; now a filled chip does, like other choices */
 .element-chip { border-radius: 10px; }
 .element-chip.enabled { color: var(--text-primary); }
-:is(.element-chip .element-icon, .element-card .card-icon) { border-color: transparent; border-radius: 9px; background: var(--surface-field); box-shadow: none; }
-:is(.element-chip.enabled .element-icon, .element-card .card-icon.enabled) { background: var(--accent); border-color: transparent; color: #fff; }
-:is(.element-chip:hover .element-icon, .element-card .card-icon:hover) { background: var(--accent-hover); border-color: transparent; color: #fff; }
+.element-chip .element-icon { border-color: transparent; border-radius: 9px; background: var(--surface-field); box-shadow: none; }
+.element-chip.enabled .element-icon { background: var(--accent); border-color: transparent; color: #fff; }
+.element-chip:hover .element-icon { background: var(--accent-hover); border-color: transparent; color: #fff; }
 
 /* ---- Dialogs */
 .tp3d-modal { background: rgba(8,9,10,.7); }
@@ -168,7 +167,7 @@ body { font-variant-numeric: tabular-nums; }
 .tp3d-modal-box .modal-header span { font-size: 16px; font-weight: 600; }
 .tp3d-toast, #prefetchToast { background: var(--float); border-color: transparent; border-radius: 12px; box-shadow: var(--shadow); }
 .tp3d-tut-ring { border-color: var(--send-action); box-shadow: 0 0 0 4px rgba(63,207,127,.25); }
-:is(.settings-modal-box .preview-wrap, #sidebar, .element-mode-option, .trail-option, .element-source-option) > .preview-btn, #sidebar .preview-btn { border-color: var(--line-strong); }
+:is(.settings-modal-box .preview-wrap, #sidebar, .trail-option) > .preview-btn, #sidebar .preview-btn { border-color: var(--line-strong); }
 
 /* Notices keep their meaning, in the new colors */
 .tp3d-tut-menu-check, .tp3d-tut-menu-item.done .tp3d-tut-menu-num, .tp3d-tut-menu-progress.all-done, .history-entry-elem-icon { color: var(--success); }
@@ -193,7 +192,7 @@ body { font-variant-numeric: tabular-nums; }
 .settings-modal-tabs .settings-modal-tab-btn:hover:not(.active) { background: var(--surface-hover); }
 .settings-modal-tabs .settings-modal-tab-btn:is(.active, #settings-tab-puzzle.active) { border-color: var(--set-frame) var(--set-frame) var(--set-page); background: var(--set-page); color: #fff; box-shadow: inset 0 3px 0 var(--send-action); }
 .settings-modal-tabs .settings-modal-tab-btn:focus-visible { outline-offset: -4px; }
-:is(.settings-modal-box, .tp3d-modal-box):is(.settings-modal-box, .tp3d-modal-box) :is(.preview-wrap, .trail-option, .element-mode-option, .element-source-option, *) > .preview-btn { opacity: 1; color: var(--text-secondary); }
+:is(.settings-modal-box, .tp3d-modal-box):is(.settings-modal-box, .tp3d-modal-box) :is(.preview-wrap, .trail-option, *) > .preview-btn { opacity: 1; color: var(--text-secondary); }
 .tp3d-draw-hint svg { color: #fff; }
 
 /* Switched off, but readable */

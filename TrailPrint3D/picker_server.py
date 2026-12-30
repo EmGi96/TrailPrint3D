@@ -1170,12 +1170,13 @@ _HTML_PATH = pathlib.Path(__file__).parent / 'premium' / 'generators' / 'multiti
 # __PORT__ already gets substituted below.
 _ASSETS_DIR = pathlib.Path(__file__).parent / 'assets'
 _COMMON_CSS_PATH = _ASSETS_DIR / 'picker_common.css'
-_PICKER_UI_JS_PATH = _ASSETS_DIR / 'picker_ui.js'
+_PICKER_UI_JS_PATHS = [_ASSETS_DIR / name for name in ('site_menu.js', 'picker_ui.js')]
 # The satellite background first: map_init.js lists it.
 _MAP_INIT_JS_PATHS = [_ASSETS_DIR / name for name in ('mapterhorn_layer.js', 'map_init.js')]
 _LOCATION_PANEL_JS_PATH = _ASSETS_DIR / 'location_panel.js'
 _ELEMENT_STATUS_JS_PATH = _ASSETS_DIR / 'element_status.js'
-_SETTINGS_MODAL_JS_PATH = _ASSETS_DIR / 'settings_modal.js'
+# The Elements tab first: settings_modal.js builds the popup with it.
+_SETTINGS_MODAL_JS_PATHS = [_ASSETS_DIR / name for name in ('elements_tab.js', 'settings_modal.js')]
 _RECT_EDITOR_JS_PATH = _ASSETS_DIR / 'rect_editor.js'
 # Served together as __RECT_EDITOR_JS__, in this order.
 _AREA_JS_PATHS = (_ASSETS_DIR / 'area_dimensions.js', _ASSETS_DIR / 'area_snapping.js', _ASSETS_DIR / 'area_rotation.js',
@@ -1208,7 +1209,7 @@ _element_icons_js_cache: str | None = None
 def look_style() -> str:
     """The <style> of every generator page's look (assets/look/), for the end
     of its <head>."""
-    css = ''.join((_LOOK_DIR / name).read_text(encoding='utf-8') for name in ('fonts.css', 'look.css'))
+    css = ''.join((_LOOK_DIR / name).read_text(encoding='utf-8') for name in ('fonts.css', 'look.css', 'elements_tab.css'))
     return f'<style id="tp3d-look">\n{css}</style>\n'
 
 
@@ -1967,7 +1968,10 @@ class _Handler(BaseHTTPRequestHandler):
             self._send_asset(_PICTURES.get(self.path[len('/picture/'):]), 'image/webp')
             return
         if self.path.startswith('/look/'):
-            # The pages' font (assets/look/fonts.css).
+            # The pages' font (assets/look/fonts.css) and logo (site_menu.js).
+            if self.path == '/look/logo.svg':
+                self._send_asset(_LOOK_DIR / 'logo.svg', 'image/svg+xml')
+                return
             fonts = {f'/look/{font.name}': font for font in _LOOK_DIR.glob('*.woff2')}
             self._send_asset(fonts.get(self.path), 'font/woff2')
             return
@@ -2288,7 +2292,7 @@ class _Handler(BaseHTTPRequestHandler):
             .replace('__PORT__', str(cast(tuple[str, int], self.server.server_address)[1]))
             .replace('__OBJSIZE__', str(self.obj_size))
             .replace('__COMMON_CSS__', _COMMON_CSS_PATH.read_text(encoding='utf-8'))
-            .replace('__PICKER_UI_JS__', _PICKER_UI_JS_PATH.read_text(encoding='utf-8'))
+            .replace('__PICKER_UI_JS__', '\n'.join(path.read_text(encoding='utf-8') for path in _PICKER_UI_JS_PATHS))
             .replace('__DEM_BOUNDS_JS__', 'var DEM_BOUNDS = ' + self.dem_bounds_json.decode('utf-8') + ';')
             .replace('__MAP_INIT_JS__', '\n'.join(path.read_text(encoding='utf-8') for path in _MAP_INIT_JS_PATHS))
             .replace('__LOCATION_PANEL_JS__', _LOCATION_PANEL_JS_PATH.read_text(encoding='utf-8'))
@@ -2299,7 +2303,7 @@ class _Handler(BaseHTTPRequestHandler):
             .replace('__SETTINGS_STATE_JS__', 'var SETTINGS_STATE = ' + self.settings_state_json.decode('utf-8') + ';')
             .replace('__ADVANCED_SETTINGS_STATE_JS__', 'var ADVANCED_SETTINGS_STATE = ' + self.advanced_settings_json.decode('utf-8') + ';')
             .replace('__COLOR_STYLES_JS__', 'var TP3D_COLOR_STYLES = ' + self.color_styles_json.decode('utf-8') + ';')  # ── COLOR STYLES
-            .replace('__SETTINGS_MODAL_JS__', _SETTINGS_MODAL_JS_PATH.read_text(encoding='utf-8'))
+            .replace('__SETTINGS_MODAL_JS__', '\n'.join(path.read_text(encoding='utf-8') for path in _SETTINGS_MODAL_JS_PATHS))
             .replace('__HISTORY_PANEL_JS__', _HISTORY_PANEL_JS_PATH.read_text(encoding='utf-8'))
             .replace('__RECT_EDITOR_JS__', '\n'.join(path.read_text(encoding='utf-8') for path in _AREA_JS_PATHS))
             .replace('__PREFETCH_JS__', _PREFETCH_JS_PATH.read_text(encoding='utf-8'))

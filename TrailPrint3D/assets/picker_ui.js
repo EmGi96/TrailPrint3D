@@ -1211,13 +1211,12 @@ var TP3D_GENERATOR_ICONS = (function() {
                     var here = panel.querySelector('.tp3d-generator-tile.current') || panel.querySelector('.tp3d-generator-tile');
                     if (here) here.focus();
                 });
-                // The button is the heading now: drop the "TrailPrint3D" brand
-                // line above it (and its line break).
+                // The row above the switch (site_menu.js) replaces the page's own
+                // "TrailPrint3D" line (and its line break).
                 var heading = label.parentElement;
                 if (heading) {
                     heading.querySelectorAll(':scope > .brand-link, :scope > br').forEach(function(el) { el.remove(); });
                 }
-                // The Discord invite sits to the right of the switch.
                 var row = document.createElement('div');
                 row.className = 'tp3d-generator-row';
                 var discord = document.createElement('a');
@@ -1228,8 +1227,9 @@ var TP3D_GENERATOR_ICONS = (function() {
                 discord.title = 'Join the TrailPrint3D Discord';
                 discord.setAttribute('aria-label', 'Join the TrailPrint3D Discord');
                 discord.innerHTML = TP3D_DISCORD_ICON;
-                row.append(button, discord);
+                row.append(button);
                 label.replaceWith(row);
+                row.before(tp3dSiteRow(discord));
                 if (heading) buildModeSwitch(heading, menu);
             })
             .catch(function() {});

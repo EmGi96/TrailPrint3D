@@ -413,12 +413,11 @@ function tp3dInSettings(selector) {
         return m ? m.querySelector(selector) : null;
     };
 }
-// The Elements tab card whose toggle icon is *key* ('water', 'roads', ...).
+// The Elements tab's settings of one element ('water', 'roads', ...), opened when the step starts.
 function tp3dSettingsCard(key) {
     return function() {
         var m = tp3dSettingsModal();
-        var icon = m && m.querySelector('.card-icon[data-element-toggle="' + key + '"]');
-        return icon ? icon.closest('.element-card') : null;
+        return m ? m.querySelector('.el-detail[data-element="' + key + '"]') : null;
     };
 }
 
@@ -543,17 +542,15 @@ function tp3dMapTutorialColors() {
             skipIf: tp3dSettingsOpen
         },
         {
-            // Found through its switch: Element Smoothing's row carries the
-            // same .element-mode-row class and comes first.
             target: function() {
                 var sw = tp3dInSettings('.element-mode-switch')();
-                return sw ? sw.closest('.adv-field-row') : null;
+                return sw ? sw.closest('.element-mode-row') : null;
             },
             interactive: true,
             placement: 'bottom',
             width: 360,
             title: 'How the colors are printed',
-            text: '<b>Element Print Mode</b> decides how the colors end up on your print:' +
+            text: '<b>Print mode</b> decides how the colors end up on your print:' +
                   '<ul class="tp3d-tut-list">' +
                   '<li><b>Paint:</b> the colors are painted on the map, which is printed in one piece on a ' +
                   'multi-color printer</li>' +
@@ -562,8 +559,11 @@ function tp3dMapTutorialColors() {
                   '<li><b>Multi Extruder:</b> every element is a thin shell sitting in the map, printed together ' +
                   'with it on a multi-color printer. Helps against colors bleeding into each other</li>' +
                   '</ul>' +
-                  'Hover over an option\'s <b>?</b> for a picture.',
-            onEnter: function() { if (window.tp3dActivateSettingsTab) window.tp3dActivateSettingsTab('elements'); },
+                  'You choose it for the whole map, under <b>All elements</b>.',
+            onEnter: function() {
+                if (window.tp3dActivateSettingsTab) window.tp3dActivateSettingsTab('elements');
+                tp3dSelectElement('all', true);
+            },
             skipIf: function() { return !tp3dSettingsOpen(); }
         },
         {
@@ -571,15 +571,15 @@ function tp3dMapTutorialColors() {
             interactive: true,
             title: 'Water settings',
             text: '<ul class="tp3d-tut-list">' +
-                  '<li><b>Checkboxes:</b> which water to include</li>' +
-                  '<li><b>Lake/Pond Threshold:</b> filters out elements with a surface area smaller than the value</li>' +
-                  '<li><b>River Width:</b> thicker or thinner rivers (only for <b>Small Rivers</b>)</li>' +
-                  '<li><b>Min Island Area:</b> islands in the ocean smaller than this are covered with water ' +
-                  'instead of being left out</li>' +
-                  '<li><b>Flatten Water Surface:</b> keeps the water flat instead of following the terrain</li>' +
-                  '<li><b>Insert:</b> sinks the water a bit lower</li>' +
-                  '</ul>',
-            onEnter: function() { if (window.tp3dActivateSettingsTab) window.tp3dActivateSettingsTab('elements'); },
+                  '<li><b>Include:</b> which water is on the map</li>' +
+                  '<li><b>Smallest area:</b> leaves out lakes smaller than this on the print</li>' +
+                  '<li><b>Flat surface:</b> keeps lakes level instead of following the terrain</li>' +
+                  '<li><b>Sink into the map:</b> sets the water a bit lower</li>' +
+                  '</ul>Click any other element in the list for its settings.',
+            onEnter: function() {
+                if (window.tp3dActivateSettingsTab) window.tp3dActivateSettingsTab('elements');
+                tp3dSelectElement('water', true);
+            },
             skipIf: function() { return !tp3dIsOsm(); }
         },
         {
@@ -587,13 +587,11 @@ function tp3dMapTutorialColors() {
             interactive: true,
             title: 'Road settings',
             text: '<ul class="tp3d-tut-list">' +
-                  '<li><b>Checkboxes:</b> which road types to include</li>' +
-                  '<li><b>Width Multiplier:</b> thicker or thinner roads</li>' +
+                  '<li><b>Main roads, Streets, Paths, rail:</b> which ones are on the map</li>' +
+                  '<li><b>Width:</b> thicker or thinner roads</li>' +
                   '<li><b>Height:</b> how far the roads stick out</li>' +
-                  '<li><b>Cut Tolerance:</b> small gap around roads in Single Extruder mode, so the pieces fit</li>' +
-                  '<li><b>Railways:</b> as wide and high as the roads, in their own color</li>' +
-                  '<li><b>Paint Roads:</b> Paint mode only: paints the roads into the map\'s colors</li>' +
-                  '</ul>',
+                  '</ul>Railways are as wide and high as the roads, in their own color.',
+            onEnter: function() { tp3dSelectElement('roads', true); },
             skipIf: function() { return !tp3dIsOsm(); }
         },
         {

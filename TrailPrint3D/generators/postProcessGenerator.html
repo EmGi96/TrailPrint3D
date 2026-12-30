@@ -2143,6 +2143,8 @@ __COMMON_CSS__
         }
 
         function updateSummary() {
+            // One map: the line would only repeat its name.
+            $('targetSummary').style.display = info.maps.length === 1 ? 'none' : '';
             const n = info.maps.length;
             const off = info.maps.filter(function(m) { return !tileEnabled(m.name); }).length;
             if (!n) {

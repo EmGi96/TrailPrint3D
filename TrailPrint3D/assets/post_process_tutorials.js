@@ -200,6 +200,7 @@ function tp3dPostProcessTutorialWelcome() {
             target: '#targetSummary',
             placement: 'right',
             title: 'Which map',
+            skipIf: function() { var el = document.getElementById('targetSummary'); return !el || el.style.display === 'none'; },
             text: 'This shows which map the tools change. For a map made of several tiles, all tiles are changed ' +
                   'together.'
         },

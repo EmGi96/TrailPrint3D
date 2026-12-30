@@ -44,6 +44,10 @@ function renderPage(index, port) {
     for (const [token, file] of Object.entries(assets)) {
         tokens[token] = fs.readFileSync(path.join(addon, 'assets', file), 'utf8');
     }
+    // Same as picker_server.py: the sidebar's top row before picker_ui.js.
+    tokens.PICKER_UI_JS = fs.readFileSync(path.join(addon, 'assets', 'site_menu.js'), 'utf8') + '\n' + tokens.PICKER_UI_JS;
+    // Same as picker_server.py: the Elements tab before settings_modal.js.
+    tokens.SETTINGS_MODAL_JS = fs.readFileSync(path.join(addon, 'assets', 'elements_tab.js'), 'utf8') + '\n' + tokens.SETTINGS_MODAL_JS;
     // Same as picker_server.py: the satellite background before map_init.js.
     tokens.MAP_INIT_JS = fs.readFileSync(path.join(addon, 'assets', 'mapterhorn_layer.js'), 'utf8') + '\n' + tokens.MAP_INIT_JS;
     // Same as picker_server.py: the drawn area's helpers around rect_editor.js.
@@ -51,7 +55,7 @@ function renderPage(index, port) {
         .map(file => fs.readFileSync(path.join(addon, 'assets', file), 'utf8')).join('\n');
     // Same as picker_server.py: the generated icon outlines ride along.
     tokens.SHAPE_EXTRAS_JS = fs.readFileSync(path.join(addon, 'assets', 'text_icons.js'), 'utf8') + '\n' + tokens.SHAPE_EXTRAS_JS;
-    const look = ['fonts.css', 'look.css'].map(name => fs.readFileSync(path.join(addon, 'assets', 'look', name), 'utf8')).join('');
+    const look = ['fonts.css', 'look.css', 'elements_tab.css'].map(name => fs.readFileSync(path.join(addon, 'assets', 'look', name), 'utf8')).join('');
     return fs.readFileSync(path.join(addon, pages[index]), 'utf8')
         .replace('</head>', () => '<style id="tp3d-look">' + look + '</style></head>')
         .replace(/__([A-Z_]+)__/g, (match, token) => {
@@ -75,7 +79,7 @@ function startFixture(port = 0) {
         const asset = url.pathname.match(/^\/(picture|look)\/([\w/.-]+)$/);
         if (asset && !asset[2].includes('..')) {
             const file = path.join(addon, 'assets', asset[1] === 'look' ? 'look/' + asset[2] : 'pictures/' + asset[2] + '.webp');
-            response.writeHead(200, {'Content-Type': asset[1] === 'look' ? 'font/woff2' : 'image/webp'});
+            response.writeHead(200, {'Content-Type': asset[2].endsWith('.svg') ? 'image/svg+xml' : asset[1] === 'look' ? 'font/woff2' : 'image/webp'});
             response.end(fs.readFileSync(file));
             return;
         }

@@ -147,7 +147,18 @@ var SETTINGS_MODAL_TRAIL_FIELDS = [
           preview: 'https://trailprint3d.com/images/howto/SEM%20-%20Trail%20Tolerance.webp',
           previewCaption: 'Tolerance of the trail to the map in Single Extruder Mode.',
           enabledWhen: tp3dTrailIsSingleExtruder }
-    ] }
+    ].concat(typeof TP3D_IS_MAP_GENERATOR === 'undefined' ? [] : [
+        // The Elements tab has the same switch, under All elements.
+        { key: 'elKeepEdge', source: 'ADVANCED_SETTINGS_STATE', endpoint: 'update_advanced_setting',
+          label: 'Keep outer edge', type: 'checkbox',
+          title: 'Leaves the outer 1 mm of the map whole: the trail and its groove end before it. Off: they reach the edge. Shared by everything in Single Extruder Mode, elements included.',
+          preview: tp3dPictureUrl('howto/KeepOuterEdge'),
+          enabledWhen: function() {
+              var input = document.getElementById('setting-elKeepEdge');
+              if (input) input.checked = !!ADVANCED_SETTINGS_STATE.elKeepEdge; // changed on the Elements tab
+              return tp3dTrailIsSingleExtruder();
+          } }
+    ]) }
 ];
 
 // Other tab -- rarely changed settings that don't fit the other tabs.
@@ -299,12 +310,13 @@ function tp3dBuildTrailAppearanceSwitch() {
     // Why the choice is locked, with a link to the setting that locks it.
     var forcedNote = document.createElement('p');
     forcedNote.className = 'trail-forced-note';
-    forcedNote.append('The elements are in Single Extruder mode, so the trail is a separate piece, too. To choose another trail, change the Element Print Mode under ');
+    forcedNote.append('The elements are in Single Extruder mode, so the trail is a separate piece, too. To choose another trail, change the print mode under ');
     var forcedLink = document.createElement('button');
     forcedLink.type = 'button';
     forcedLink.textContent = 'Elements';
     forcedLink.addEventListener('click', function() {
         window.tp3dActivateSettingsTab('elements');
+        tp3dSelectElement('all', true);
         document.getElementById('settings-tab-elements').focus();
         saveState();
     });
@@ -483,229 +495,49 @@ var API_SETUP_NOTES = [
 
 // { label, preview? } per element card -- preview is optional, add a URL
 // here to make that card's title clickable too, same as any other field.
-// Shared by both the OSM and WorldCover card orders below (see
-// element_status.js's ELEMENT_STATUS_ORDER_OSM/_WORLDCOVER for why the two
-// share most of these keys).
-var ELEMENT_CARD_LABELS = {
-    water: { label: 'Water' },
-    forest: { label: 'Forest' },
-    mountain: { label: 'Mountain' },
-    scree: { label: 'Scree' },
-    city: { label: 'City Boundaries' },
-    greenspace: { label: 'Greenspace' },
-    farmland: { label: 'Farmland' },
-    glacier: { label: 'Glacier' },
-    buildings: { label: 'Buildings' },
-    roads: { label: 'Roads' },
-    extras: { label: 'Extras' }
-};
-
-// 'buildings' is deliberately left out -- it's rendered as a simple card
-// too (see tp3dBuildSimpleElementCard), just appended to the composite row
-// instead (tp3dBuildElementsTab), sitting to the right of Roads rather
-// than crowding the small single-field cards up top.
-var SIMPLE_ELEMENT_ORDER = ['forest', 'scree', 'city', 'greenspace', 'farmland', 'glacier'];
-var ELEMENT_THRESHOLD_PREVIEW = 'https://trailprint3d.com/images/howto/ElementTreshold.webp';
-var ELEMENT_THRESHOLD_CAPTION = 'Filter out smaller occurrences of the elements for simpler printing.';
-var SIMPLE_ELEMENT_FIELDS = {
-    buildings: [
-        { key: 'elBHeightMultiplier', label: 'Height Multiplier', step: 0.1, min: 0.01,
-          preview: 'https://trailprint3d.com/images/howto/BuildingsHeight.webp',
-          previewCaption: 'Multiplier to the height of the buildings.' },
-        { key: 'elBMinPrintMM', label: 'Min Footprint (mm)', step: 0.01, min: 0,
-          preview: 'https://trailprint3d.com/images/howto/BuildingSizeFootprint.webp',
-          previewCaption: 'Filter out buildings whose footprint is below this size.' }
-    ]
-};
-
-// ESA WorldCover's own card order.
+// ESA WorldCover's own order.
 var LANDCOVER_ELEMENT_ORDER = ['water', 'forest', 'mountain', 'city', 'greenspace', 'farmland', 'glacier'];
-// OSM-only, next to Element Smoothing like panels.py's _osm_processing_box,
-// and greyed out outside Single Extruder mode the same way.
-var ELEMENT_TOLERANCE_FIELD = {
-    key: 'toleranceElements', source: 'ADVANCED_SETTINGS_STATE', endpoint: 'update_advanced_setting',
-    label: 'Element Tolerance', type: 'number', step: 0.01, min: 0, decimals: 2,
-    title: 'Clearance around the elements (water, forest, ...) in Single Extruder Mode',
-    preview: 'https://trailprint3d.com/images/howto/ElementTolerance.webp',
-    previewCaption: 'Tolerance between the elements.',
-    enabledWhen: function() { return SETTINGS_STATE.elementMode === 'SINGLECOLORMODE_REMESH'; }
-};
-// Map Generator only (TP3D_IS_MAP_GENERATOR): neighboring tiles and puzzle
-// pieces would get an edge at every seam -- keep_edge.py ignores it there.
-var KEEP_EDGE_FIELD = {
-    key: 'elKeepEdge', source: 'ADVANCED_SETTINGS_STATE', endpoint: 'update_advanced_setting',
-    label: 'Keep outer edge', type: 'checkbox', default: true,
-    preview: tp3dPictureUrl('howto/KeepOuterEdge'),
-    title: 'Leaves the outer 1 mm of the map whole: separate pieces and their cutouts end before it. Off: they reach the edge. Shared by everything in Single Extruder Mode, the trail included.',
-    enabledWhen: function() { return tp3dTrailIsSingleExtruder() || !!ADVANCED_SETTINGS_STATE.elXSingleExtruder; }
-};
-// Multi Extruder Mode only: how thick each terrain-following element shell is.
-var ELEMENT_SHELL_THICKNESS_FIELD = {
-    key: 'elementShellThickness', source: 'ADVANCED_SETTINGS_STATE', endpoint: 'update_advanced_setting',
-    label: 'Element Thickness', type: 'number', step: 0.1, min: 0.2, decimals: 2,
-    title: "Vertical thickness (mm) of each element in Multi Extruder Mode. The element's bottom follows the terrain this far below its top surface",
-    preview: 'https://trailprint3d.com/images/howto/elementDepth.webp',
-    previewCaption: "How thick each element is in Multi Extruder Mode. Its bottom follows the terrain this far below the surface — thinner uses less of the element's color.",
-    enabledWhen: function() { return SETTINGS_STATE.elementMode === 'MULTI_EXTRUDER'; }
-};
-var COASTLINE_SIMPLIFY_FIELD = {
-    key: 'elORdpEpsilon', source: 'ADVANCED_SETTINGS_STATE', endpoint: 'update_advanced_setting',
-    label: 'Coastline Simplify', type: 'number', step: 0.01, min: 0, max: 2, decimals: 3,
-    manualDefault: 0.1,
-    preview: 'https://trailprint3d.com/images/howto/CoastlineSimplify.webp',
-    // Coastlines come from OSM -- nothing to simplify for ESA WorldCover.
-    enabledWhen: function() { return !tp3dIsWorldCover(); },
-    title: 'Check to enter a manual Douglas-Peucker coastline tolerance (map units). Unchecked uses 0: automatic simplification scaled with Element Smoothing, not disabled simplification. Positive values are used as-is, followed by Element Smoothing as usual. Higher values remove detail, may delete thin features, and can introduce self-intersections. Use 0.001 to effectively disable simplification.'
-};
-var ROAD_MIN_WIDTH_FIELD = {
-    key: 'elSEnforceMinWidth', source: 'ADVANCED_SETTINGS_STATE', endpoint: 'update_advanced_setting',
-    label: 'Widen Thin Roads', type: 'checkbox',
-    preview: 'https://trailprint3d.com/images/howto/RoadWidening.webp',
-    previewCaption: 'Widens roads that would be too thin to print up to a minimum printable width.',
-    // Roads come from OSM -- WorldCover has none.
-    enabledWhen: function() { return !tp3dIsWorldCover(); },
-    title: 'Widen roads that would come out too thin to print up to a minimum printable width. Off keeps every road at its true scaled width.'
-};
-// Post-processing's Trees tool plants them (utils/osm/trees.py).
-var REAL_TREES_FIELD = {
-    key: 'elTActive', source: 'ADVANCED_SETTINGS_STATE', endpoint: 'update_advanced_setting',
-    label: 'Real Trees', type: 'checkbox', default: true,
-    title: 'Also downloads the trees and tree rows mapped in OpenStreetMap (maps up to 6 km). Nothing changes on the map itself: the Trees tool in Post-processing plants them where they stand.',
-    enabledWhen: function() { return !tp3dIsWorldCover(); }
-};
-// The one smallest area every element shares (utils/min_area.py), for both
-// element sources.
-var MIN_AREA_FIELD = {
-    key: 'elMinArea', source: 'ADVANCED_SETTINGS_STATE', endpoint: 'update_advanced_setting',
-    label: 'Smallest area (in mm²)', type: 'number', step: 0.5, min: 0,
-    title: 'Patches of an element smaller than this on the print are left out. Shared by all elements.',
-    preview: ELEMENT_THRESHOLD_PREVIEW, previewCaption: ELEMENT_THRESHOLD_CAPTION
-};
 
-var WORLDCOVER_MIN_ISLAND_FIELD = {
-    key: 'elOMinIslandArea', source: 'ADVANCED_SETTINGS_STATE', endpoint: 'update_advanced_setting',
-    label: 'Min Island Area (in mm²)', type: 'number', step: 0.5, min: 0,
-    title: 'Islands smaller than this on the print get the color of the sea'
-};
-
-var COMPOSITE_ELEMENT_ORDER = ['water', 'roads'];
+// The boxes in the flyouts of the chips above the map (element_status.js). The
+// Elements tab has its own list (elements_tab.js).
 var COMPOSITE_ELEMENTS = {
-    water: {
-        checkboxes: [
-            { key: 'colWPondsActive', label: 'Ponds & Lakes' },
-            { key: 'colWSmallRiversActive', label: 'Small Rivers' },
-            { key: 'colWBigRiversActive', label: 'Big Rivers' },
-            { key: 'elOActive', label: 'Ocean' }
-        ],
-        numberFields: [
-            { key: 'colWStreamWidth', label: 'River Width (multiplicator)', step: 0.1, min: 0.1, max: 100 },
-            { key: 'elOMinIslandArea', label: 'Min Island Area (in mm²)', step: 0.5, min: 0 }
-        ],
-        extraFields: tp3dBuildWaterFlattenFields
-    },
-    roads: {
-        checkboxes: [
-            { key: 'elSHighwaysActive', label: 'Highways' },
-            { key: 'elSMajorActive', label: 'Major Roads' },
-            { key: 'elSMinorActive', label: 'Minor Roads' },
-            { key: 'elSResidentialActive', label: 'Residential Roads' },
-            { key: 'elSServiceActive', label: 'Service Roads' },
-            { key: 'elSFootwayActive', label: 'Footways/Sidewalks' },
-            { key: 'elSPedestrianActive', label: 'Pedestrian Streets' },
-            { key: 'elSCycleBridleActive', label: 'Cycle/Bridle Paths' },
-            { key: 'elSTrackActive', label: 'Tracks' },
-            { key: 'elSPathActive', label: 'Trails/Paths' },
-            { key: 'elSRacewayActive', label: 'Raceways' },
-            // Not a road tier: its own color (utils/osm/extras.py).
-            { key: 'elSRailwayActive', label: 'Railways' }
-        ],
-        numberFields: [
-            { key: 'elSMultiplier', label: 'Width Multiplier', step: 0.1, min: 0.2 },
-            { key: 'elSHeight', label: 'Height', step: 0.05, min: 0.2,
-              preview: 'https://trailprint3d.com/images/howto/RoadHeight.webp',
-              previewCaption: 'How high the roads stick out of the map. With Flush with Terrain on: how deep they go into it.' },
-            { key: 'elSCutTolerance', label: 'Cut Tolerance', step: 0.05, min: 0, singleExtruderOnly: true,
-              preview: 'https://trailprint3d.com/images/howto/RoadCutTolerance.webp',
-              previewCaption: 'Tolerance for the roads in Single Extruder Mode.' }
-        ],
-        extraFields: tp3dBuildRoadsPaintField
-    },
+    water: { checkboxes: [
+        { key: 'colWPondsActive', label: 'Ponds & Lakes' },
+        { key: 'colWSmallRiversActive', label: 'Small Rivers' },
+        { key: 'colWBigRiversActive', label: 'Big Rivers' },
+        { key: 'elOActive', label: 'Ocean' }
+    ] },
+    roads: { checkboxes: [
+        { key: 'elSHighwaysActive', label: 'Highways' },
+        { key: 'elSMajorActive', label: 'Major Roads' },
+        { key: 'elSMinorActive', label: 'Minor Roads' },
+        { key: 'elSResidentialActive', label: 'Residential Roads' },
+        { key: 'elSServiceActive', label: 'Service Roads' },
+        { key: 'elSFootwayActive', label: 'Footways/Sidewalks' },
+        { key: 'elSPedestrianActive', label: 'Pedestrian Streets' },
+        { key: 'elSCycleBridleActive', label: 'Cycle/Bridle Paths' },
+        { key: 'elSTrackActive', label: 'Tracks' },
+        { key: 'elSPathActive', label: 'Trails/Paths' },
+        { key: 'elSRacewayActive', label: 'Raceways' },
+        // Not a road tier: its own color (utils/osm/extras.py).
+        { key: 'elSRailwayActive', label: 'Railways' }
+    ] },
     // The less-used OSM elements, grouped under one chip -- see
     // utils/osm/extras.py. Each kind has its own color role (the Ski entry
     // alone covers three: slopes, lifts and cross-country trails).
-    extras: {
-        checkboxes: [
-            { key: 'elXSkiActive', label: 'Ski Slopes & Lifts' },
-            { key: 'elXSkiAreaActive', label: 'Ski Areas' },
-            { key: 'elXPlazaActive', label: 'Squares / Pedestrian Areas' },
-            { key: 'elXBeachActive', label: 'Beach / Sand' },
-            { key: 'elXGolfActive', label: 'Golf Courses' },
-            { key: 'elXRunwayActive', label: 'Airport Runways' },
-            { key: 'elXSportsActive', label: 'Sports Pitches / Tracks' },
-            { key: 'elXCityWallActive', label: 'City Walls' },
-            // Your own OSM tags -- defined in the Custom Elements card next to this one.
-            { key: 'elXCustomActive', label: 'Custom' }
-        ],
-        numberFields: [
-            { key: 'elXLineWidth', label: 'Line Width (mm)', step: 0.1, min: 0.1, max: 10,
-              title: 'Printed width of ski slopes, ski lifts and cross-country trails. Runways use their real width, but never less than this' },
-            { key: 'elXWallMultiplier', label: 'Wall Width Multiplier', step: 0.5, min: 0.1,
-              title: 'Width of city walls: 1 is their real width, 2 is twice as wide. Real walls are thin, so on maps of large areas they need a higher value to be printable' },
-            { key: 'elXLineHeight', label: 'Line Height (mm)', step: 0.05, min: 0,
-              title: 'Height of ski slopes, ski lifts, cross-country trails, runways, city walls and custom lines above the terrain, independent of the road height' }
-        ],
-        extraFields: tp3dBuildSkiDifficultyField
-    }
+    extras: { checkboxes: [
+        { key: 'elXSkiActive', label: 'Ski Slopes & Lifts' },
+        { key: 'elXSkiAreaActive', label: 'Ski Areas' },
+        { key: 'elXPlazaActive', label: 'Squares / Pedestrian Areas' },
+        { key: 'elXBeachActive', label: 'Beach / Sand' },
+        { key: 'elXGolfActive', label: 'Golf Courses' },
+        { key: 'elXRunwayActive', label: 'Airport Runways' },
+        { key: 'elXSportsActive', label: 'Sports Pitches / Tracks' },
+        { key: 'elXCityWallActive', label: 'City Walls' },
+        // Your own OSM tags, defined in the Elements tab.
+        { key: 'elXCustomActive', label: 'Custom' }
+    ] }
 };
-
-// Extras card's "Color by Difficulty" (props.el_xSkiDifficulty) -- an
-// option of Ski Slopes & Lifts (no effect while that is off). Not one of
-// the card's checkboxes: those mirror extras.SUB_FLAGS.
-function tp3dBuildSkiDifficultyField() {
-    var checkbox = tp3dBuildCheckboxField({
-        key: 'elXSkiDifficulty',
-        label: 'Color Ski Slopes by Difficulty',
-        title: 'Green, blue, red, black and orange slope lines. Off prints them all blue. Slopes mapped as areas come with Ski Areas and are always gray',
-        preview: 'https://trailprint3d.com/images/howto/SkiSlopeColorByDifficulty.webp'
-    });
-    var checklist = document.createElement('div');
-    checklist.className = 'card-checklist';
-    checklist.appendChild(checkbox);
-    checklist.appendChild(tp3dBuildExtrasSingleExtruderField());
-    return checklist;
-}
-
-// Extras card's own "Single Extruder Lines" (props.el_xSingleExtruder), like
-// the trail's Single Extruder Mode: its LINES (ski slopes, lifts, runways,
-// city walls, custom lines) become separate pieces seated in a cutout, also
-// on a Paint or Multi Extruder map; its areas keep the Element Mode. Shown on
-// and locked in Single Extruder Mode, where every element already is one
-// (panels.py does the same).
-function tp3dExtrasLinesSingleExtruder() {
-    return !!ADVANCED_SETTINGS_STATE.elXSingleExtruder && tp3dCompositeIsActive('extras');
-}
-function tp3dBuildExtrasSingleExtruderField() {
-    var wrap = tp3dBuildCheckboxField({
-        key: 'elXSingleExtruder',
-        label: 'Single Extruder Lines',
-        title: 'Print the lines (ski slopes, ski lifts, cross-country trails, runways, city walls, custom lines) as separate pieces inserted into their cutout in the map -- also in Paint and Multi Extruder Mode. Saves filament slots when they bring many colors (e.g. ski slopes by difficulty). Areas keep the Element Print Mode',
-        preview: 'https://trailprint3d.com/images/howto/SkiSlopeSEM.webp',
-        previewCaption: 'The lines (here ski slopes and lifts) as separate pieces that sit in a cutout in the map.'
-    });
-    var input = wrap.querySelector('input');
-    var label = input.closest('label') || wrap;
-    input.addEventListener('change', function() {
-        tp3dRefreshSingleExtruderFields(); // the Roads card's Cut Tolerance applies to them
-    });
-    MAP_TAB_ROWS.push({ field: { apply: function() {
-        var forced = SETTINGS_STATE.elementMode === 'SINGLECOLORMODE_REMESH';
-        input.disabled = forced;
-        input.checked = forced || !!ADVANCED_SETTINGS_STATE.elXSingleExtruder;
-        label.classList.toggle('locked', forced);
-        label.title = forced ? 'Single Extruder Mode is on for every element' : '';
-    } }, row: wrap });
-    return wrap;
-}
 
 function tp3dSendAdvancedUpdate(key, value) {
     fetch('http://127.0.0.1:' + PORT + '/update_advanced_setting', {
@@ -994,244 +826,13 @@ function tp3dRoundForDisplay(value, decimals) {
     return parseFloat(value.toFixed(decimals != null ? decimals : 4));
 }
 
-// *contextLabel* (optional) is appended to the guide title, so a field that
-// repeats on several cards (e.g. Area Threshold) says which card it's for.
-function tp3dBuildNumberField(field, contextLabel) {
-    var wrap = document.createElement('div');
-    wrap.className = 'card-field';
-    var guideCaption = field.previewCaption || field.title || null;
-    // If a guide (image or text-only) covers this field, suppress the native
-    // tooltip so it doesn't pop up over the same information.
-    wrap.title = (field.preview || guideCaption) ? '' : (field.title || '');
-    var label = document.createElement('label');
-    label.textContent = field.label;
-    var input = document.createElement('input');
-    input.type = 'number';
-    input.id = 'advanced-' + field.key;
-    label.htmlFor = input.id;
-    if (field.step != null) input.step = field.step;
-    if (field.min != null) input.min = field.min;
-    if (field.max != null) input.max = field.max;
-    input.value = tp3dRoundForDisplay(ADVANCED_SETTINGS_STATE[field.key], field.decimals);
-    input.addEventListener('change', function() {
-        tp3dSendAdvancedUpdate(field.key, parseFloat(input.value));
-    });
-    wrap.appendChild(tp3dWithPreview(label, field.preview, guideCaption,
-        contextLabel ? field.label + ' \u00b7 ' + contextLabel : field.label, wrap));
-    wrap.appendChild(input);
-    if (field.singleExtruderOnly) {
-        wrap.setAttribute('data-single-extruder-only', '');
-        tp3dApplySingleExtruderLock(wrap);
-    }
-    return wrap;
-}
-
-// Fields flagged singleExtruderOnly (e.g. the Roads cut tolerance, which
-// panels.py hides in Paint mode) are greyed out rather than hidden while
-// elementMode is PAINT (Single and Multi Extruder both cut roads in) --
-// unless the Extras' Single Extruder Lines are cut in with it.
-function tp3dApplySingleExtruderLock(wrap) {
-    var locked = SETTINGS_STATE.elementMode === 'PAINT' && !tp3dExtrasLinesSingleExtruder();
-    wrap.classList.toggle('locked', locked);
-    wrap.querySelector('input').disabled = locked;
-}
-function tp3dRefreshSingleExtruderFields() {
-    document.querySelectorAll('[data-single-extruder-only]').forEach(tp3dApplySingleExtruderLock);
-}
-
-// *compositeKey*, when given, marks this checkbox as one of a composite
-// category's own sub-flags (see TP3D_COMPOSITE_FLAGS in element_status.js)
-// -- while that category is off, the checkbox shows its remembered value
-// (ADVANCED_SETTINGS_STATE._compositeRemembered, from
-// utils.build_composite_remembered_state) instead of the live False, and
-// is locked (disabled) rather than editable. A field not present in that
-// category's remembered map is never locked, same as a plain checkbox.
-function tp3dBuildCheckboxField(field, compositeKey) {
-    var label = document.createElement('label');
-    var guideCaption = field.previewCaption || field.title || null;
-    label.title = (field.preview || guideCaption) ? '' : (field.title || '');
-    var input = document.createElement('input');
-    input.type = 'checkbox';
-    input.setAttribute('data-advanced-checkbox', field.key);
-    var remembered = compositeKey ? ((ADVANCED_SETTINGS_STATE._compositeRemembered || {})[compositeKey] || {}) : {};
-    var extrasOff = compositeKey === 'extras' && !tp3dCompositeIsActive('extras');
-    var locked = compositeKey && !extrasOff && !tp3dCompositeIsActive(compositeKey) && remembered.hasOwnProperty(field.key);
-    input.checked = extrasOff ? false : locked ? !!remembered[field.key] : !!ADVANCED_SETTINGS_STATE[field.key];
-    input.disabled = locked;
-    if (locked) label.classList.add('locked');
-    input.addEventListener('change', function() {
-        // Keep the page's copy current too -- the chip flyouts and the
-        // tutorials read sub-flags from it.
-        var switchOn = compositeKey === 'extras' && input.checked && !tp3dCompositeIsActive('extras');
-        if (switchOn) tp3dUntickExtras(field.key);
-        ADVANCED_SETTINGS_STATE[field.key] = input.checked;
-        tp3dSendAdvancedUpdate(field.key, input.checked);
-        if (switchOn) tp3dToggleElement('extras');
-        if (field.key === 'elXCustomActive' && tp3dRenderCustomOsmHint) tp3dRenderCustomOsmHint();
-    });
-    label.appendChild(input);
-    label.appendChild(document.createTextNode(field.label));
-    return tp3dWithPreview(label, field.preview, guideCaption, field.label);
-}
-
-function tp3dBuildSimpleElementCard(key) {
-    var meta = ELEMENT_CARD_LABELS[key] || { label: key };
-    var card = document.createElement('div');
-    card.className = 'element-card';
-
-    var icon = document.createElement('button');
-    icon.type = 'button';
-    icon.setAttribute('aria-label', meta.label);
-    icon.className = 'card-icon';
-    icon.setAttribute('data-element-toggle', key);
-    icon.innerHTML = ELEMENT_ICONS[key] || '';
-    icon.title = meta.label + ' (click to toggle)';
-    icon.addEventListener('click', function() { tp3dToggleElement(key); });
-    card.appendChild(icon);
-
-    var label = document.createElement('div');
-    label.className = 'card-label';
-    label.textContent = meta.label;
-    card.appendChild(tp3dWithPreview(label, meta.preview, meta.previewCaption, meta.label, card));
-
-    // SIMPLE_ELEMENT_FIELDS is OSM-only.
-    if (!tp3dIsWorldCover()) {
-        (SIMPLE_ELEMENT_FIELDS[key] || []).forEach(function(field) {
-            card.appendChild(tp3dBuildNumberField(field, meta.label));
-        });
-    } else if (key === 'water') {
-        // Flatten Water Surface / Insert work on WorldCover water too
-        // (utils/terrain.py) -- the same fields as OSM's Water card.
-        card.appendChild(tp3dBuildWaterFlattenFields());
-    }
-
-    tp3dRepaintElementToggle(key);
-    return card;
-}
-
-function tp3dBuildCompositeElementCard(key) {
-    var def = COMPOSITE_ELEMENTS[key];
-    var meta = ELEMENT_CARD_LABELS[key] || { label: key };
-    var card = document.createElement('div');
-    card.className = 'element-card composite';
-
-    var head = document.createElement('div');
-    head.className = 'card-head';
-    var icon = document.createElement('button');
-    icon.type = 'button';
-    icon.setAttribute('aria-label', meta.label);
-    icon.className = 'card-icon';
-    icon.setAttribute('data-element-toggle', key);
-    icon.innerHTML = ELEMENT_ICONS[key] || '';
-    icon.title = meta.label + ' (click to toggle all)';
-    icon.addEventListener('click', function() { tp3dToggleElement(key); });
-    var label = document.createElement('div');
-    label.className = 'card-label';
-    label.textContent = meta.label;
-    head.appendChild(icon);
-    head.appendChild(tp3dWithPreview(label, meta.preview, meta.previewCaption, meta.label, head));
-    card.appendChild(head);
-
-    var checklist = document.createElement('div');
-    checklist.className = 'card-checklist';
-    def.checkboxes.forEach(function(field) { checklist.appendChild(tp3dBuildCheckboxField(field, key)); });
-    card.appendChild(checklist);
-
-    def.numberFields.forEach(function(field) { card.appendChild(tp3dBuildNumberField(field, meta.label)); });
-    if (def.extraFields) card.appendChild(def.extraFields());
-
-    tp3dRepaintElementToggle(key);
-    return card;
-}
-
-// Water card's Flatten Water Surface checkbox + Insert (mm) field --
-// Insert works with or without flattening (unflattened water keeps
-// following the terrain, just sunk).
-function tp3dBuildWaterFlattenFields() {
-    var wrap = document.createElement('div');
-    var flatten = tp3dBuildCheckboxField({
-        key: 'colWFlattenTop',
-        label: 'Flatten Water Surface',
-        title: "Flatten each water body's surface to its own median height instead of following every terrain bump",
-        preview: 'https://trailprint3d.com/images/howto/FlatttenWater.webp',
-        previewCaption: 'Flatten out the sometimes uneven water surface that comes from the data source.'
-    });
-    var insert = tp3dBuildNumberField({
-        key: 'colWInsert',
-        label: 'Insert (mm)',
-        step: 0.1,
-        min: 0,
-        title: 'Sink the water this many mm lower in Z',
-        preview: 'https://trailprint3d.com/images/howto/WaterInsert.webp',
-        previewCaption: 'Insert the water deeper into the part for a unique look.'
-    });
-    var insertInput = insert.querySelector('input');
-    // Mirrors panels.py's INFO label: generation caps Insert to Extra Map
-    // Height - tp3dWaterInsertMargin() (terrain.effective_water_insert).
-    var note = document.createElement('div');
-    note.className = 'card-field warning-text';
-    function refresh() {
-        var minT = parseFloat(MAP_TAB_CONTROL_VALUES.minThickness != null
-            ? MAP_TAB_CONTROL_VALUES.minThickness : SETTINGS_STATE.minThickness);
-        var cap = Math.max(0, minT - tp3dWaterInsertMargin());
-        var over = !isNaN(cap) && parseFloat(insertInput.value) > cap;
-        note.textContent = over
-            ? 'ⓘ Deeper than Extra Map Height allows — capped to ' + tp3dRoundForDisplay(cap, 2) + ' mm'
-            : '';
-        note.style.display = over ? '' : 'none';
-    }
-    var checkbox = flatten.querySelector('input[type="checkbox"]');
-    checkbox.addEventListener('change', function() {
-        ADVANCED_SETTINGS_STATE.colWFlattenTop = checkbox.checked;
-        refresh();
-    });
-    tp3dWaterInsertNoteRefresh = refresh;
-    var checklist = document.createElement('div');
-    checklist.className = 'card-checklist';
-    checklist.appendChild(flatten);
-    wrap.appendChild(checklist);
-    wrap.appendChild(insert);
-    wrap.appendChild(note);
-    refresh();
-    return wrap;
-}
 // terrain.water_insert_margin: more with Single Extruder elements or trail.
 function tp3dWaterInsertMargin() {
     return tp3dTrailIsSingleExtruder() ? 1 : 0.5;
 }
 
-// Roads card's "Paint Roads" (props.tex_include_roads) -- the Map tab's
-// "Paint Trail" counterpart, greyed out via MAP_TAB_ROWS whenever there's
-// no texture to paint into. Unlike Paint Trail it stays available with a
-// Single Extruder trail -- painted roads don't conflict with the trail cutout.
-function tp3dBuildRoadsPaintField() {
-    var field = {
-        key: 'texIncludeRoads',
-        label: 'Paint Roads',
-        title: 'Paint the roads into the texture (terrain under roads coloured black)',
-        preview: 'https://trailprint3d.com/images/howto/PaintRoads.webp',
-        previewCaption: 'Paint the roads onto the map instead of creating a separate object.',
-        enabledWhen: tp3dTextureOn,
-        lockedTitle: tp3dTextureOnLockedTitle
-    };
-    // With a preview this is a .preview-wrap around the <label> -- lock the
-    // label itself so the checklist's `label.locked` styling still applies.
-    var checkbox = tp3dBuildCheckboxField(field);
-    var label = checkbox.tagName === 'LABEL' ? checkbox : checkbox.querySelector('label');
-    MAP_TAB_ROWS.push({ field: field, row: label });
-    var checklist = document.createElement('div');
-    checklist.className = 'card-checklist';
-    checklist.appendChild(tp3dBuildCheckboxField({
-        key: 'elSFlush',
-        label: 'Flush with Terrain',
-        title: 'The roads are level with the ground instead of standing on it. They sit in a matching cutout in the map, as deep as Height says (at least 0.2 mm). Contour Lines, Snow and Color by Height are not available on such maps.'
-    }));
-    checklist.appendChild(checkbox);
-    checklist.appendChild(tp3dBuild3mfDisabledNote());
-    return checklist;
-}
 // The Elements tab gets rebuilt in place (tp3dRebuildElementsTab), so one
-// document listener calls whichever Water card is current instead of each
+// document listener calls whichever Water settings are current instead of each
 // build adding its own. Any field change counts -- Insert here, or Extra Map
 // Height on the Map tab.
 var tp3dWaterInsertNoteRefresh = null;
@@ -1631,11 +1232,6 @@ function tp3dBuildOtherTab() {
     var sceneSection = tp3dBuildSection('Scene', 'settings-grid-2');
     sceneSection.grid.appendChild(tp3dBuildFieldRow(REMOVE_PREVIOUS_MODELS_FIELD));
     wrap.appendChild(sceneSection.card);
-
-    var advancedSection = tp3dBuildSection('Advanced Element Settings', 'settings-grid-2');
-    advancedSection.grid.appendChild(tp3dBuildFieldRow(COASTLINE_SIMPLIFY_FIELD));
-    advancedSection.grid.appendChild(tp3dBuildFieldRow(ROAD_MIN_WIDTH_FIELD));
-    wrap.appendChild(advancedSection.card);
 
     var resetSection = tp3dBuildSection('Reset', 'settings-grid-2');
     resetSection.grid.appendChild(tp3dBuildResetSettingsRow());
@@ -2256,72 +1852,28 @@ function tp3dBuildClearCacheRow() {
     return row;
 }
 
-// Two-button OSM / ESA WorldCover switch at the top of the Elements tab --
-// only built when ELEMENT_SOURCE is defined (see element_status.js); every
-// picker page now carries that token, so this shows up in all of them. The
-// actual switch (POST /update_setting, poll, re-sync + repaint) lives in
-// element_status.js's tp3dSwitchElementSource, shared with the compact pill
-// toggle in the element-status row itself -- this just builds the buttons
-// and wires them to it. Returns the button pair's wrapping block.
-function tp3dBuildElementSourceSwitch() {
-    // Titled by its section card (tp3dBuildElementsTab).
-    var block = document.createElement('div');
-    block.className = 'element-source-block';
-
-    var wrap = document.createElement('div');
-    wrap.className = 'element-source-switch';
-    ELEMENT_SOURCE_OPTIONS.forEach(function(opt) {
-        // The "?" sits inside the button's right edge -- as a sibling laid
-        // over it, since a button can't contain another button.
-        var option = document.createElement('span');
-        option.className = 'element-source-option';
-        var btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'shape-btn' + (ELEMENT_SOURCE === opt.source ? ' active' : '');
-        btn.setAttribute('data-tp3d-source-btn', '');
-        btn.textContent = opt.label;
-        btn.addEventListener('click', function() { tp3dSwitchElementSource(opt.source); });
-        option.appendChild(btn);
-        option.appendChild(tp3dMakePreviewButton(null, opt.caption, opt.label, option));
-        wrap.appendChild(option);
-    });
-    block.appendChild(wrap);
-    return block;
-}
-// Short text-only previews behind each source's "?".
+// The two element sources and what the guide says about them (elements_tab.js).
+// Switching is element_status.js's tp3dSwitchElementSource.
 var ELEMENT_SOURCE_OPTIONS = [
     // Overpass fetches every feature in the map's bbox -- the Area Threshold
     // filters only apply after the download (utils/terrain.py). WorldCover is
     // one image per 3x3 degree tile, capped at satellite._MAX_PX overall.
     { source: 'OSM', label: 'OpenStreetMap', caption: [
-        'OpenStreetMap',
         '• Accurate data for water, forests and 3D elements like roads and buildings.',
         '• Takes longer for large regions, since it downloads every feature inside your map — even ones too small to be visible.',
         '• Ideal for smaller maps.'
     ] },
     { source: 'WORLDCOVER', label: 'ESA WorldCover', caption: [
-        'ESA WorldCover',
         '• Land cover from satellite images. No 3D elements.',
         '• Outlines may look rougher.',
         '• Very fast, even for very large maps.'
     ] }
 ];
 
-// Paint / Single Extruder / Multi Extruder switch -- mirrors panels.py's
-// "Multi-Color Mode" row in the "5. Map Elements" sidebar section, for both
-// element sources (ESA WorldCover's land cover is vectorized into polygons
-// for the extruder modes). Posts straight to /update_setting's
-// 'elementMode' key (now part of _SETTINGS_ROW_FIELDS, same whitelist
-// elementSource itself uses) -- no poll-and-resync needed here the way the
-// source switch needs one: unlike elementSource, changing elementMode
-// doesn't change which fields/cards the rest of this tab shows -- it only
-// greys singleExtruderOnly fields in or out (tp3dRefreshSingleExtruderFields).
-// Visual example behind the row's "?" button (also highlighted by the
-// "Colorize your Map" tutorial, assets/map_tutorials.js).
+// Paint / Single Extruder / Multi Extruder -- panels.py's "Multi-Color Mode",
+// for both element sources. Shown by elements_tab.js.
 var ELEMENT_MODE_PICTURES = { PAINT: 'mode/paint', SINGLECOLORMODE_REMESH: 'mode/single', MULTI_EXTRUDER: 'mode/multi' };
-var ELEMENT_MODE_PREVIEW = 'https://trailprint3d.com/images/howto/PaintVsSingleExtruder.webp';
-// [elementMode, button label, preview image, guide caption] -- each option
-// gets its own "?" (same pill look as TRAIL_APPEARANCE_OPTIONS).
+// [elementMode, button label, preview image, guide caption].
 var ELEMENT_MODE_OPTIONS = [
     ['PAINT', 'Paint', 'https://trailprint3d.com/images/howto/paint.webp',
      'The elements are painted onto the map surface. The map is printed as one piece, colored by your multi-color printer.'],
@@ -2330,146 +1882,6 @@ var ELEMENT_MODE_OPTIONS = [
     ['MULTI_EXTRUDER', 'Multi Extruder', 'https://trailprint3d.com/images/howto/multiExtruder.webp',
      'Each element becomes a thin shell whose bottom follows the terrain, seated in a matching recess in the map. Printed together with the map on a multi-color printer. Useful to prevent color bleeding when slicing.']
 ];
-function tp3dBuildElementModeSwitch() {
-    var row = document.createElement('div');
-    row.className = 'adv-field-row element-mode-row';
-    // Full width, so Element Tolerance and Element Thickness share the next
-    // line half and half.
-    row.style.gridColumn = '1 / -1';
-
-    var label = document.createElement('label');
-    label.textContent = 'Element Print Mode';
-    row.appendChild(tp3dWithPreview(label, ELEMENT_MODE_PREVIEW, null, 'Element Print Mode', row));
-
-    var wrap = document.createElement('div');
-    wrap.className = 'element-mode-switch';
-    ELEMENT_MODE_OPTIONS.forEach(function(opt) {
-        // Option span wraps the button and its "?" (siblings, since a button
-        // can't contain another button); hovering it shows that option's guide.
-        var option = document.createElement('span');
-        option.className = 'element-mode-option';
-        var btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'element-mode-btn' + (SETTINGS_STATE.elementMode === opt[0] ? ' active' : '');
-        btn.append(tp3dPicture(ELEMENT_MODE_PICTURES[opt[0]]), opt[1]);
-        option.appendChild(btn);
-        option.appendChild(tp3dMakePreviewButton(opt[2], opt[3], opt[1], option));
-        btn.addEventListener('click', function() {
-            if (SETTINGS_STATE.elementMode === opt[0]) return;
-            SETTINGS_STATE.elementMode = opt[0];
-            wrap.querySelectorAll('.element-mode-btn').forEach(function(b) { b.classList.toggle('active', b === btn); });
-            tp3dRefreshSingleExtruderFields();
-            tp3dRefreshMapTabVisibility(); // texture fields depend on elementMode
-            tp3dSendMapField({ key: 'elementMode', endpoint: 'update_setting' }, opt[0]);
-        });
-        wrap.appendChild(option);
-    });
-    row.appendChild(wrap);
-    return row;
-}
-
-
-// On/off toggle plus strength slider for OSM element smoothing
-// (props.col_osmSmoothing, panels.py's "Element Smoothing" -- a 0-1 FACTOR
-// slider that utils/terrain.py turns into int(value * 20) Taubin smoothing
-// rounds). The toggle sits left of a range+number pair (same
-// .range-with-number look as tp3dBuildRangeField) that's shown only while ON:
-// the slider snaps to 0.1 steps for quick picks, the number box takes any
-// exact value. Min is 0.05 because anything lower rounds down to 0 rounds,
-// i.e. silently off. OFF writes exactly 0; turning it back ON restores the
-// last strength used this session (TP3D_OSM_SMOOTHING_ON the first time).
-// Shown for both sources: ESA WorldCover's land cover is vectorized into
-// polygons that go through the same smoothing, in every element mode.
-var TP3D_OSM_SMOOTHING_ON = 0.5;
-var TP3D_OSM_SMOOTHING_MIN = 0.05;
-function tp3dBuildOsmSmoothingToggle() {
-    var row = document.createElement('div');
-    row.className = 'adv-field-row element-mode-row';
-    row.title = 'Rounds element polygon edges, making them easier to print';
-
-    var label = document.createElement('label');
-    label.textContent = 'Element Smoothing';
-    row.appendChild(tp3dWithPreview(label, 'https://trailprint3d.com/images/howto/ElementSmoothing.webp',
-        'Smooth the outline of the elements so they are easier to print.', 'Element Smoothing', row));
-
-    var current = ADVANCED_SETTINGS_STATE.colOsmSmoothing || 0;
-    var isOn = current > 0;
-    var lastOnValue = isOn ? tp3dRoundForDisplay(current, 2) : TP3D_OSM_SMOOTHING_ON;
-
-    var controls = document.createElement('div');
-    controls.className = 'adv-field-controls';
-
-    var btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'element-mode-btn' + (isOn ? ' active' : '');
-    btn.textContent = isOn ? 'On' : 'Off';
-
-    // Hidden via style.display, not the `hidden` attribute --
-    // .range-with-number's own `display: flex` would override that.
-    var strengthWrap = document.createElement('div');
-    strengthWrap.className = 'range-with-number';
-    strengthWrap.title = 'Smoothing strength (0-1) -- higher rounds edges more but loses detail';
-    strengthWrap.style.display = isOn ? '' : 'none';
-    // Explicit width: inside the content-sized .adv-field-controls, the
-    // class's own flex:1 + min-width:0 would otherwise let the range collapse.
-    strengthWrap.classList.add('smoothing-strength');
-
-    var range = document.createElement('input');
-    range.type = 'range';
-    range.min = 0.1;
-    range.max = 1;
-    range.step = 0.1;
-    range.value = lastOnValue;
-
-    var number = document.createElement('input');
-    number.type = 'number';
-    number.min = TP3D_OSM_SMOOTHING_MIN;
-    number.max = 1;
-    number.step = 0.01;
-    number.value = lastOnValue;
-
-    function commit(value) {
-        value = parseFloat(Math.min(Math.max(value, TP3D_OSM_SMOOTHING_MIN), 1).toFixed(2));
-        number.value = value;
-        range.value = value;
-        lastOnValue = value;
-        ADVANCED_SETTINGS_STATE.colOsmSmoothing = value;
-        tp3dSendAdvancedUpdate('colOsmSmoothing', value);
-    }
-
-    // Live-mirror into the number box while dragging, but only send once on
-    // release rather than on every intermediate step.
-    range.addEventListener('input', function() {
-        number.value = parseFloat(parseFloat(range.value).toFixed(2));
-    });
-    range.addEventListener('change', function() { commit(parseFloat(range.value)); });
-    number.addEventListener('change', function() {
-        var value = parseFloat(number.value);
-        if (isNaN(value)) {
-            number.value = lastOnValue;
-            return;
-        }
-        commit(value);
-    });
-
-    btn.addEventListener('click', function() {
-        isOn = !isOn;
-        var value = isOn ? lastOnValue : 0.0;
-        ADVANCED_SETTINGS_STATE.colOsmSmoothing = value;
-        btn.classList.toggle('active', isOn);
-        btn.textContent = isOn ? 'On' : 'Off';
-        strengthWrap.style.display = isOn ? '' : 'none';
-        tp3dSendAdvancedUpdate('colOsmSmoothing', value);
-    });
-
-    strengthWrap.appendChild(range);
-    strengthWrap.appendChild(number);
-    controls.appendChild(btn);
-    controls.appendChild(strengthWrap);
-    row.appendChild(controls);
-    return row;
-}
-
 // ── Custom OSM elements (Extras → Custom) ────────────────────────────────
 // Up to 5 user-defined elements per scene (props.TP3D_CustomOsmItem), kept
 // in ADVANCED_SETTINGS_STATE._customOsm = {count, slots: [...]} and edited
@@ -2506,258 +1918,6 @@ function tp3dCheckOsmTags(tags, geometry) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ tags: tags, geometry: geometry })
     }).then(function(r) { return r.json(); });
-}
-
-function tp3dBuildCustomOsmCard() {
-    var card = document.createElement('div');
-    card.className = 'element-card composite custom-osm-card';
-
-    var head = document.createElement('div');
-    head.className = 'card-head';
-    var label = document.createElement('div');
-    label.className = 'card-label';
-    label.textContent = 'Custom Elements';
-    head.appendChild(label);
-    card.appendChild(head);
-
-    var hint = document.createElement('div');
-    hint.className = 'card-field custom-osm-hint';
-    card.appendChild(hint);
-
-    var list = document.createElement('div');
-    list.className = 'custom-osm-list';
-    card.appendChild(list);
-
-    var add = document.createElement('button');
-    add.type = 'button';
-    add.className = 'custom-osm-add';
-    add.textContent = '+ Add custom element';
-    add.addEventListener('click', function() {
-        var st = tp3dCustomOsmState();
-        if (st.count >= TP3D_CUSTOM_OSM_MAX) return;
-        var color = st.slots[st.count].color;
-        st.slots[st.count] = Object.assign({}, TP3D_CUSTOM_OSM_DEFAULT, { color: color });
-        st.count += 1;
-        tp3dSendCustomOsm({ action: 'add' });
-        render();
-        var areas = list.querySelectorAll('textarea');
-        if (areas.length) areas[areas.length - 1].focus();
-    });
-    card.appendChild(add);
-
-    function setField(index, field, value) {
-        tp3dCustomOsmState().slots[index][field] = value;
-        tp3dSendCustomOsm({ action: 'set', index: index, field: field, value: value });
-    }
-
-    function buildSlot(slot, index) {
-        var wrap = document.createElement('div');
-        wrap.className = 'custom-osm-slot' + (slot.enabled ? '' : ' disabled');
-
-        var top = document.createElement('div');
-        top.className = 'custom-osm-top';
-
-        var enabled = document.createElement('input');
-        enabled.type = 'checkbox';
-        enabled.checked = !!slot.enabled;
-        enabled.title = 'Include this custom element';
-        enabled.addEventListener('change', function() {
-            setField(index, 'enabled', enabled.checked);
-            wrap.classList.toggle('disabled', !enabled.checked);
-        });
-
-        var color = document.createElement('input');
-        color.type = 'color';
-        color.value = (slot.color || '#808080').toLowerCase();
-        color.title = 'Color of this element';
-        color.addEventListener('change', function() { setField(index, 'color', color.value.toUpperCase()); });
-
-        var name = document.createElement('input');
-        name.type = 'text';
-        name.className = 'custom-osm-name';
-        name.placeholder = 'Custom ' + (index + 1);
-        name.value = slot.name || '';
-        name.maxLength = 64;
-        name.addEventListener('change', function() { setField(index, 'name', name.value); });
-
-        var geometry = document.createElement('select');
-        geometry.title = 'Line: ways built like roads, strips of a fixed printed width standing on the map. Area: closed ways and multipolygons as areas, thin open ways (lifts, fences) as such lines';
-        [['AREA', 'Area'], ['LINE', 'Line']].forEach(function(opt) {
-            var o = document.createElement('option');
-            o.value = opt[0];
-            o.textContent = opt[1];
-            geometry.appendChild(o);
-        });
-        geometry.value = slot.geometry === 'LINE' ? 'LINE' : 'AREA';
-
-        var remove = document.createElement('button');
-        remove.type = 'button';
-        remove.className = 'custom-osm-remove';
-        remove.textContent = '✕';
-        remove.title = 'Remove this custom element';
-        remove.addEventListener('click', function() {
-            var st = tp3dCustomOsmState();
-            var removed = st.slots.splice(index, 1)[0];
-            st.slots.push(Object.assign({}, TP3D_CUSTOM_OSM_DEFAULT, { color: removed.color }));
-            st.count -= 1;
-            tp3dSendCustomOsm({ action: 'remove', index: index });
-            render();
-        });
-
-        top.appendChild(enabled);
-        top.appendChild(color);
-        top.appendChild(name);
-        top.appendChild(geometry);
-        top.appendChild(remove);
-        wrap.appendChild(top);
-
-        var tags = document.createElement('textarea');
-        tags.rows = 2;
-        tags.spellcheck = false;
-        tags.placeholder = TP3D_CUSTOM_OSM_PLACEHOLDER;
-        tags.value = slot.tags || '';
-        tags.title = 'One rule per line, a feature matches if any line matches. "," = AND. key, key=value, key=a|b, key!=value';
-        wrap.appendChild(tags);
-
-        var msg = document.createElement('div');
-        msg.className = 'card-field custom-osm-msg';
-        wrap.appendChild(msg);
-        function showMessage(error, warning) {
-            msg.textContent = error || warning || '';
-            msg.classList.toggle('error-text', !!error);
-            msg.classList.toggle('warning-text', !error && !!warning);
-            msg.style.display = msg.textContent ? '' : 'none';
-        }
-        showMessage(slot.error, slot.warning);
-
-        var timer = null;
-        function checkAndSend() {
-            clearTimeout(timer);
-            timer = setTimeout(function() {
-                setField(index, 'tags', tags.value);
-                tp3dCheckOsmTags(tags.value, geometry.value).then(function(res) {
-                    slot.error = res.error;
-                    slot.warning = res.warning;
-                    showMessage(res.error, res.warning);
-                }).catch(function() {});
-            }, 400);
-        }
-        tags.addEventListener('input', checkAndSend);
-
-        // Printed width for both types: an Area slot's open ways become
-        // lines too.
-        var numberHost = document.createElement('div');
-        wrap.appendChild(numberHost);
-        function addNumber(label, key, step, min, max) {
-            var field = document.createElement('label');
-            field.className = 'card-field';
-            field.textContent = label;
-            var input = document.createElement('input');
-            input.type = 'number';
-            input.step = step;
-            input.min = min;
-            if (max) input.max = max;
-            input.value = slot[key];
-            input.addEventListener('change', function() {
-                var v = parseFloat(input.value);
-                if (isNaN(v)) return;
-                setField(index, key, v);
-            });
-            field.appendChild(input);
-            numberHost.appendChild(field);
-        }
-        function buildNumber() {
-            numberHost.innerHTML = '';
-            var isLine = geometry.value === 'LINE';
-            addNumber(isLine ? 'Width (mm)' : 'Line Width (mm)', 'width', '0.1', '0.1', '10');
-        }
-        buildNumber();
-        geometry.addEventListener('change', function() {
-            setField(index, 'geometry', geometry.value);
-            buildNumber();
-        });
-        return wrap;
-    }
-
-    function render() {
-        var st = tp3dCustomOsmState();
-        list.innerHTML = '';
-        st.slots.slice(0, st.count).forEach(function(slot, i) { list.appendChild(buildSlot(slot, i)); });
-        add.disabled = st.count >= TP3D_CUSTOM_OSM_MAX;
-        add.textContent = st.count >= TP3D_CUSTOM_OSM_MAX ? 'All ' + TP3D_CUSTOM_OSM_MAX + ' slots in use' : '+ Add custom element';
-        var on = !!ADVANCED_SETTINGS_STATE.elXCustomActive;
-        hint.textContent = st.count
-            ? (on ? '' : 'ⓘ Tick "Custom" in the Extras card to include these')
-            : 'Fetch any OSM data by its tags, as a line or an area, in its own color.';
-        hint.style.display = hint.textContent ? '' : 'none';
-    }
-    render();
-    tp3dRenderCustomOsmHint = render;
-    return card;
-}
-// Re-run by the Extras card's "Custom" checkbox so the hint above follows it.
-var tp3dRenderCustomOsmHint = null;
-
-function tp3dBuildElementsTab() {
-    var wrap = document.createElement('div');
-    wrap.className = 'settings-sections';
-
-    // Top card: the source switch, then Element Smoothing (both sources:
-    // ESA WorldCover's extruder-mode polygons are smoothed the same way),
-    // plus the Smallest area all elements share.
-    var sourceSection = tp3dBuildSection('Element Source', 'settings-grid-2');
-    if (typeof ELEMENT_SOURCE !== 'undefined') {
-        sourceSection.grid.appendChild(tp3dBuildElementSourceSwitch());
-    }
-    sourceSection.grid.appendChild(tp3dBuildFieldRow(MIN_AREA_FIELD));
-    if (tp3dIsWorldCover()) sourceSection.grid.appendChild(tp3dBuildFieldRow(WORLDCOVER_MIN_ISLAND_FIELD));
-    sourceSection.grid.appendChild(tp3dBuildOsmSmoothingToggle());
-    sourceSection.grid.appendChild(tp3dBuildFieldRow(REAL_TREES_FIELD));
-    wrap.appendChild(sourceSection.card);
-
-    // The Paint/Single/Multi Extruder switch on its own line, then the
-    // Element Tolerance and Element Thickness it gates side by side --
-    // above the element cards, since it decides how all of them print.
-    var modeSection = tp3dBuildSection('Print Mode', 'settings-grid-2');
-    if (typeof ELEMENT_SOURCE !== 'undefined') modeSection.grid.appendChild(tp3dBuildElementModeSwitch());
-    modeSection.grid.appendChild(tp3dBuildFieldRow(ELEMENT_TOLERANCE_FIELD));
-    modeSection.grid.appendChild(tp3dBuildFieldRow(ELEMENT_SHELL_THICKNESS_FIELD));
-    if (typeof TP3D_IS_MAP_GENERATOR !== 'undefined') modeSection.grid.appendChild(tp3dBuildFieldRow(KEEP_EDGE_FIELD));
-    if (modeSection.grid.children.length) wrap.appendChild(modeSection.card);
-
-    var cardsSection = tp3dBuildSection('Elements', 'elements-grid');
-    wrap.appendChild(cardsSection.card);
-
-    // ESA WorldCover has none of OSM's Water/Roads composites: a row of
-    // plain toggle cards, like panels.py's "5. Map Elements".
-    if (tp3dIsWorldCover()) {
-        var landcoverRow = document.createElement('div');
-        landcoverRow.className = 'elements-row';
-        LANDCOVER_ELEMENT_ORDER.forEach(function(key) { landcoverRow.appendChild(tp3dBuildSimpleElementCard(key)); });
-        cardsSection.grid.appendChild(landcoverRow);
-    } else {
-        var simpleRow = document.createElement('div');
-        simpleRow.className = 'elements-row';
-        SIMPLE_ELEMENT_ORDER.forEach(function(key) { simpleRow.appendChild(tp3dBuildSimpleElementCard(key)); });
-        cardsSection.grid.appendChild(simpleRow);
-
-        var compositeRow = document.createElement('div');
-        compositeRow.className = 'elements-row';
-        COMPOSITE_ELEMENT_ORDER.forEach(function(key) { compositeRow.appendChild(tp3dBuildCompositeElementCard(key)); });
-        compositeRow.appendChild(tp3dBuildSimpleElementCard('buildings'));
-        cardsSection.grid.appendChild(compositeRow);
-
-        // Extras on a row of its own -- a third composite would crowd the one above.
-        var extrasRow = document.createElement('div');
-        extrasRow.className = 'elements-row';
-        extrasRow.appendChild(tp3dBuildCompositeElementCard('extras'));
-        extrasRow.appendChild(tp3dBuildCustomOsmCard());
-        cardsSection.grid.appendChild(extrasRow);
-    }
-
-    tp3dRefreshMapTabVisibility();
-
-    return wrap;
 }
 
 // Relocates the puzzle-cut field-rows (Tab Size, Jitter, Seed, Corner Radius, Tolerance;
@@ -2985,6 +2145,7 @@ function tp3dRelocateFields(sourceId, grid) {
             tabBtns[tab.id].tabIndex = tab.id === id ? 0 : -1;
             panels[tab.id].classList.toggle('active', tab.id === id);
         });
+        tp3dElShowGuide();
     }
     // Global hook so each page's own restoreState() can put the popup back
     // on whichever tab was last open, once it fetches the saved state.
@@ -3028,7 +2189,7 @@ function tp3dRelocateFields(sourceId, grid) {
     });
     activateTab('elements');
 
-    // Global hook for the OSM/ESA WorldCover switch (tp3dBuildElementSourceSwitch)
+    // Global hook for the OSM/ESA WorldCover switch (elements_tab.js)
     // to rebuild just this tab's contents in place after ELEMENT_SOURCE
     // changes, instead of reloading the whole page (which used to close
     // this modal right after the switch was clicked from inside it).
