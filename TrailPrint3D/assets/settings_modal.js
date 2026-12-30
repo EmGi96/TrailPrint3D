@@ -1669,7 +1669,7 @@ function tp3dResetPageSettingFields() {
         if (btn && !btn.classList.contains('active')) btn.click();
     });
     ['resolutionSlider', 'objSizeInput', 'hexSizeInput', 'hexGridInput', 'lengthInput', 'widthInput',
-     'rowsInput', 'colsInput'].forEach(function(id) {
+     'rowsInput', 'colsInput', 'gridXInput', 'gridYInput'].forEach(function(id) {
         var el = document.getElementById(id);
         if (!el || el.value === el.defaultValue) return;
         el.value = el.defaultValue;

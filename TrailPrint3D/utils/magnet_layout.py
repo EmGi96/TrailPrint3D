@@ -54,9 +54,10 @@ def preferred_angles(shape, count, rotation_deg=0.0):
     return [math.radians(start + 360.0 * k / count) for k in range(count)]
 
 
-def dovetail_footprints(obj_size, shape, rotation_deg=0.0):
+def dovetail_footprints(obj_size, shape, rotation_deg=0.0, reaches=None):
     """Discs covering the cutouts TP3D_OT_dovetail makes, in the same frame
-    (relative to the object's origin). Mirrors that operator's own sizing."""
+    (relative to the object's origin). Mirrors that operator's own sizing.
+    *reaches*: operators.dovetail_reaches."""
     size = 15
     if obj_size <= 50:
         size = 5
@@ -74,6 +75,8 @@ def dovetail_footprints(obj_size, shape, rotation_deg=0.0):
     discs = []
     for i in range(steps):
         a = math.radians(start + i * 360.0 / steps)
+        if reaches is not None:
+            radius = reaches[i] - size / 2
         # 1.05: the operator scales the triangles' top faces up by that much.
         discs.append(Point(math.cos(a) * radius, math.sin(a) * radius).buffer(size * 1.05, quad_segs=8))
     return unary_union(discs)

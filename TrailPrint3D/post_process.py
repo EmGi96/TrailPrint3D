@@ -3857,7 +3857,7 @@ class PostProcessSession:
         return {"trees": result, "stride": 10, "pineHeight": _PINE_HEIGHT, "roundHeight": _ROUND_HEIGHT}
 
     def _preview_magnets(self, context, params, disabled=()):
-        from .operators import TP3D_OT_magnet_holes
+        from .operators import TP3D_OT_magnet_holes, dovetail_reaches
         from .utils.magnet_layout import dovetail_footprints, magnet_layout
         from .utils.outline import get_bottom_outline, rotation_of
 
@@ -3878,7 +3878,7 @@ class PostProcessSession:
                 rotation = rotation_of(base, tp3d.shapeRotation)
                 blocked = None
                 if base.get("Dovetail") and "objSize" in base:
-                    blocked = dovetail_footprints(base["objSize"], shape, rotation)
+                    blocked = dovetail_footprints(base["objSize"], shape, rotation, dovetail_reaches(base))
                 centers = magnet_layout(outline, count, diameter, margin, blocked=blocked,
                                         shape=shape, rotation_deg=rotation)
                 mw = base.matrix_world

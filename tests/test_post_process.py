@@ -763,6 +763,37 @@ def test_bottom_mark_long_name_stays_on_the_map():
     session.dispose()
 
 
+def test_dovetails_reach_every_edge_of_a_rectangle():
+    """On a 100 x 40 map the cuts for the long sides sit at the long sides,
+    not 50 mm from the center."""
+    from TrailPrint3D.operators import dovetail_cutout, dovetail_reaches
+    from TrailPrint3D.utils.magnet_layout import dovetail_footprints
+    from TrailPrint3D.utils.primitives import create_rectangle
+
+    _clear_scene()
+    m = create_rectangle(100.0, 40.0, 3)
+    m["Shape"] = "SQUARE"
+    m["objSize"] = 100.0
+    m["shapeRotation"] = 0
+    m["map_polygon_wkt"] = "POLYGON ((-50 -20, 50 -20, 50 20, -50 20, -50 -20))"
+    m.location = (30.0, 10.0, 0.0)
+    bpy.context.view_layer.update()
+    assert [round(r, 3) for r in dovetail_reaches(m)] == [50, 20, 50, 20]
+    mesh = bmesh.new()
+    mesh.from_mesh(m.data)
+    top = bmesh.ops.extrude_face_region(mesh, geom=mesh.faces[:])
+    bmesh.ops.translate(mesh, vec=(0, 0, 8), verts=[v for v in top["geom"] if isinstance(v, bmesh.types.BMVert)])
+    bmesh.ops.recalc_face_normals(mesh, faces=mesh.faces[:])
+    mesh.to_mesh(m.data)
+    mesh.free()
+    bpy.context.view_layer.update()
+    assert dovetail_cutout(m, sides={1}, obj_size=50)
+    cut = [v.co for v in m.data.vertices if 2.5 < v.co.z < 3.1]
+    assert cut and min(c.y for c in cut) > 10, sorted(round(c.y, 1) for c in cut)[:4]
+    area = dovetail_footprints(50, "SQUARE", 0.0, [50, 20, 50, 20])
+    assert area.bounds[3] < 25
+
+
 def test_dovetails_small_map_gets_no_connectors():
     """Maps of 75 mm or less get smaller dovetails, which no connector in
     connectors.blend fits: the cut still happens, with a warning."""

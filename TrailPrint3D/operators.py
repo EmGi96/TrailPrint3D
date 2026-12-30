@@ -617,7 +617,7 @@ class TP3D_OT_magnet_holes(bpy.types.Operator):
         rotation = rotation_of(obj, tp3d.shapeRotation)
         blocked = None
         if obj.get("Dovetail") and not is_piece and "objSize" in obj:
-            blocked = dovetail_footprints(obj["objSize"], shape, rotation)
+            blocked = dovetail_footprints(obj["objSize"], shape, rotation, dovetail_reaches(obj))
 
         radius = tp3d.magnetDiameter / 2
         centers = magnet_layout(
@@ -929,6 +929,30 @@ def dovetail_side_angles(zobj):
     return [shape_rotation + math.radians(30) + i * math.radians(60) for i in range(6)]
 
 
+def dovetail_reaches(zobj):
+    """Distance (mm) from a SQUARE object's center to each of its four edges,
+    in dovetail_side_angles' order -- they differ on a rectangle. None for
+    other shapes, whose size alone tells, and without an outline."""
+    import shapely
+
+    from .utils.outline import get_bottom_outline
+
+    if zobj.get("Shape") != "SQUARE":
+        return None
+    outline = get_bottom_outline(zobj)
+    if outline is None or outline.is_empty:
+        return None
+    center = zobj.matrix_world.translation
+    corners = [
+        zobj.matrix_world @ Vector((x, y, 0.0)) - center
+        for x, y in shapely.get_coordinates(outline)
+    ]
+    return [
+        max(c.x * math.cos(a) + c.y * math.sin(a) for c in corners)
+        for a in dovetail_side_angles(zobj)
+    ]
+
+
 def dovetail_cutout(zobj, sides=None, obj_size=None):
     """Boolean-cut dovetail recesses into the bottom edges of *zobj*.
 
@@ -993,10 +1017,13 @@ def dovetail_cutout(zobj, sides=None, obj_size=None):
         # square -- every edge, flat or diagonal, sits at the same apothem
         # as a square of the same obj_size.
         radius = obj_size / 2 - dovetailSize / 2
+    reaches = dovetail_reaches(zobj)
 
     for i, angle in enumerate(dovetail_side_angles(zobj)):
         if sides is not None and i not in sides:
             continue
+        if reaches is not None:
+            radius = reaches[i] - dovetailSize / 2
         offset_x = math.cos(angle) * radius
         offset_y = math.sin(angle) * radius
         pos = zobj.location + Vector(
