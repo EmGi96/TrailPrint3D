@@ -44,6 +44,8 @@ function renderPage(index, port) {
     for (const [token, file] of Object.entries(assets)) {
         tokens[token] = fs.readFileSync(path.join(addon, 'assets', file), 'utf8');
     }
+    // Same as picker_server.py: the satellite background before map_init.js.
+    tokens.MAP_INIT_JS = fs.readFileSync(path.join(addon, 'assets', 'mapterhorn_layer.js'), 'utf8') + '\n' + tokens.MAP_INIT_JS;
     // Same as picker_server.py: the drawn area's helpers around rect_editor.js.
     tokens.RECT_EDITOR_JS = ['area_dimensions.js', 'area_snapping.js', 'area_rotation.js', 'rect_editor.js', 'trail_lines.js']
         .map(file => fs.readFileSync(path.join(addon, 'assets', file), 'utf8')).join('\n');

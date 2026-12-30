@@ -107,8 +107,7 @@ TrailPrint3D downloads data from the following services. Please credit them when
 | --- | --- | --- |
 | [OpenStreetMap](https://www.openstreetmap.org/copyright) tiles | "OpenStreetMap" background | © OpenStreetMap contributors |
 | [OpenTopoMap](https://opentopomap.org) | "Topographic" background | Map data © OpenStreetMap contributors, SRTM · Style © OpenTopoMap, [CC BY-SA](https://creativecommons.org/licenses/by-sa/3.0/) |
-| [Esri World Imagery](https://www.arcgis.com/home/item.html?id=10df2279f9684e4a9f6a7f08febac2a9) | "Satellite" background | Tiles © Esri — Source: Esri, Maxar, Earthstar Geographics, and the GIS User Community |
-| [Esri World Topo Map](https://www.arcgis.com/home/item.html?id=30e5fe3149c34df1ba922e6f5bbf808f) | "Esri Topo" background | Tiles © Esri — Esri and the GIS User Community |
+| [Mapterhorn](https://mapterhorn.com/) | "Satellite" background | [© Mapterhorn](https://mapterhorn.com/attribution), contains modified Copernicus Sentinel data |
 | [Nominatim](https://nominatim.org/) | Location search | © OpenStreetMap contributors, [usage policy](https://operations.osmfoundation.org/policies/nominatim/) |
 
 ### Libraries & Assets
