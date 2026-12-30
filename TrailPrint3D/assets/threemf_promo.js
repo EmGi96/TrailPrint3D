@@ -131,7 +131,7 @@
         btn.addEventListener('click', function () { showDialog(); });
         // Before the export folder slot, not between it and Send --
         // export_folder.js shows one or the other in the same spot.
-        var anchor = document.getElementById('exportFolderSlot') || sendBtn;
+        var anchor = sendBtn.closest('.tp3d-send-bar') || document.getElementById('exportFolderSlot') || sendBtn;
         anchor.parentNode.insertBefore(btn, anchor);
     }
 

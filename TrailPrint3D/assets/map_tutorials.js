@@ -1007,9 +1007,9 @@ function tp3dDemPathRow() {
     var cell = document.querySelector('#settingsModal .dem-path-cell');
     return cell ? cell.closest('.adv-field-row') : null;
 }
-function tp3dShowOtherTab() { if (window.tp3dActivateSettingsTab) window.tp3dActivateSettingsTab('other'); }
-function tp3dOtherTabActive() {
-    var tab = document.getElementById('settings-tab-other');
+function tp3dShowElevationTab() { if (window.tp3dActivateSettingsTab) window.tp3dActivateSettingsTab('map'); }
+function tp3dElevationTabActive() {
+    var tab = document.getElementById('settings-tab-map');
     return !!tab && tab.classList.contains('active');
 }
 
@@ -1086,7 +1086,7 @@ function tp3dEndLocalDemTutorial() {
     if (!pending) return;
     if (tp3dApiBackToMapterhorn()) {
         tp3dAlert('The tutorial is over, so the Elevation source was set back to Mapterhorn. ' +
-                  'To use your GeoTIFF file again, open Settings → Other and set Elevation source to ' +
+                  'To use your GeoTIFF file again, open Settings → Elevation and set Elevation source to ' +
                   'Local DEM File. Your file stays selected there.', 'Elevation source reset');
     }
 }
@@ -1139,13 +1139,13 @@ function tp3dMapTutorialLocalDem() {
             skipIf: tp3dSettingsOpen
         },
         {
-            target: function() { return document.getElementById('settings-tab-other'); },
+            target: function() { return document.getElementById('settings-tab-map'); },
             placement: 'bottom',
-            title: 'The Other tab',
-            text: 'The elevation source is set on the <b>Other</b> tab. Click it.',
-            waitFor: tp3dTutorial.waitUntil(tp3dOtherTabActive),
-            waitText: 'Click Other',
-            skipIf: tp3dOtherTabActive
+            title: 'The Elevation tab',
+            text: 'The elevation source is set on the <b>Elevation</b> tab. Click it.',
+            waitFor: tp3dTutorial.waitUntil(tp3dElevationTabActive),
+            waitText: 'Click Elevation',
+            skipIf: tp3dElevationTabActive
         },
         {
             target: tp3dApiRow,
@@ -1153,7 +1153,7 @@ function tp3dMapTutorialLocalDem() {
             title: 'Select Local DEM File',
             text: '<b>Elevation source</b> picks where the terrain heights come from. ' +
                   'Set it to <b>Local DEM File</b>.',
-            onEnter: tp3dShowOtherTab,
+            onEnter: tp3dShowElevationTab,
             waitFor: tp3dTutorial.waitUntil(tp3dIsLocalDem),
             waitText: 'Select Local DEM File',
             skipIf: tp3dIsLocalDem
@@ -1167,7 +1167,7 @@ function tp3dMapTutorialLocalDem() {
                   'Supported are WGS84 lat/lon, UTM, and Swiss LV95 files.<br><br>' +
                   'No file at hand? Try our sample between Lake Como and Lake Lugano. ' +
                   'It has low resolution to keep the sample file size small.',
-            onEnter: tp3dShowOtherTab,
+            onEnter: tp3dShowElevationTab,
             buttons: [{ label: 'Use sample GeoTIFF', onClick: tp3dUseSampleDem }],
             waitFor: tp3dTutorial.waitUntil(tp3dHasDemCoverage),
             waitText: 'Pick a GeoTIFF file'
@@ -1177,7 +1177,7 @@ function tp3dMapTutorialLocalDem() {
             placement: 'bottom',
             title: 'Format check',
             text: 'Below the path you see whether the file can be used. <b>Supported format</b> means it is ready.',
-            onEnter: tp3dShowOtherTab
+            onEnter: tp3dShowElevationTab
         },
         {
             target: tp3dInSettings('.tp3d-modal-close-btn'),
@@ -1214,7 +1214,7 @@ function tp3dMapTutorialLocalDem() {
             text: 'Click <b>Generate</b>. The terrain now comes from your file.<br><br>' +
                   'When the tutorial is over, the <b>Elevation source</b> is set back to <b>Mapterhorn</b> ' +
                   '(after this map is built). To use your file again, set it to <b>Local DEM File</b> in ' +
-                  'Settings → Other; your file stays selected.',
+                  'Settings → Elevation; your file stays selected.',
             waitFor: tp3dTutorial.waitForClick('#send'),
             waitText: 'Click Generate',
             skippable: true

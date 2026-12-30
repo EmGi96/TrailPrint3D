@@ -164,7 +164,6 @@ __COMMON_CSS__
         .ch-link:hover { text-decoration: underline; }
         /* Color palette row + its edit panel (above the tool cards). */
         .palette-row { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-secondary); margin-bottom: 6px; }
-        .palette-row select { flex: 1; min-width: 0; }
         .palette-edit-btn { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 26px; padding: 0;
             background: var(--surface-raised); color: var(--text-primary); border: 1px solid var(--border); border-radius: 4px; cursor: pointer; }
         .palette-edit-btn[aria-expanded="true"] { border-color: var(--accent); color: var(--accent); }
@@ -214,6 +213,42 @@ __COMMON_CSS__
         .seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; }
         .seg .element-mode-btn { font-size: 11px; padding: 5px 4px; }
         .seg-narrow { width: 150px; }
+        /* A choice of pictures: its name above it (Trees' Shape, Pin's Style). */
+        .pic-field { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--text-secondary); }
+        .pl-type.seg-pics { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        /* Always in reach, also where the settings are longer than the panel. */
+        .tool-panel .tool-body > .apply-btn { position: sticky; bottom: 10px; z-index: 1; box-shadow: 0 12px 0 #17181a; }
+        /* What the tool adds to the map, beside its introduction. */
+        .tool-top { display: flex; align-items: center; gap: 10px; }
+        .tool-top img { width: 112px; height: auto; flex: none; }
+        .tool-top > :nth-child(2) { flex: 1; min-width: 0; }
+        .tool-top img:only-child { width: 150px; margin: 0 auto; }
+        /* The tool list as a grid of pictures ("Show tools as"). */
+        .tool-view { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--text-secondary); scroll-margin-bottom: 110px; }
+        .tool-view .seg { flex: 1; }
+        .tool-tile { display: none; }
+        #tools.tool-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        .tool-tiles .tool.tool-sub { margin-left: 0; }
+        .tool-tiles .tool-head { position: relative; height: 100%; flex-direction: column; justify-content: flex-start; gap: 3px; padding: 5px 5px 7px; font-size: 12px; line-height: 1.25; text-align: center; }
+        .tool-tiles .tool-tile { display: block; width: 100%; height: auto; aspect-ratio: 256 / 200; object-fit: contain; pointer-events: none; }
+        .tool-tiles .tool-tile ~ svg { display: none; }
+        .tool-tiles .tool-head > svg { width: 100%; height: auto; aspect-ratio: 256 / 200; padding: 18%; }
+        .tool-tiles .tool-head .tool-title { flex: none; }
+        /* On the picture's corners, on a solid ground so they stay readable. */
+        .tool-tiles .tool-badge { position: absolute; top: 5px; right: 5px; }
+        .tool-tiles .tool-badge.done { background: #26382c; }
+        .tool-tiles .tool-badge.locked { background: #3b3425; }
+        .palette-open-btn { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 3px 8px 3px 4px; text-align: left;
+            background: var(--surface-raised); color: var(--text-primary); border: 1px solid var(--border); border-radius: 6px; cursor: pointer; font: inherit; }
+        .palette-open-btn canvas { width: 48px; height: auto; flex: none; }
+        .palette-open-btn span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .palette-open-btn svg { flex: none; transition: transform 0.15s; }
+        .palette-open-btn[aria-expanded="true"] svg { transform: rotate(180deg); }
+        .palette-gallery { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 8px; }
+        .palette-gallery[hidden] { display: none; }
+        .palette-gallery canvas { display: block; width: 100%; height: auto; pointer-events: none; }
+        .palette-gallery .element-mode-btn { min-width: 0; }
+        .palette-gallery .element-mode-btn span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .pos-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
         .pos-field { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; color: var(--text-secondary); }
         .pos-field span { font-weight: 600; width: 10px; flex-shrink: 0; }
@@ -486,13 +521,19 @@ __COMMON_CSS__
              the palette editor in the floating panel over the 3D view, like
              a tool: edit colors, save, rename and delete palettes. -->
         <div class="palette-row">
-            <label for="paletteSelect">Colors</label>
-            <select id="paletteSelect" title="Recolor the map with a palette"></select>
+            <span id="paletteLabel">Colors</span>
+            <select id="paletteSelect" hidden></select>
+            <button type="button" class="palette-open-btn" id="paletteOpen" aria-expanded="false" aria-controls="paletteGallery"
+                    aria-labelledby="paletteLabel paletteNowName" title="Recolor the map with a palette">
+                <canvas id="paletteNow" width="256" height="200" aria-hidden="true"></canvas><span id="paletteNowName"></span>
+                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5"/></svg>
+            </button>
             <button type="button" class="palette-edit-btn" id="paletteEdit" aria-expanded="false" aria-controls="toolPanel"
                     title="Edit the colors, or save, rename and delete palettes">
                 <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M13.5 3.5l3 3L7 16H4v-3z"/><path d="M11.5 5.5l3 3"/></svg>
             </button>
         </div>
+        <div class="palette-gallery seg-pics" id="paletteGallery" role="group" aria-label="Color palettes" hidden></div>
         <div class="palette-panel" id="palettePanel" hidden>
             <div class="palette-groups" id="paletteSwatches"></div>
             <div class="palette-save">
@@ -552,10 +593,10 @@ __COMMON_CSS__
 
                     <!-- Only on uncolored maps: an already colored one can only be painted. -->
                     <div class="ch-heading" id="ch_modeHeading"><span>Print as</span></div>
-                    <div class="seg" id="ch_mode">
-                        <button type="button" class="element-mode-btn active" data-mode="paint" title="Recolors the faces above the threshold">Paint</button>
-                        <button type="button" class="element-mode-btn" data-mode="SEM" title="Builds the colored part as its own piece with a tolerance gap (Single Extruder)">Single Extr.</button>
-                        <button type="button" class="element-mode-btn" data-mode="MEM" title="Builds the colored part as a thin shell seated in a recess (Multi Extruder)">Multi Extr.</button>
+                    <div class="seg seg-pics" id="ch_mode">
+                        <button type="button" class="element-mode-btn active" data-mode="paint" title="Recolors the faces above the threshold"><img data-picture="mode/paint" alt="" width="256" height="200">Paint</button>
+                        <button type="button" class="element-mode-btn" data-mode="SEM" title="Builds the colored part as its own piece with a tolerance gap (Single Extruder)"><img data-picture="mode/single" alt="" width="256" height="200">Single Extr.</button>
+                        <button type="button" class="element-mode-btn" data-mode="MEM" title="Builds the colored part as a thin shell seated in a recess (Multi Extruder)"><img data-picture="mode/multi" alt="" width="256" height="200">Multi Extr.</button>
                     </div>
                     <div class="sub-fields" id="ch_sem_fields" hidden>
                         <div class="field-row"><label for="ch_tolerance">Tolerance (mm)</label><input type="number" id="ch_tolerance" min="0" max="2" step="0.05" value="0.2"></div>
@@ -597,11 +638,11 @@ __COMMON_CSS__
                     <span class="tool-title">Trees</span><span class="tool-badge" id="badge_trees"></span>
                 </button>
                 <div class="tool-body">
-                    <div class="field-row"><span>Shape</span>
-                        <div class="seg" id="tr_shape">
-                            <button type="button" class="element-mode-btn" data-shape="pine" title="Conifers: firs with three tiers">Pine</button>
-                            <button type="button" class="element-mode-btn" data-shape="round" title="Broadleaf trees: rounded crowns">Round</button>
-                            <button type="button" class="element-mode-btn active" data-shape="mixed" title="Half pine, half round">Mixed</button>
+                    <div class="pic-field"><span id="tr_shapeLabel">Shape</span>
+                        <div class="seg seg-pics" id="tr_shape" role="group" aria-labelledby="tr_shapeLabel">
+                            <button type="button" class="element-mode-btn" data-shape="pine" title="Conifers: firs with three tiers"><img data-picture="tree/pine" alt="" width="256" height="256">Pine</button>
+                            <button type="button" class="element-mode-btn" data-shape="round" title="Broadleaf trees: rounded crowns"><img data-picture="tree/round" alt="" width="256" height="256">Round</button>
+                            <button type="button" class="element-mode-btn active" data-shape="mixed" title="Half pine, half round"><img data-picture="tree/mixed" alt="" width="256" height="256">Mixed</button>
                         </div>
                     </div>
                     <div class="slider-row">
@@ -792,10 +833,10 @@ __COMMON_CSS__
                     <span class="tool-title">Pin</span><span class="tool-badge" id="badge_pin"></span>
                 </button>
                 <div class="tool-body">
-                    <div class="field-row"><span>Style</span>
-                        <div class="seg seg-narrow" id="pn_style">
-                            <button type="button" class="element-mode-btn active" data-style="cone" title="The sidebar's cone pin">Pin</button>
-                            <button type="button" class="element-mode-btn" data-style="flag" title="A pole with a triangular flag on top — turn it with Rotation">Flag</button>
+                    <div class="pic-field"><span id="pn_styleLabel">Style</span>
+                        <div class="seg seg-pics" id="pn_style" role="group" aria-labelledby="pn_styleLabel">
+                            <button type="button" class="element-mode-btn active" data-style="cone" title="The sidebar's cone pin"><img data-picture="shape/pin" alt="" width="256" height="200">Pin</button>
+                            <button type="button" class="element-mode-btn" data-style="flag" title="A pole with a triangular flag on top — turn it with Rotation"><img data-picture="shape/flag" alt="" width="256" height="200">Flag</button>
                         </div>
                     </div>
                     <label class="field-row clickable-label" title="Also cut a matching socket into the map and its elements, so the printed pin can be pushed in afterwards"><span>Cut a socket for the pin</span><input type="checkbox" id="pn_cutout"></label>
@@ -840,6 +881,14 @@ __COMMON_CSS__
                     </span>
                 </div>
             </section>
+        </div>
+
+        <div class="tool-view" id="toolView" role="group" aria-label="Show the tools as">
+            <span>Show tools as</span>
+            <div class="seg">
+                <button type="button" class="element-mode-btn" data-view="pictures">Pictures</button>
+                <button type="button" class="element-mode-btn" data-view="list">List</button>
+            </div>
         </div>
 
         <div id="footer">
@@ -1011,10 +1060,10 @@ __COMMON_CSS__
         </div>
         <div class="pl-type-wrap stack">
             <div class="field-row"><span>Type</span></div>
-            <div class="seg pl-type">
+            <div class="seg seg-pics pl-type" role="group" aria-label="Type">
                 <button type="button" class="element-mode-btn active" data-op="paint" title="Paints the shape onto the surface in its own color">Paint</button>
-                <button type="button" class="element-mode-btn" data-op="singleColorMode_remesh" title="Single Extruder Mode: the shape becomes its own part, sitting in a recess with a small gap around it (the Elements tolerance from the settings) -- print it separately in another color and press it in">SEM</button>
-                <button type="button" class="element-mode-btn" data-op="multiExtruder" title="Multi Extruder Mode: the shape becomes its own part, sitting in a recess that fits it exactly (no gap) -- print it together with the model on a multi-color printer">MEM</button>
+                <button type="button" class="element-mode-btn" data-op="singleColorMode_remesh" title="Single Extruder Mode: the shape becomes its own part, sitting in a recess with a small gap around it (the Elements tolerance from the settings) -- print it separately in another color and press it in">Single Extr.</button>
+                <button type="button" class="element-mode-btn" data-op="multiExtruder" title="Multi Extruder Mode: the shape becomes its own part, sitting in a recess that fits it exactly (no gap) -- print it together with the model on a multi-color printer">Multi Extr.</button>
                 <button type="button" class="element-mode-btn" data-op="negative" title="Cuts the shape into the surface">Cut in</button>
             </div>
             <div class="field-row pl-color-row"><label>Color</label><input type="color" class="pl-color" value="#ffffff"></div>
@@ -1086,8 +1135,19 @@ __COMMON_CSS__
         const container = $('viewport');
         const renderer = new THREE.WebGLRenderer({ antialias: true });
         renderer.setPixelRatio(window.devicePixelRatio);
-        renderer.toneMapping = THREE.ACESFilmicToneMapping;
-        renderer.toneMappingExposure = 0.95;
+        // Only compresses highlights (like Khronos PBR Neutral, without its dark
+        // offset): ACES shifted the palette's colors.
+        THREE.ShaderChunk.tonemapping_pars_fragment = THREE.ShaderChunk.tonemapping_pars_fragment.replace(
+            'vec3 CustomToneMapping( vec3 color ) { return color; }',
+            'vec3 CustomToneMapping( vec3 color ) {'
+            + ' color *= toneMappingExposure;'
+            + ' float peak = max(color.r, max(color.g, color.b));'
+            + ' if (peak < 0.8) return color;'
+            + ' float newPeak = 1.0 - 0.04 / (peak - 0.6);'
+            + ' color *= newPeak / peak;'
+            + ' return mix(color, vec3(newPeak), 1.0 - 1.0 / (0.15 * (peak - newPeak) + 1.0)); }');
+        renderer.toneMapping = THREE.CustomToneMapping;
+        renderer.toneMappingExposure = 1.0;
         renderer.shadowMap.enabled = true;
         // Plain PCF, not PCFSoft: the soft filter smears the shadow of a
         // 1-2 mm building into nothing.
@@ -1103,7 +1163,7 @@ __COMMON_CSS__
         // and the relief reads; fitSun() aims it and sizes its shadow box to
         // the model.
         const SUN_DIRECTION = new THREE.Vector3(-1, 0.7, -0.25).normalize();
-        const keyLight = new THREE.DirectionalLight(0xfff4e6, 3.4);
+        const keyLight = new THREE.DirectionalLight('#ffe6c4', 3.4);
         keyLight.position.copy(SUN_DIRECTION);
         keyLight.castShadow = true;
         keyLight.shadow.mapSize.set(4096, 4096);
@@ -1114,13 +1174,14 @@ __COMMON_CSS__
         const underLight = new THREE.DirectionalLight(0xffffff, 1.1);
         underLight.position.set(1, -2, -1);
         scene.add(underLight);
-        scene.add(new THREE.HemisphereLight('#c8ccd2', '#3b3b3b', 0.4));
+        scene.add(new THREE.HemisphereLight('#bcd0f2', '#5a5048', 0.9));
         // Fill from the camera, kept soft so it doesn't wash the shadows out.
-        const headLight = new THREE.DirectionalLight(0xffffff, 0.4);
+        const headLight = new THREE.DirectionalLight(0xffffff, 0.15);
         scene.add(headLight);
         scene.add(headLight.target);
 
         const camera = new THREE.PerspectiveCamera(35, 1, 1, 10000);
+        __PREVIEW_LIGHTING_JS__
         // While a placing tool is open (Text, SVG, 2D Heightmap, Pin) the 3D
         // view is orthographic, so a position on screen is the same position
         // on the map wherever it is in the view, also near the edges. The
@@ -1357,63 +1418,98 @@ __COMMON_CSS__
             tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
             return { tex: tex, aspect: w / canvas.height };
         }
+        // The width of a single map, and the other side of a square or
+        // rectangle, both along the map's own edges when it was generated
+        // rotated. dimRoot is centered on the map and turned with it: x runs
+        // along the width, -z to the back.
         function updateDimension() {
             clearDimension();
             updateDimToggle(false);   // shown again once the dimension is built below
             if (!info.maps || info.maps.length !== 1) return;
-            const scale = info.maps[0].groundMmPerMeter;
-            const mapBox = new THREE.Box3();
-            modelRoot.traverse(function(o) {
-                if (o.isMesh && o.userData && o.userData.role === 'map') mapBox.expandByObject(o);
-            });
-            if (mapBox.isEmpty()) return;
-            const all = modelBox();
-            const width = mapBox.max.x - mapBox.min.x;   // three X = Blender X, mm
-            if (!(width > 0)) return;
-            const floorY = all.min.y + 0.02;             // just above the grid
-            const gap = Math.max(4, width * 0.06);       // map edge -> dimension line
-            const lineZ = all.min.z - gap;               // behind the whole model
-            const x0 = mapBox.min.x, x1 = mapBox.max.x;
-            const lineMat = new THREE.LineBasicMaterial({ color: DIM_COLOR });
-            const seg = function(ax, az, bx, bz) {
-                const g = new THREE.BufferGeometry().setFromPoints([
-                    new THREE.Vector3(ax, floorY, az), new THREE.Vector3(bx, floorY, bz)]);
-                dimRoot.add(new THREE.Line(g, lineMat.clone()));
+            const map = info.maps[0];
+            const scale = map.groundMmPerMeter;
+            const footprint = mapBox();
+            if (footprint.isEmpty()) return;
+            // SQUARE is every map with four right angles.
+            const sides = map.shape === 'SQUARE';
+            const step = sides ? 90 : 180;
+            const turned = map.shape === 'CIRCLE' ? 0 : Number(map.shapeRotation) || 0;
+            const angle = THREE.MathUtils.degToRad(turned - Math.round(turned / step) * step);
+            const center = footprint.getCenter(new THREE.Vector3());
+            const floorY = modelBox().min.y + 0.02;      // just above the grid
+            const cos = Math.cos(angle), sin = Math.sin(angle);
+            // Outer edges in dimRoot's directions.
+            const edges = function(onlyMap) {
+                const box = new THREE.Box3(), v = new THREE.Vector3();
+                modelRoot.traverse(function(o) {
+                    if (!o.isMesh || (onlyMap && !(o.userData && o.userData.role === 'map'))) return;
+                    const pos = o.geometry.attributes.position;
+                    if (!pos) return;
+                    o.updateWorldMatrix(true, false);
+                    for (let i = 0; i < pos.count; i++) {
+                        v.fromBufferAttribute(pos, i).applyMatrix4(o.matrixWorld).sub(center);
+                        box.expandByPoint(v.set(v.x * cos - v.z * sin, 0, v.x * sin + v.z * cos));
+                    }
+                });
+                return box;
             };
-            // Extension lines from the map's back edge, a bit past the dimension line.
+            const own = edges(true), all = edges(false);
+            const width = own.max.x - own.min.x;         // mm
+            const depth = own.max.z - own.min.z;
+            if (!(width > 0)) return;
+            dimRoot.position.set(center.x, floorY, center.z);
+            dimRoot.rotation.y = angle;
+            const gap = Math.max(4, width * 0.06);       // map edge -> dimension line
             const over = gap * 0.25;
-            seg(x0, mapBox.min.z - gap * 0.15, x0, lineZ - over);
-            seg(x1, mapBox.min.z - gap * 0.15, x1, lineZ - over);
-            // Dimension line with an arrowhead at each end.
-            seg(x0, lineZ, x1, lineZ);
-            const aLen = Math.min(width * 0.2, Math.max(2, width * 0.025));
-            const aHalf = aLen * 0.35;
-            const arrowMat = new THREE.MeshBasicMaterial({ color: DIM_COLOR, side: THREE.DoubleSide });
-            [[x0, 1], [x1, -1]].forEach(function(a) {
-                const tip = a[0], dir = a[1];
-                const g = new THREE.BufferGeometry().setFromPoints([
-                    new THREE.Vector3(tip, floorY, lineZ),
-                    new THREE.Vector3(tip + dir * aLen, floorY, lineZ - aHalf),
-                    new THREE.Vector3(tip + dir * aLen, floorY, lineZ + aHalf)]);
-                dimRoot.add(new THREE.Mesh(g, arrowMat.clone()));
-            });
-            arrowMat.dispose();
-            lineMat.dispose();
-            // Label: lying flat, readable from the front, just behind the line.
-            let text = width.toFixed(1) + ' mm';
+            const textHeight = Math.max(3, width * 0.045);
+            const add = function(object, turn, x, z) {
+                object.rotation.y = turn;
+                object.position.set(x, 0, z);
+                dimRoot.add(object);
+            };
+            // One dimension, built as if it were the width and turned into place:
+            // *length* long, its line *reach* behind the map's edge.
+            const dimension = function(length, reach, text, turn, x, z) {
+                const half = length / 2;
+                const line = function(points) {
+                    const g = new THREE.BufferGeometry().setFromPoints(points.map(function(p) { return new THREE.Vector3(p[0], 0, p[1]); }));
+                    add(new THREE.Line(g, new THREE.LineBasicMaterial({ color: DIM_COLOR })), turn, x, z);
+                };
+                // Extension lines from the map's edge, a bit past the dimension line.
+                line([[-half, -gap * 0.15], [-half, -reach - over]]);
+                line([[half, -gap * 0.15], [half, -reach - over]]);
+                line([[-half, -reach], [half, -reach]]);
+                const aLen = Math.min(length * 0.2, Math.max(2, width * 0.025)), aHalf = aLen * 0.35;
+                [1, -1].forEach(function(dir) {
+                    const g = new THREE.BufferGeometry().setFromPoints([
+                        new THREE.Vector3(-dir * half, 0, -reach),
+                        new THREE.Vector3(-dir * (half - aLen), 0, -reach - aHalf),
+                        new THREE.Vector3(-dir * (half - aLen), 0, -reach + aHalf)]);
+                    add(new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: DIM_COLOR, side: THREE.DoubleSide })), turn, x, z);
+                });
+                // Label: lying flat, just behind the line.
+                const label = dimensionLabel(text);
+                const h = textHeight;
+                const g = new THREE.PlaneGeometry(h * label.aspect, h);
+                g.rotateX(-Math.PI / 2);
+                if (turn + angle < -Math.PI / 2 - 0.001) g.rotateY(Math.PI);   // never upside down
+                g.translate(0, 0.01, -reach - h * 0.65);
+                add(new THREE.Mesh(g, new THREE.MeshBasicMaterial({ map: label.tex, transparent: true, depthWrite: false })), turn, x, z);
+            };
+            const size = function(mm) {
+                return mm.toFixed(1) + ' mm' + (scale > 0 ? '  =  ' + formatMeters(mm / scale) : '');
+            };
+            let text = size(width);
             if (scale > 0) {
-                // Scale ratio, rounded to 10 (1:12,340).
-                const ratio = Math.round(1000 / scale / 10) * 10;
-                text += '  =  ' + formatMeters(width / scale) + '   (1:' + ratio.toLocaleString('en-US') + ')';
+                // Scale ratio, rounded to 10 like post_process._scale_text.
+                text += '   (1:' + (Math.round(1000 / scale / 10) * 10).toLocaleString('en-US') + ')';
             }
-            const label = dimensionLabel(text);
-            const h = Math.max(3, width * 0.045);
-            const plane = new THREE.Mesh(
-                new THREE.PlaneGeometry(h * label.aspect, h),
-                new THREE.MeshBasicMaterial({ map: label.tex, transparent: true, depthWrite: false }));
-            plane.rotation.x = -Math.PI / 2;
-            plane.position.set((x0 + x1) / 2, floorY + 0.01, lineZ - h * 0.65);
-            dimRoot.add(plane);
+            // Behind and to the right of the whole model, backplate included: the
+            // default view comes from the right, where the map hides nothing.
+            dimension(width, own.min.z - all.min.z + gap, text, 0, (own.min.x + own.max.x) / 2, own.min.z);
+            if (sides && depth > 0) {
+                dimension(depth, all.max.x - own.max.x + gap, size(depth), -Math.PI / 2, own.max.x, (own.min.z + own.max.z) / 2);
+            }
             updateDimToggle(true);
         }
 
@@ -1422,6 +1518,7 @@ __COMMON_CSS__
         function fitSun(box) {
             const center = box.getCenter(new THREE.Vector3());
             const radius = Math.max(1, box.getSize(new THREE.Vector3()).length() / 2);
+            previewAo.fit(radius);
             keyLight.target.position.copy(center);
             keyLight.position.copy(center).addScaledVector(SUN_DIRECTION, radius * 3);
             const cam = keyLight.shadow.camera;
@@ -1895,10 +1992,10 @@ __COMMON_CSS__
             modelRoot.visible = false; before.visible = true;
             renderer.setScissor(0, 0, split, h);
             renderer.setViewport(0, 0, w, h);
-            renderer.render(scene, camera);
+            previewAo.draw();
             modelRoot.visible = true; before.visible = false;
             renderer.setScissor(split, 0, w - split, h);
-            renderer.render(scene, camera);
+            previewAo.draw();
             renderer.setScissorTest(false);
             extras.forEach(function(g, i) { g.visible = shown[i]; });
         }
@@ -1917,9 +2014,12 @@ __COMMON_CSS__
             if (grid) grid.visible = !fromBelow;
             if (shadowFloor) shadowFloor.visible = !fromBelow;
             headLight.position.copy(camera.position);
+            // For looking at the underside; from above it only brightens shaded walls.
+            underLight.intensity = fromBelow ? 1.1 : 0.2;
+            previewAo.frame();
             headLight.target.position.copy(controls.target);
             if (compareOn) renderCompare();
-            else renderer.render(scene, camera);
+            else previewAo.draw();
         }
         animate();
 
@@ -2229,6 +2329,7 @@ __COMMON_CSS__
             document.body.classList.toggle('no-map', none);
             ['tools', 'exportDock'].forEach(function(id) { $(id).inert = none; });
             document.querySelector('.palette-row').inert = none;
+            $('paletteGallery').inert = none;
             $('emptyNote').textContent = hadMap ? 'The map is no longer in the scene.'
                 : 'No map loaded. Open a saved map from My Maps (top right), or generate one.';
             if (none && openTool) setOpenTool(null);
@@ -2311,14 +2412,38 @@ __COMMON_CSS__
         }
 
         // ══ Tool cards ════════════════════════════════════════════════════
+        const TYPE_PICTURES = { paint: 'paint', singleColorMode_remesh: 'single', multiExtruder: 'multi', negative: 'cut' };
         const PLACEMENT_TOOLS = { text: 'tx', svg: 'sv', heightmap: 'hm', pin: 'pn' };
         // Each card's settings, kept by reference: they move into the
         // floating #toolPanel while open and back into the card after.
         const toolBodies = new Map();
+        // The pictures of buttons written in the HTML (the server's address
+        // is only known here).
+        document.querySelectorAll('img[data-picture]').forEach(function(img) { img.src = tp3dPictureUrl(img.dataset.picture); });
+        // The picture at the top of a tool's settings: what it adds to the map.
+        // The others have picture buttons there instead (Backplate: its window).
+        const TOOL_PICTURES = ['color_height', 'contour_lines', 'snow', 'backplate_text', 'magnets', 'dovetails', 'bottom_mark', 'heightmap'];
+        // Its picture in the list. Holder has none and keeps its icon.
+        const TOOL_TILES = { backplate: 'tool/backplate', trees: 'tree/mixed', text: 'shape/text-multi', svg: 'shape/svg-multi', pin: 'shape/pin' };
+        TOOL_PICTURES.forEach(function(name) { TOOL_TILES[name] = 'tool/' + name; });
         document.querySelectorAll('.tool').forEach(function(tool) {
-            toolBodies.set(tool, tool.querySelector('.tool-body'));
+            const body = tool.querySelector('.tool-body');
+            toolBodies.set(tool, body);
             const head = tool.querySelector('.tool-head');
             head.setAttribute('aria-controls', 'toolPanel');
+            if (TOOL_TILES[tool.dataset.tool]) {
+                const tile = tp3dPicture(TOOL_TILES[tool.dataset.tool]);
+                tile.className = 'tool-tile';
+                head.prepend(tile);
+            }
+            if (TOOL_PICTURES.includes(tool.dataset.tool)) {
+                const top = document.createElement('div');
+                top.className = 'tool-top';
+                top.append(tp3dPicture('tool/' + tool.dataset.tool));
+                const intro = body.querySelector(':scope > .tool-intro, :scope > .locked-box');
+                body.prepend(top);
+                if (intro) top.append(intro);
+            }
             // Backplate: straight into its settings popup (shape_extras.js)
             // -- its card body is never shown.
             if (tool.dataset.tool === 'backplate') {
@@ -2343,6 +2468,25 @@ __COMMON_CSS__
             });
         });
         $('toolPanelClose').addEventListener('click', function() { setOpenTool(null); });
+        // The tool list as pictures or as a plain list, remembered in this browser.
+        function setToolView(view) {
+            $('tools').classList.toggle('tool-tiles', view !== 'list');
+            $('toolView').querySelectorAll('button').forEach(function(b) {
+                b.classList.toggle('active', b.dataset.view === view);
+                b.setAttribute('aria-pressed', String(b.dataset.view === view));
+            });
+        }
+        let toolView = null;
+        try { toolView = localStorage.getItem('tp3dToolView'); } catch (e) { /* storage blocked */ }
+        setToolView(toolView === 'list' ? 'list' : 'pictures');
+        $('toolView').addEventListener('click', function(e) {
+            const b = e.target.closest('button');
+            if (!b) return;
+            setToolView(b.dataset.view);
+            try { localStorage.setItem('tp3dToolView', b.dataset.view); } catch (err) { /* only for this visit */ }
+            // The list is much shorter or longer now: keep the switch in view.
+            $('toolView').scrollIntoView({ block: 'nearest' });
+        });
         document.addEventListener('keydown', function(e) {
             if (e.key === 'Escape' && openTool && $('toolPanel').contains(document.activeElement)) setOpenTool(null);
         });
@@ -3479,6 +3623,96 @@ __COMMON_CSS__
             });
             return matches.find(function(s) { return s.id === scene; }) || matches[0] || null;
         }
+        // ── Color palette gallery ────────────────────────────────
+        // Pictures of a small map in each palette's colors, in place of the
+        // dropdown. The dropdown stays, hidden: a picture sets it. The sheet
+        // (assets/pictures/palette/parts.webp): the shading of a white
+        // map, then one mask per role (rendered in Blender),
+        // so saved palettes and changed colors get a picture too.
+        const PALETTE_PARTS = ['BASE', 'WATER', 'FOREST', 'MOUNTAIN', 'FARMLAND', 'CITY', 'BUILDINGS', 'ROADS', 'TRAIL'];
+        const PALETTE_W = 256, PALETTE_H = 200;
+        const paletteSheet = new Image();
+        const paletteLayer = document.createElement('canvas');
+        paletteLayer.width = PALETTE_W;
+        paletteLayer.height = PALETTE_H;
+        function drawPalettePicture(canvas, colors) {
+            const out = canvas.getContext('2d');
+            out.clearRect(0, 0, PALETTE_W, PALETTE_H);
+            if (!paletteSheet.naturalWidth) return;
+            const c = paletteLayer.getContext('2d');
+            const part = function(row, mode) {
+                c.globalCompositeOperation = mode;
+                c.drawImage(paletteSheet, 0, row * PALETTE_H, PALETTE_W, PALETTE_H, 0, 0, PALETTE_W, PALETTE_H);
+            };
+            out.globalCompositeOperation = 'lighter';
+            PALETTE_PARTS.forEach(function(role, i) {
+                c.globalCompositeOperation = 'copy';
+                c.fillStyle = colors[role] || '#808080';
+                c.fillRect(0, 0, PALETTE_W, PALETTE_H);
+                part(0, 'multiply');
+                part(i + 1, 'destination-in');
+                out.drawImage(paletteLayer, 0, 0);
+            });
+        }
+        function palettePicture(colors) {
+            const canvas = document.createElement('canvas');
+            canvas.width = PALETTE_W;
+            canvas.height = PALETTE_H;
+            canvas.setAttribute('aria-hidden', 'true');
+            drawPalettePicture(canvas, colors);
+            return canvas;
+        }
+        function renderPaletteGallery(match) {
+            const none = !info.maps.length;
+            const open = $('paletteOpen');
+            const name = match ? match.label : none ? 'No map' : 'Custom colors';
+            $('paletteNowName').textContent = name;
+            open.disabled = none;
+            drawPalettePicture($('paletteNow'), paletteColors());
+            const host = $('paletteGallery');
+            if (none) setPaletteGallery(false);
+            if (host.hidden) return;
+            const focused = host.contains(document.activeElement) ? document.activeElement.dataset.palette : null;
+            const scroll = host.scrollTop;
+            host.innerHTML = '';
+            paletteList().forEach(function(s) {
+                const b = document.createElement('button');
+                b.type = 'button';
+                b.className = 'element-mode-btn' + (match && match.id === s.id ? ' active' : '');
+                b.dataset.palette = s.id;
+                b.title = s.label;
+                b.setAttribute('aria-pressed', match && match.id === s.id ? 'true' : 'false');
+                const label = document.createElement('span');
+                label.textContent = s.label;
+                b.append(palettePicture(s.colors), label);
+                b.addEventListener('click', function() {
+                    if (b.classList.contains('active')) return;
+                    $('paletteSelect').value = s.id;
+                    $('paletteSelect').dispatchEvent(new Event('change'));
+                });
+                host.appendChild(b);
+                if (s.id === focused) b.focus({ preventScroll: true });
+            });
+            host.scrollTop = scroll;
+        }
+        function setPaletteGallery(open) {
+            $('paletteGallery').hidden = !open;
+            $('paletteOpen').setAttribute('aria-expanded', open ? 'true' : 'false');
+        }
+        $('paletteOpen').addEventListener('click', function() {
+            setPaletteGallery($('paletteGallery').hidden);
+            renderPaletteGallery(matchingPalette());
+        });
+        $('paletteGallery').addEventListener('keydown', function(e) {
+            if (e.key !== 'Escape') return;
+            e.stopPropagation();
+            setPaletteGallery(false);
+            $('paletteOpen').focus();
+        });
+        paletteSheet.addEventListener('load', function() { renderPaletteGallery(matchingPalette()); });
+        paletteSheet.crossOrigin = 'anonymous';
+        paletteSheet.src = BASE + '/picture/palette/parts';
+
         function renderPalette() {
             const select = $('paletteSelect');
             const list = paletteList();
@@ -3503,6 +3737,7 @@ __COMMON_CSS__
             if (match && match.user && !$('paletteName').value) $('paletteName').value = match.label;
             renderPaletteSwatches();
             renderPaletteMine(match);
+            renderPaletteGallery(match);
         }
         // Every saved palette, each with Rename and Delete -- independent
         // of the map's colors. *match*: the one the map has, outlined.
@@ -4205,6 +4440,7 @@ __COMMON_CSS__
                 });
             });
             slot.querySelectorAll('.pl-type .element-mode-btn').forEach(function(b) {
+                b.prepend(tp3dPicture((key === 'tx' ? 'shape/text-' : 'shape/svg-') + TYPE_PICTURES[b.dataset.op]));
                 b.addEventListener('click', function() { pl.op = b.dataset.op; syncPlacementControls(key); updatePlacementPreview(); saveState(); });
             });
             slot.querySelector('.pl-color').addEventListener('input', function() { pl.color = this.value; updatePlacementPreview(); saveState(); });

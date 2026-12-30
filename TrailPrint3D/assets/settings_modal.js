@@ -10,8 +10,9 @@
 // none of the 3 picker pages need any of this markup in their own HTML.
 //
 // Tabs:
-//  - Map: the handful of generation-wide fields that don't belong to any
-//    one element category (Elevation Scale, Path Thickness, ...).
+//  - Elevation (id 'map'): everything about the terrain's heights -- Elevation
+//    Scale, Extra Map Height, ... and the elevation source with its cache
+//    toggle and Clear Cache (panels.py's API box).
 //  - Elements: every element category's individual sub-checkboxes and
 //    per-category thresholds, grouped as cards -- the "much more detailed"
 //    breakdown behind each #elementStatus chip's single on/off summary.
@@ -19,8 +20,7 @@
 //    toggle icon and threshold field(s); Water and Roads are wider
 //    composite cards with a checklist of sub-flags plus their own number
 //    fields, alongside the same quick toggle icon.
-//  - Other: the elevation source, its cache toggle and Clear Cache (panels.py's
-//    API box), plus rarely changed settings that fit nowhere else (texture
+//  - Other: rarely changed settings that fit nowhere else (texture
 //    resolution).
 //
 // The right-hand panel is the "Setting guide": on wide modals it's always
@@ -120,6 +120,7 @@ var SETTINGS_MODAL_TRAIL_FIELDS = [
           title: 'Round: a tube lying half in the terrain. Extruded: a strip standing on the terrain with a level top across its width',
           // Same order and identifiers as props.py's `trailStyle` EnumProperty.
           options: [['ROUND', 'Round'], ['EXTRUDED', 'Extruded']],
+          pictures: { ROUND: 'trail/round', EXTRUDED: 'trail/extruded' },
           preview: 'https://trailprint3d.com/images/howto/TrailStyle.webp',
           previewCaption: 'Round: a tube lying half in the terrain. Extruded: a strip with a flat top.',
           enabledWhen: tp3dTrailIsNormal },
@@ -275,15 +276,15 @@ function tp3dTrailIsNormal() {
 var TRAIL_APPEARANCE_OPTIONS = [
     { mode: 'NORMAL', label: 'Normal', desc: 'Print trail together with map',
       title: 'The trail is its own object',
-      preview: 'https://trailprint3d.com/images/howto/normalTrail.webp',
+      picture: 'trail/normal', preview: 'https://trailprint3d.com/images/howto/normalTrail.webp',
       caption: 'The trail is printed together with the map as its own colored object.' },
     { mode: 'SCM', label: 'Single Extruder Mode', desc: 'Print the Trail Separately',
       title: 'Enable this if you don\'t have a Multicolor printer',
-      preview: 'https://trailprint3d.com/images/howto/SingleColorTrail.webp',
+      picture: 'trail/single', preview: 'https://trailprint3d.com/images/howto/SingleColorTrail.webp',
       caption: 'Print the trail separately and put it into the cutout afterwards.' },
     { mode: 'PAINT', label: 'Paint Trail', desc: 'Painted into the map texture',
       title: 'Paint the trail into the texture (terrain under the trail coloured red)',
-      preview: 'https://trailprint3d.com/images/howto/PaintTrail.webp',
+      picture: 'trail/paint', preview: 'https://trailprint3d.com/images/howto/PaintTrail.webp',
       caption: 'Paint the trail onto the map instead of creating it as a separate object.' }
 ];
 function tp3dBuildTrailAppearanceSwitch() {
@@ -294,6 +295,21 @@ function tp3dBuildTrailAppearanceSwitch() {
     var label = document.createElement('label');
     label.textContent = 'Trail Appearance';
     row.appendChild(label);
+
+    // Why the choice is locked, with a link to the setting that locks it.
+    var forcedNote = document.createElement('p');
+    forcedNote.className = 'trail-forced-note';
+    forcedNote.append('The elements are in Single Extruder mode, so the trail is a separate piece, too. To choose another trail, change the Element Print Mode under ');
+    var forcedLink = document.createElement('button');
+    forcedLink.type = 'button';
+    forcedLink.textContent = 'Elements';
+    forcedLink.addEventListener('click', function() {
+        window.tp3dActivateSettingsTab('elements');
+        document.getElementById('settings-tab-elements').focus();
+        saveState();
+    });
+    forcedNote.append(forcedLink, '.');
+    row.appendChild(forcedNote);
 
     MAP_TAB_CONTROL_VALUES.singleColorMode = !!SETTINGS_STATE.singleColorMode;
     MAP_TAB_CONTROL_VALUES.texIncludeTrail = !SETTINGS_STATE.singleColorMode && !!SETTINGS_STATE.texIncludeTrail;
@@ -318,6 +334,7 @@ function tp3dBuildTrailAppearanceSwitch() {
         var desc = document.createElement('span');
         desc.className = 'trail-option-desc';
         desc.textContent = opt.desc || '';
+        btn.appendChild(tp3dPicture(opt.picture));
         btn.appendChild(name);
         btn.appendChild(desc);
         btn.addEventListener('click', function() { select(opt.mode); });
@@ -373,12 +390,13 @@ function tp3dBuildTrailAppearanceSwitch() {
         buttons.PAINT.title = noPaint ? tp3dTextureLockedTitle()
             : (noTexture ? 'Requires the elements in Paint mode (Elements tab)'
             : (textureOff ? TP3D_TEXTURE_OFF_TITLE : paintTitle));
+        forcedNote.hidden = !forcedScm;
         wrap.title = forcedScm ? 'Locked: the elements are in Single Extruder mode (Elements tab)' : '';
     } }, row: row });
     return row;
 }
 
-// Other tab's API section -- mirrors panels.py's _draw_api_box: the API
+// Elevation tab's API section -- mirrors panels.py's _draw_api_box: the API
 // select, then (only for the API they belong to, `hideWhenInactive`) its
 // dataset select or the Local DEM file/folder row (tp3dBuildDemPathRow).
 // Opentopodata's self-hosted URL and the OpenTopography key stay
@@ -517,6 +535,7 @@ var ELEMENT_TOLERANCE_FIELD = {
 var KEEP_EDGE_FIELD = {
     key: 'elKeepEdge', source: 'ADVANCED_SETTINGS_STATE', endpoint: 'update_advanced_setting',
     label: 'Keep outer edge', type: 'checkbox', default: true,
+    preview: tp3dPictureUrl('howto/KeepOuterEdge'),
     title: 'Leaves the outer 1 mm of the map whole: separate pieces and their cutouts end before it. Off: they reach the edge. Shared by everything in Single Extruder Mode, the trail included.',
     enabledWhen: function() { return tp3dTrailIsSingleExtruder() || !!ADVANCED_SETTINGS_STATE.elXSingleExtruder; }
 };
@@ -1509,13 +1528,54 @@ function tp3dBuildFieldRow(field) {
         if (window.tp3dOnMapFieldChanged) window.tp3dOnMapFieldChanged(field.key, value);
     });
 
+    if (field.pictures) controls.appendChild(tp3dBuildPictureSelect(field, input));
+
     row.appendChild(tp3dWithPreview(label, field.preview, guideCaption, field.label, row));
     row.appendChild(controls);
     return row;
 }
 
+// Picture buttons for a select field (`pictures`: value -> tp3dPicture name).
+// The dropdown stays in the row, hidden: the buttons set it, so saving and
+// locking work the same.
+function tp3dBuildPictureSelect(field, input) {
+    var group = document.createElement('div');
+    group.className = 'picture-select';
+    group.setAttribute('role', 'group');
+    group.setAttribute('aria-label', field.label);
+    field.options.forEach(function(opt) {
+        var choice = document.createElement('button');
+        choice.type = 'button';
+        choice.className = 'element-mode-btn';
+        choice.dataset.value = opt[0];
+        choice.append(tp3dPicture(field.pictures[opt[0]]), opt[1]);
+        choice.addEventListener('click', function() {
+            if (input.value === opt[0]) return;
+            input.value = opt[0];
+            input.dispatchEvent(new Event('change'));
+        });
+        group.appendChild(choice);
+    });
+    function showChoice() {
+        group.querySelectorAll('button').forEach(function(b) {
+            b.classList.toggle('active', b.dataset.value === input.value);
+            b.setAttribute('aria-pressed', String(b.dataset.value === input.value));
+        });
+    }
+    input.addEventListener('change', showChoice);
+    showChoice();
+    input.style.display = 'none';
+    return group;
+}
+
+// Labelled "Elevation"; the id stays 'map', saved page states have it.
 function tp3dBuildMapTab() {
-    return tp3dBuildFieldList(SETTINGS_MODAL_MAP_FIELDS);
+    var wrap = tp3dBuildFieldList(SETTINGS_MODAL_MAP_FIELDS);
+    var api = tp3dBuildSection('Elevation Data', 'settings-grid-2');
+    tp3dAppendApiSection(api.grid);
+    wrap.appendChild(api.card);
+    tp3dRefreshMapTabVisibility();
+    return wrap;
 }
 
 // One "Trail" card on the switch's 3 columns: Trail Thickness, the full-width
@@ -1559,10 +1619,6 @@ function tp3dRefreshColorStyleFromServer(data) {
 function tp3dBuildOtherTab() {
     var wrap = document.createElement('div');
     wrap.className = 'settings-sections';
-
-    var api = tp3dBuildSection('Elevation Data', 'settings-grid-2');
-    tp3dAppendApiSection(api.grid);
-    wrap.appendChild(api.card);
 
     var appearance = tp3dBuildSection('Appearance', 'settings-grid-2');
     SETTINGS_MODAL_OTHER_FIELDS.forEach(function(field) {
@@ -2145,7 +2201,7 @@ function tp3dRefreshCacheSize(el) {
 }
 
 // Asks for the size now and every 30 s while the line is on screen (the
-// popup open on the Other tab), so it follows downloads made meanwhile.
+// popup open on the Elevation tab), so it follows downloads made meanwhile.
 function tp3dWatchCacheSize(el) {
     var visible;
     function tick() {
@@ -2262,6 +2318,7 @@ var ELEMENT_SOURCE_OPTIONS = [
 // greys singleExtruderOnly fields in or out (tp3dRefreshSingleExtruderFields).
 // Visual example behind the row's "?" button (also highlighted by the
 // "Colorize your Map" tutorial, assets/map_tutorials.js).
+var ELEMENT_MODE_PICTURES = { PAINT: 'mode/paint', SINGLECOLORMODE_REMESH: 'mode/single', MULTI_EXTRUDER: 'mode/multi' };
 var ELEMENT_MODE_PREVIEW = 'https://trailprint3d.com/images/howto/PaintVsSingleExtruder.webp';
 // [elementMode, button label, preview image, guide caption] -- each option
 // gets its own "?" (same pill look as TRAIL_APPEARANCE_OPTIONS).
@@ -2294,7 +2351,7 @@ function tp3dBuildElementModeSwitch() {
         var btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'element-mode-btn' + (SETTINGS_STATE.elementMode === opt[0] ? ' active' : '');
-        btn.textContent = opt[1];
+        btn.append(tp3dPicture(ELEMENT_MODE_PICTURES[opt[0]]), opt[1]);
         option.appendChild(btn);
         option.appendChild(tp3dMakePreviewButton(opt[2], opt[3], opt[1], option));
         btn.addEventListener('click', function() {
@@ -2901,7 +2958,7 @@ function tp3dRelocateFields(sourceId, grid) {
 
     var TABS = [
         { id: 'elements', label: 'Elements', build: tp3dBuildElementsTab },
-        { id: 'map', label: 'Map', build: tp3dBuildMapTab },
+        { id: 'map', label: 'Elevation', build: tp3dBuildMapTab },
         { id: 'trail', label: 'Trail', build: tp3dBuildTrailTab }
     ];
     TABS.push({ id: 'other', label: 'Other', build: tp3dBuildOtherTab });
@@ -2997,7 +3054,7 @@ function tp3dRelocateFields(sourceId, grid) {
         // The trail settings (thickness, appearance, heights) too.
         tp3dClearTabPanel(panels.trail);
         panels.trail.appendChild(tp3dBuildTrailTab());
-        // A history entry also restores the API and texture resolution --
+        // A history entry also restores the texture resolution --
         // same refresh for the Other tab.
         tp3dClearTabPanel(panels.other);
         panels.other.appendChild(tp3dBuildOtherTab());

@@ -118,8 +118,10 @@
         <hr class="sidebar-divider">
         <div id="status" role="status" aria-live="polite">Draw a rectangle to begin.</div>
         <div id="totalSizeInfo"></div>
-        <div id="exportFolderSlot"></div>
-        <button id="send" class="btn-send" disabled>Generate</button>
+        <div class="tp3d-send-bar">
+            <div id="exportFolderSlot"></div>
+            <button id="send" class="btn-send" disabled>Generate</button>
+        </div>
     </div>
     <div id="mapColumn" role="main" tabindex="-1" aria-label="Generator workspace">
     <div id="elementStatus"></div>
@@ -354,8 +356,8 @@
             }
             listEl.style.display = 'block';
             clearBtn.style.display = 'block';
-            listEl.innerHTML = '<div class="gpx-name-clip" title="' + tp3dEscapeHtml(gpxNames[0]) + '">+ ' + tp3dEscapeHtml(gpxNames[0]) + '</div>'
-                + '<div style="color:#888; font-style:italic; margin-top:2px;">'
+            listEl.innerHTML = tp3dFileRow(gpxNames[0])
+                + '<div class="import-hint">'
                 + 'Multiple trails can be imported in the Premium version.</div>';
         }
 
@@ -394,6 +396,7 @@
                 shapeCenter: shapeCenter,
                 gpxPaths: gpxPaths,
                 gpxNames: gpxNames,
+                gpxHidden: tp3dHiddenTrails(),
                 holderEnabled: document.getElementById('holderEnabled').checked,
                 holderText: document.getElementById('holderTextInput').value,
                 holderWallWidth: document.getElementById('holderWallWidthInput').value,
@@ -505,6 +508,7 @@
                                 .catch(function() {});
                         });
                     }
+                    tp3dRestoreHiddenTrails(s.gpxHidden);
                     if (s.coords) {
                         coords = s.coords;
                         var rect = L.rectangle([[coords.south, coords.west], [coords.north, coords.east]], {
@@ -1173,15 +1177,21 @@
                     finally {
                         pending--;
                         if (pending === 0 && gpxLayer.getBounds().isValid()) {
-                            if (coords === null) {
-                                placeShapeAroundBounds(gpxLayer.getBounds(), 0.8);
-                            }
+                            tp3dFitShapeToTrail();
                             tp3dFitTrailImport();
                         }
                     }
                 };
                 reader.readAsText(file);
             });
+        });
+
+        document.getElementById('gpxList').addEventListener('click', function(e) {
+            var btn = e.target.closest('.gpx-remove-btn');
+            if (btn) { document.getElementById('clearGpx').click(); return; }
+            if (e.target.closest('.gpx-item-name') && gpxLayer.getBounds().isValid()) {
+                map.fitBounds(gpxLayer.getBounds(), { padding: [50, 50] });
+            }
         });
 
         document.getElementById('clearGpx').addEventListener('click', function() {

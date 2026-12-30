@@ -416,13 +416,14 @@ body { font-family: 'Segoe UI', system-ui, sans-serif; font-size: 0.875rem; line
 /* Element Print Mode option: the button fills the cell, its "?" sits in the
    top-right corner (same look as .trail-option > .preview-btn). */
 .settings-modal-box .element-mode-option { position: relative; display: flex; min-width: 0; }
-.settings-modal-box .element-mode-option > .element-mode-btn { flex: 1; min-width: 0; padding: 0 24px; }
-.settings-modal-box .element-mode-option > .preview-btn { position: absolute; top: 50%; right: 5px; transform: translateY(-50%);
+.settings-modal-box .element-mode-option > .element-mode-btn { flex: 1; min-width: 0; padding: 6px 4px 8px; line-height: 1.2; }
+.element-mode-option > .element-mode-btn img { display: block; width: 100%; max-width: 150px; height: auto; margin: 0 auto 4px; pointer-events: none; }
+.settings-modal-box .element-mode-option > .preview-btn { position: absolute; top: 5px; right: 5px;
     width: 16px; height: 16px; min-width: 0; min-height: 0; border-radius: 50%; padding: 0; font-size: 9px; font-weight: 600;
     background: none; border: 1px solid #5c6573; color: var(--text-muted); }
 .settings-modal-box .element-mode-option > .preview-btn:hover { border-color: var(--accent); color: var(--text-primary); background: none; }
 .element-source-block { grid-column: 1 / -1; }
-/* Other tab's API setup hint -- a sentence, not a label/control pair. */
+/* Elevation tab's API setup hint -- a sentence, not a label/control pair. */
 .api-setup-note { grid-column: 1 / -1; font-size: var(--fs-small); }
 /* A Settings popup row whose `showWhen` doesn't match (tp3dRefreshMapTabVisibility). */
 .adv-field-row.locked { color: #666; cursor: not-allowed; }
@@ -446,7 +447,7 @@ body { font-family: 'Segoe UI', system-ui, sans-serif; font-size: 0.875rem; line
     box-shadow: inset 2px 0 rgba(190, 82, 82, 0.55);
     padding: 3px 6px;
 }
-/* Other tab's elevation-source overview under the Elevation source dropdown. */
+/* Elevation tab's elevation-source overview under the Elevation source dropdown. */
 .api-summary { grid-column: 1 / -1; margin: 0; display: grid; gap: 4px; font-size: var(--fs-small); color: var(--text-muted); }
 .api-summary > div { display: grid; grid-template-columns: 8.5rem minmax(0, 1fr); gap: 8px; padding: 3px 6px; border-radius: 4px; }
 .api-summary dt { font-weight: bold; color: var(--text-secondary); }
@@ -458,6 +459,13 @@ body { font-family: 'Segoe UI', system-ui, sans-serif; font-size: 0.875rem; line
 /* Map tab's three-way Trail Appearance switch: a full-width segmented
    control, each option its name over a short description, with its "?"
    (when it has a preview) in the top-right corner. */
+/* A choice of picture buttons in place of a dropdown (tp3dBuildPictureSelect). */
+.picture-select { flex: 1; min-width: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px; padding: 3px;
+    background: var(--set-input-bg); border: 1px solid var(--set-input-border); border-radius: 8px; }
+.settings-modal-box .picture-select .element-mode-btn { padding: 6px 4px 8px; background: none; border: 1px solid transparent; color: var(--text-secondary); }
+.settings-modal-box .picture-select .element-mode-btn:hover:not(:disabled):not(.active) { background: rgba(255,255,255,0.05); color: var(--text-primary); }
+.settings-modal-box .picture-select .element-mode-btn.active { background: var(--set-accent-tint); border-color: var(--accent); color: #fff; }
+.picture-select img { display: block; width: 100%; max-width: 120px; height: auto; margin: 0 auto 4px; pointer-events: none; }
 .trail-appearance-row { grid-column: 1 / -1; }
 /* Trail tab: Trail Thickness, then the switch, then each mode's card in the
    column under its own switch option (3 columns, the switch's gap + inset),
@@ -476,6 +484,7 @@ body { font-family: 'Segoe UI', system-ui, sans-serif; font-size: 0.875rem; line
 .trail-option.disabled.no-3mf { background: rgba(143, 52, 52, 0.1); border-color: rgba(190, 82, 82, 0.32); }
 .trail-option-btn { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 3px;
     padding: 9px 26px; background: none; border: 0; color: var(--text-secondary); text-align: center; cursor: pointer; }
+.trail-option-btn img { display: block; width: 100%; max-width: 150px; height: auto; pointer-events: none; }
 .trail-option-name { font-size: var(--fs-small); font-weight: 600; }
 .trail-option-desc { font-size: var(--fs-tiny); color: var(--text-muted); line-height: 1.3; }
 .trail-option:hover:not(.disabled) .trail-option-btn, .trail-option.active .trail-option-btn { color: var(--text-primary); }
@@ -709,6 +718,8 @@ button.element-chip:active { background: rgba(255,255,255,0.16); }
 .move-handle svg { pointer-events: none; }
 .rotation-handle { width: 24px; height: 24px; background: transparent; border: none;
     box-shadow: none; cursor: grab; display: flex; align-items: center; justify-content: center; }
+.tp3d-dimension-label span { position: absolute; white-space: nowrap; font: 700 13px/1 system-ui, -apple-system, "Segoe UI", sans-serif;
+    color: #1f2933; text-shadow: 0 0 2px #fff, 0 0 2px #fff, 0 0 3px #fff, 0 0 4px #fff, 0 0 4px #fff; }
 .rotation-handle svg { height: 30px; width: auto; pointer-events: none; }
 .btn-send { padding: 12px 20px; background: var(--accent); color: white; border: none; border-radius: 4px; cursor: pointer; font-weight: bold; margin-top: auto; }
 .btn-send:disabled { background: var(--border); cursor: not-allowed; }
@@ -750,7 +761,6 @@ button.element-chip:active { background: rgba(255,255,255,0.16); }
 #gpxList .gpx-list-body, #geojsonList .gpx-list-body, #svgShapeList .gpx-list-body { padding: 0 8px 6px; }
 #gpxList .gpx-item, #geojsonList .gpx-item, #svgShapeList .gpx-item { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 #gpxList .gpx-item-name, #geojsonList .gpx-item-name, #svgShapeList .gpx-item-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1 1 auto; cursor: pointer; }
-.gpx-name-clip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #gpxList .gpx-item-name:hover, #geojsonList .gpx-item-name:hover, #svgShapeList .gpx-item-name:hover { color: var(--focus); text-decoration: underline; }
 #gpxList .gpx-remove-btn, #geojsonList .gpx-remove-btn, #svgShapeList .gpx-remove-btn { width: 16px; height: 16px; flex-shrink: 0; display: flex; align-items: center;
     justify-content: center; background: rgba(255,255,255,0.06); border: 1px solid var(--border); border-radius: 50%;
@@ -1263,6 +1273,10 @@ input[aria-invalid=true] { border-color: var(--danger); }
 }
 @media (max-width: 48rem) {
     #sidebar { width: 15rem; padding: var(--space-3); }
+    .trail-option-btn { display: grid; grid-template-columns: 84px minmax(0, 1fr); column-gap: 12px; padding: 6px 30px 6px 8px; text-align: left; }
+    .trail-option-btn img { grid-row: 1 / 3; }
+    .trail-option-name { align-self: end; }
+    .trail-option-desc { align-self: start; }
     .map-tab-fields, .map-tab-fields.settings-grid-2, .trail-appearance-switch { grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
     .settings-subsection { grid-column: 1 / -1; }
     .settings-section .trail-tab-fields { grid-template-columns: minmax(0, 1fr); column-gap: var(--space-3); }

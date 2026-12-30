@@ -75,8 +75,10 @@
         <hr class="sidebar-divider">
         <div id="status" role="status" aria-live="polite">Draw a shape to begin.</div>
         <div id="totalSizeInfo"></div>
-        <div id="exportFolderSlot"></div>
-        <button id="send" class="btn-send" disabled>Generate</button>
+        <div class="tp3d-send-bar">
+            <div id="exportFolderSlot"></div>
+            <button id="send" class="btn-send" disabled>Generate</button>
+        </div>
     </div>
     <div id="mapColumn" role="main" tabindex="-1" aria-label="Generator workspace">
     <div id="elementStatus"></div>
@@ -191,12 +193,13 @@
             }
             listEl.style.display = 'block';
             clearBtn.style.display = 'block';
-            listEl.innerHTML = '<div class="gpx-item-name" title="' + tp3dEscapeHtml(gpxNames[0]) + '">+ ' + tp3dEscapeHtml(gpxNames[0]) + '</div>'
-                + '<div style="color:#888; font-style:italic; margin-top:2px;">'
+            listEl.innerHTML = tp3dFileRow(gpxNames[0])
+                + '<div class="import-hint">'
                 + 'Upload Multiple GPX files with the Premium Version</div>';
         }
 
         document.getElementById('gpxList').addEventListener('click', function(e) {
+            if (e.target.closest('.gpx-remove-btn')) { document.getElementById('clearGpx').click(); return; }
             if (e.target.closest('.gpx-item-name') && gpxLayer.getBounds().isValid()) {
                 map.fitBounds(gpxLayer.getBounds(), { padding: [50, 50] });
             }
@@ -233,12 +236,13 @@
             }
             listEl.style.display = 'block';
             clearBtn.style.display = 'block';
-            listEl.innerHTML = '<div class="gpx-item-name" title="' + tp3dEscapeHtml(geojsonNames[0]) + '">+ ' + tp3dEscapeHtml(geojsonNames[0]) + '</div>'
-                + '<div style="color:#888; font-style:italic; margin-top:2px;">'
+            listEl.innerHTML = tp3dFileRow(geojsonNames[0], 0, 'boundary')
+                + '<div class="import-hint">'
                 + 'Upload Multiple GeoJSON files with the Premium Version</div>';
         }
 
         document.getElementById('geojsonList').addEventListener('click', function(e) {
+            if (e.target.closest('.gpx-remove-btn')) { document.getElementById('clearGeojson').click(); return; }
             if (e.target.closest('.gpx-item-name') && geojsonLayer.getBounds().isValid()) {
                 map.fitBounds(geojsonLayer.getBounds(), { padding: [50, 50] });
             }
@@ -255,8 +259,7 @@
             // Same per-item "-" remove affordance the GPX/GeoJSON lists use
             // (only ever one item here -- a single tile has one outline
             // shape -- so no <details> collapsing is needed).
-            listEl.innerHTML = '<div class="gpx-item"><span class="gpx-item-name" title="' + tp3dEscapeHtml(svgShapeName) + '">+ ' + tp3dEscapeHtml(svgShapeName) + '</span>'
-                + '<button type="button" class="gpx-remove-btn" title="Remove this SVG shape">-</button></div>';
+            listEl.innerHTML = tp3dFileRow(svgShapeName, 0, 'SVG shape');
         }
 
         document.getElementById('svgShapeList').addEventListener('click', function(e) {
@@ -320,7 +323,8 @@
                 coords: coords,
                 prefetch: tp3dPrefetchState(),
                 gpxPaths: gpxPaths,
-                gpxNames: gpxNames
+                gpxNames: gpxNames,
+                gpxHidden: tp3dHiddenTrails()
             };
         }
 
@@ -436,6 +440,7 @@
                             })
                             .catch(function() {});
                     }
+                    tp3dRestoreHiddenTrails(s.gpxHidden);
                     if (s.coords) {
                         coords = s.coords;
                         var rect = L.rectangle([[coords.south, coords.west], [coords.north, coords.east]], {
@@ -749,9 +754,6 @@
             var files = Array.from(e.target.files).slice(0, 1);
             this.value = '';
             if (!files.length) return;
-            // No trail on the map before: an area that's already drawn is
-            // moved onto the new trail (below).
-            var firstTrail = gpxPaths.length === 0;
             if (gpxPaths.length > 0) {
                 gpxPaths = []; gpxNames = [];
                 gpxLayer.clearLayers();
@@ -791,21 +793,9 @@
                     finally {
                         pending--;
                         if (pending === 0 && gpxLayer.getBounds().isValid()) {
-                            // Auto-place a shape centered on the trail's bounding
-                            // box, sized so the shape's own outline covers every
-                            // trail point (trail ~80% of it), and fit to that
-                            // instead. Also when this trail replaces an earlier
-                            // one: the old area belonged to the old trail.
-                            // For the first trail an existing area (including
-                            // one restored from the previous session) is kept,
-                            // but moved onto the trail's center (same size).
-                            // Skipped for a GeoJSON boundary, which is the
-                            // tile outline instead.
-                            if ((coords === null || !firstTrail) && geojsonPaths.length === 0) {
-                                placeShapeAroundBounds(gpxLayer.getBounds(), 0.8, tp3dLayerLatLngs(gpxLayer));
-                            } else if (firstTrail && coords && geojsonPaths.length === 0) {
-                                tp3dCenterShapeOnTrail();
-                            }
+                            // The area goes onto the trail, sized to it. Not with
+                            // a GeoJSON boundary, which is the tile outline instead.
+                            if (geojsonPaths.length === 0) tp3dFitShapeToTrail();
                             tp3dFitTrailImport();
                         }
                     }

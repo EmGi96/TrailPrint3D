@@ -1176,6 +1176,9 @@ _LOCATION_PANEL_JS_PATH = _ASSETS_DIR / 'location_panel.js'
 _ELEMENT_STATUS_JS_PATH = _ASSETS_DIR / 'element_status.js'
 _SETTINGS_MODAL_JS_PATH = _ASSETS_DIR / 'settings_modal.js'
 _RECT_EDITOR_JS_PATH = _ASSETS_DIR / 'rect_editor.js'
+# Served together as __RECT_EDITOR_JS__, in this order.
+_AREA_JS_PATHS = (_ASSETS_DIR / 'area_dimensions.js', _ASSETS_DIR / 'area_snapping.js', _ASSETS_DIR / 'area_rotation.js',
+                  _RECT_EDITOR_JS_PATH, _ASSETS_DIR / 'trail_lines.js')
 _PREFETCH_JS_PATH = _ASSETS_DIR / 'prefetch_layer.js'
 _SHAPE_EXTRAS_JS_PATH = _ASSETS_DIR / 'shape_extras.js'
 # Generated icon outlines (generate_text_icons.py) the Backplate top view in
@@ -1186,6 +1189,8 @@ _TEXT_ICONS_JS_PATH = _ASSETS_DIR / 'text_icons.js'
 _MDI_ICONS_JSON_PATH = _ASSETS_DIR / 'mdi' / 'mdi_icons.json'
 # {"plate/shell": path}: assets/pictures/<folder>/<name>.webp by folder and name.
 _PICTURES = {f'{p.parent.name}/{p.stem}': p for p in (_ASSETS_DIR / 'pictures').glob('*/*.webp')}
+# The pages' look: colors, type and buttons, after each page's own styles.
+_LOOK_DIR = _ASSETS_DIR / 'look'
 _HISTORY_PANEL_JS_PATH = _ASSETS_DIR / 'history_panel.js'
 _TUTORIAL_JS_PATH = _ASSETS_DIR / 'tutorial.js'
 _MAP_TUTORIALS_JS_PATH = _ASSETS_DIR / 'map_tutorials.js'
@@ -1194,8 +1199,16 @@ _MULTITILE_TUTORIALS_JS_PATH = _ASSETS_DIR / 'multitile_tutorials.js'
 _EXPORT_FOLDER_JS_PATH = _ASSETS_DIR / 'export_folder.js'
 _THREEMF_PROMO_JS_PATH = _ASSETS_DIR / 'threemf_promo.js'
 _TRANSLATE_JS_PATH = _ASSETS_DIR / 'translate.js'
+_PREVIEW_LIGHTING_JS_PATH = _ASSETS_DIR / 'preview_lighting.js'
 
 _element_icons_js_cache: str | None = None
+
+
+def look_style() -> str:
+    """The <style> of every generator page's look (assets/look/), for the end
+    of its <head>."""
+    css = ''.join((_LOOK_DIR / name).read_text(encoding='utf-8') for name in ('fonts.css', 'look.css'))
+    return f'<style id="tp3d-look">\n{css}</style>\n'
 
 
 def _element_icons_js() -> str:
@@ -1811,6 +1824,20 @@ class _Handler(BaseHTTPRequestHandler):
         with self.server.request_lock:
             self._do_post()
 
+    def _send_asset(self, path, content_type):
+        """Answer with one of the addon's own files; 404 for None."""
+        if path is None:
+            self.send_response(404)
+            self.end_headers()
+            return
+        body = path.read_bytes()
+        self.send_response(200)
+        self.send_header('Content-Type', content_type)
+        self.send_header('Content-Length', str(len(body)))
+        self.send_header('Cache-Control', 'max-age=3600')
+        self.end_headers()
+        self.wfile.write(body)
+
     def _do_get(self):
         if self.path == '/support_prompt':
             # Fetched once on load by the free generator pages (the ones
@@ -1936,18 +1963,12 @@ class _Handler(BaseHTTPRequestHandler):
             return
         if self.path.startswith('/picture/'):
             # Example pictures on the pages' buttons (picker_ui.js's tp3dPicture).
-            picture = _PICTURES.get(self.path[len('/picture/'):])
-            if picture is None:
-                self.send_response(404)
-                self.end_headers()
-                return
-            body = picture.read_bytes()
-            self.send_response(200)
-            self.send_header('Content-Type', 'image/webp')
-            self.send_header('Content-Length', str(len(body)))
-            self.send_header('Cache-Control', 'max-age=3600')
-            self.end_headers()
-            self.wfile.write(body)
+            self._send_asset(_PICTURES.get(self.path[len('/picture/'):]), 'image/webp')
+            return
+        if self.path.startswith('/look/'):
+            # The pages' font (assets/look/fonts.css).
+            fonts = {f'/look/{font.name}': font for font in _LOOK_DIR.glob('*.woff2')}
+            self._send_asset(fonts.get(self.path), 'font/woff2')
             return
         if self.path.startswith('/font_file'):
             # The font file itself, so a page can draw text in the font
@@ -2262,6 +2283,7 @@ class _Handler(BaseHTTPRequestHandler):
             # page. Done first, before any token is filled in, so only the
             # page's own <head> <title> is touched, never an injected one.
             .replace('</title>', f" v{'.'.join(str(x) for x in const.ADDON_VERSION)}</title>", 1)
+            .replace('</head>', look_style() + '</head>', 1)
             .replace('__PORT__', str(cast(tuple[str, int], self.server.server_address)[1]))
             .replace('__OBJSIZE__', str(self.obj_size))
             .replace('__COMMON_CSS__', _COMMON_CSS_PATH.read_text(encoding='utf-8'))
@@ -2278,7 +2300,7 @@ class _Handler(BaseHTTPRequestHandler):
             .replace('__COLOR_STYLES_JS__', 'var TP3D_COLOR_STYLES = ' + self.color_styles_json.decode('utf-8') + ';')  # ── COLOR STYLES
             .replace('__SETTINGS_MODAL_JS__', _SETTINGS_MODAL_JS_PATH.read_text(encoding='utf-8'))
             .replace('__HISTORY_PANEL_JS__', _HISTORY_PANEL_JS_PATH.read_text(encoding='utf-8'))
-            .replace('__RECT_EDITOR_JS__', _RECT_EDITOR_JS_PATH.read_text(encoding='utf-8'))
+            .replace('__RECT_EDITOR_JS__', '\n'.join(path.read_text(encoding='utf-8') for path in _AREA_JS_PATHS))
             .replace('__PREFETCH_JS__', _PREFETCH_JS_PATH.read_text(encoding='utf-8'))
             .replace('__SHAPE_EXTRAS_JS__', _TEXT_ICONS_JS_PATH.read_text(encoding='utf-8') + '\n'
                      + _SHAPE_EXTRAS_JS_PATH.read_text(encoding='utf-8'))
@@ -2288,6 +2310,7 @@ class _Handler(BaseHTTPRequestHandler):
             .replace('__MULTITILE_TUTORIALS_JS__', _MULTITILE_TUTORIALS_JS_PATH.read_text(encoding='utf-8'))
             .replace('__EXPORT_FOLDER_JS__', _EXPORT_FOLDER_JS_PATH.read_text(encoding='utf-8'))
             .replace('__THREEMF_PROMO_JS__', _THREEMF_PROMO_JS_PATH.read_text(encoding='utf-8'))
+            .replace('__PREVIEW_LIGHTING_JS__', _PREVIEW_LIGHTING_JS_PATH.read_text(encoding='utf-8'))
             .replace('__TRANSLATE_JS__', _TRANSLATE_JS_PATH.read_text(encoding='utf-8'))
             .encode('utf-8')
         )
