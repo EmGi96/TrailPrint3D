@@ -45,6 +45,7 @@ class OuterEdge:
     """The kept edge of a map with the world-space *outline*."""
 
     outline: object
+    loose_bit: float = _LOOSE_BIT  # mm²
     lost: set = field(default_factory=set)  # names of what had no room at all
     _insets: dict = field(default_factory=dict)
 
@@ -95,13 +96,13 @@ class OuterEdge:
         slivers = _shrink(_shrink(slivers, 0.003), -0.007)  # not the rounding along every outline
         left = cut.difference(slivers)
         rest = _wide_only(left, 0.008).union(left.intersection(deeper))  # no hairlines beside them
-        small = [p for p in near if p.area < _LOOSE_BIT]
+        small = [p for p in near if p.area < self.loose_bit]
 
         def as_before(part):
             # Small from the start, and it lost next to nothing.
             return any(part.area > 0.95 * p.area and p.buffer(0.01).contains(part) for p in small)
 
-        return [p for p in _polygons(rest) if p.area >= _LOOSE_BIT or as_before(p)]
+        return [p for p in _polygons(rest) if p.area >= self.loose_bit or as_before(p)]
 
 
 def outer_edge(gen):

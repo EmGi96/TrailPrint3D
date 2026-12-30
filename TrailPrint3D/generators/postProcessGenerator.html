@@ -1713,10 +1713,12 @@ __COMMON_CSS__
         // own: everything printed with the map (ExportGroup 1 -- elements, a
         // pin without a socket...) moves with it as one block, the plate
         // (ExportGroup 2) is one block, and each part printed on its own
-        // (ExportGroup 0, or none recorded) is lifted by itself. A textured
+        // (ExportGroup 0, or none recorded) is lifted by itself, with what is
+        // a part of it (a text on it, the trail on a road). A textured
         // object comes as two nodes with the same name; they move together.
         function explodeUnit(o) {
             const d = o.userData || {};
+            if (d.printsWith) return d.printsWith;
             // role 'map' alone isn't the map: Color by Height's pieces are
             // copies of it (same Object type) -- only the page's own map
             // (userData.map set) is.

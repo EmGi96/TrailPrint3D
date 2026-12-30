@@ -2548,7 +2548,7 @@ def test_text_cut_in_over_bottom_recess_keeps_a_floor():
 
 
 def test_text_cut_in_at_map_edge_keeps_a_wall():
-    """"Cut in" text running off the map's edge leaves a 0.5 mm wall
+    """"Cut in" text running off the map's edge leaves a 1 mm wall
     standing there instead of opening up the side."""
     from mathutils import Vector
 
@@ -2576,7 +2576,7 @@ def test_text_cut_in_at_map_edge_keeps_a_wall():
     assert cut_found, "text did not cut near the edge"
     # Rows through gaps between letters see a thicker wall; the thinnest is
     # where a letter runs off the edge.
-    assert 0.45 < min(walls) < 0.55, walls
+    assert 0.95 < min(walls) < 1.05, walls
     session.dispose()
 
 

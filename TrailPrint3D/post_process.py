@@ -42,6 +42,7 @@ from mathutils import Vector  # type: ignore
 from . import constants as const
 from . import temp
 from .utils.osm import trees as osm_trees
+from .utils.trail_strips import PART_OF_KEY
 
 # Steps kept for the page's Undo button. Each holds a full copy of every
 # object on the page, so this is a memory bound as much as a UI one.
@@ -2648,6 +2649,7 @@ class PostProcessSession:
     def write_glb(self, context, path):
         maps, companions = self.page_objects(context)
         map_names = {m.name for m in maps}
+        names = {o.name for o in maps + companions}
         # The page's Hide Backplate button hides these.
         backplate = {p.name for m in maps for p in backplate_parts(m, companions)}
         parts = []
@@ -2663,6 +2665,8 @@ class PostProcessSession:
                 # 0 on its own -- the exploded view lifts only what is
                 # printed apart. None: not recorded.
                 "exportGroup": _export_group(obj),
+                # The piece printed apart from the map it is a part of.
+                "printsWith": obj.get(PART_OF_KEY) if obj.get(PART_OF_KEY) in names else None,
                 "backplate": obj.name in backplate,
             }))
         parts.extend(_satellite_preview_parts(context, maps, bool(bpy.app.debug)))
@@ -3341,15 +3345,14 @@ class PostProcessSession:
             hidden = bool(params.get("plateHidden", False))
             targets = [underside_target(t, companions, hidden) for t in targets]
         pieces = [obj] + [_duplicate(obj) for _ in targets[1:]]
+        errors = []
         for target, piece in zip(targets, pieces):
             context.scene.cursor.location = target.location.copy()
             low, high = getHighestLowest(target)
             piece.location.z = (low - 0.2) if bottom else (high + 0.2)
-            error = finish_text_placement(context, target, piece, bottom, operation, color,
-                                          **self._bottom_fit(context, operation))
-            if error:
-                raise RuntimeError(error)
-        return True
+            errors.append(finish_text_placement(context, target, piece, bottom, operation, color,
+                                                **self._bottom_fit(context, operation)))
+        return _any_placed(errors)
 
     def _apply_svg(self, context, maps, companions, params, messages):
         from .operators import finish_svg_placement
@@ -3383,6 +3386,7 @@ class PostProcessSession:
             hidden = bool(params.get("plateHidden", False))
             targets = [underside_target(t, companions, hidden) for t in targets]
         pieces = [svg] + [_duplicate(svg) for _ in targets[1:]]
+        errors = []
         for target, piece in zip(targets, pieces):
             if "highestZ" in target and "minThickness" in target:
                 top = target["highestZ"] + target["minThickness"] + 0.5 + target.location.z
@@ -3392,12 +3396,9 @@ class PostProcessSession:
                 low, top = low - 0.2, top + 0.2
             piece.location.z = low if bottom else top
             context.scene.cursor.location = target.location.copy()
-            error = finish_svg_placement(context, target, piece, bottom, operation, color,
-                                         **self._bottom_fit(context, operation))
-            if error:
-                # Fails the action -- the scene is put back, the page shows why.
-                raise RuntimeError(error)
-        return True
+            errors.append(finish_svg_placement(context, target, piece, bottom, operation, color,
+                                               **self._bottom_fit(context, operation)))
+        return _any_placed(errors)
 
     def _apply_heightmap(self, context, maps, companions, params, messages):
         if not temp.PREMIUMVERSION:
@@ -4008,6 +4009,15 @@ def maps_covered_by(context, obj, maps, primary):
         if overlap > 0.01:  # mm²: more than a touching edge
             covered.append(map_obj)
     return covered
+
+
+def _any_placed(errors):
+    """True when a shape got onto one of its tiles (*errors*: None or a
+    message for each); else the action fails -- the scene is put back, the
+    page shows why."""
+    if all(errors):
+        raise RuntimeError(errors[0])
+    return True
 
 
 def _off_tiles_only_message():

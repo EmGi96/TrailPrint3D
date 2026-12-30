@@ -4621,16 +4621,10 @@ def projection(operation, Mapobject, obj, color=None):
             # No usable paint image -- fall through to the per-face material path.
 
         if color is not None:
-            from .color import set_material_srgb
+            from .color import paint_material
 
-            mat_name = "PAINT_" + "".join(f"{c:02X}" for c in rgb8)
-            mat = bpy.data.materials.get(mat_name)
-            if mat is None:
-                mat = bpy.data.materials.new(mat_name)
-                mat.use_nodes = True
-            set_material_srgb(mat, rgb8)
             obj.data.materials.clear()
-            obj.data.materials.append(mat)
+            obj.data.materials.append(paint_material(rgb8))
         merge_with_map(Mapobject, obj)
 
         # obj.location.z += 1

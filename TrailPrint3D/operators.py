@@ -31,6 +31,7 @@ from . import progress as _progress
 from .utils import color_styles
 from .utils.color import set_material_srgb
 from .utils.dataclasses import ExportError, GenerationError
+from .utils.placement import place_on_top
 
 _warn = _progress.WarningsOverlay.add_warning
 
@@ -2785,8 +2786,8 @@ class TP3D_OT_import_text(bpy.types.Operator):
 def finish_text_placement(context, Mapobject, obj, bottom_side=False, operation="paint", color=None,
                           inlay=True, tolerance=0.0):
     """Turn the positioned text object *obj* into its final form on
-    *Mapobject*: projected into the top surface (paint / single color /
-    negative, see utils.projection) or, with *bottom_side*, sunk into the
+    *Mapobject*: onto or into the top of a map (utils/placement.py; other
+    objects: utils.projection) or, with *bottom_side*, sunk into the
     map's underside -- the recess filled with the text as its own part, or
     with *inlay* False just the recess. *tolerance* (mm): a gap around the
     text in that recess (0: an exact fit). Shared by the Add Text popup and
@@ -2804,6 +2805,9 @@ def finish_text_placement(context, Mapobject, obj, bottom_side=False, operation=
     bpy.ops.object.transform_apply(location=False, rotation=True, scale=True)
 
     if not bottom_side:
+        error = place_on_top(context, Mapobject, obj, operation, _rpt("The text"), color)
+        if error is not NotImplemented:
+            return error
         obj.location.z = -1
         utils.projection(operation, Mapobject, obj, color)
         return None
@@ -3169,13 +3173,13 @@ def _flatten_to_top_faces(obj):
 def finish_svg_placement(context, Mapobject, obj, bottom_side=False, operation="paint", color=None,
                          inlay=True, tolerance=0.0):
     """Merge the positioned SVG mesh *obj* (utils.importSVGtoMerge) into
-    *Mapobject*: projected into the top surface (see utils.projection) or,
+    *Mapobject*: onto or into the top of a map (utils/placement.py; other
+    objects: utils.projection) or,
     with *bottom_side*, sunk into the map's underside -- the recess filled
     with the shape as its own part, or with *inlay* False just the recess.
     *tolerance* (mm): a gap around the shape in that recess (0: an exact
     fit). Shared by the Import SVG popup and the Post-processing page.
-    Returns None, or a user-facing message when the bottom recess couldn't
-    be cut."""
+    Returns None, or a user-facing message when it couldn't be done."""
     if context.mode != "OBJECT":
         bpy.ops.object.mode_set(mode="OBJECT")
     bpy.ops.object.select_all(action="DESELECT")
@@ -3200,6 +3204,9 @@ def finish_svg_placement(context, Mapobject, obj, bottom_side=False, operation="
         # cap, flat at the origin's height like a converted text.
         bpy.ops.object.origin_set(type="ORIGIN_CURSOR", center="MEDIAN")
         _flatten_to_top_faces(obj)
+        error = place_on_top(context, Mapobject, obj, operation, _rpt("The SVG"), color)
+        if error is not NotImplemented:
+            return error
         obj.location.z = -1
         utils.projection(operation, Mapobject, obj, color)
     else:
