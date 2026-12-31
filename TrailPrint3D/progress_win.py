@@ -598,7 +598,7 @@ _PROGRESS_HINTS = [
     "Switch the map background on the bottom left to Satellite or Topographic to find your area more easily.",
     "Click Save in Post-processing to keep a map in My Maps and open it again later.",
     "Export as 3MF to keep the colors. STL files don't hold them.",
-    "Have your own elevation data? Load a GeoTIFF file under Settings \u25b8 Other \u25b8 Elevation source.",
+    "Have your own elevation data? Load a GeoTIFF file under Settings \u25b8 Elevation \u25b8 Elevation source.",
     "Every page has step-by-step tutorials: look for the Tutorials button.",
     "Join our Discord server and share your maps, ask questions, stay updated or just hang out.",
 ]
@@ -646,6 +646,10 @@ def _serve(json_path, port, embedded=False):
     if embedded:
         page = page.replace('</style>', '.x{display:none}\n</style>', 1)
     page = page.replace('</style>', _HINT_CSS + '\n</style>', 1)
+    look_dir = pathlib.Path(__file__).parent / 'assets' / 'look'
+    look = ''.join((look_dir / name).read_text(encoding='utf-8') for name in ('fonts.css', 'progress.css'))
+    page = page.replace('</head>', f'<style>{look}</style>\n</head>', 1)
+    fonts = {f'/look/{font.name}': font for font in look_dir.glob('*.woff2')}
     page = page.replace('</body>', _hint_script() + '\n</body>', 1)
     html = page.encode('utf-8')
 
@@ -665,6 +669,8 @@ def _serve(json_path, port, embedded=False):
                 except OSError:
                     body = b'{"active":true,"percent":0,"phase":"Starting...","message":""}'
                 self._respond(200, 'application/json', body)
+            elif self.path in fonts:
+                self._respond(200, 'font/woff2', fonts[self.path].read_bytes())
             else:
                 self.send_response(404)
                 self.end_headers()

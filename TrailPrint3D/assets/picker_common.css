@@ -256,10 +256,7 @@ body { font-family: 'Segoe UI', system-ui, sans-serif; font-size: 0.875rem; line
 .settings-modal-box:not(.guide-hidden) .preview-btn:active,
 .settings-modal-box:not(.guide-hidden) .adv-field-row:hover .preview-btn,
 .settings-modal-box:not(.guide-hidden) .adv-field-row:focus-within .preview-btn,
-.settings-modal-box:not(.guide-hidden) .element-card:hover .preview-btn,
-.settings-modal-box:not(.guide-hidden) .trail-option:hover .preview-btn,
-.settings-modal-box:not(.guide-hidden) .element-mode-option:hover .preview-btn,
-.settings-modal-box:not(.guide-hidden) .element-source-option:hover .preview-btn {
+.settings-modal-box:not(.guide-hidden) .trail-option:hover .preview-btn {
     opacity: 1;
 }
 /* The Settings popup specifically: bigger box, a top tab bar (Elements /
@@ -377,7 +374,6 @@ body { font-family: 'Segoe UI', system-ui, sans-serif; font-size: 0.875rem; line
 /* Smooth Terrain's strength slider next to its switch. */
 .settings-section .adv-field-controls > .range-with-number { max-width: none; }
 .settings-modal-box .settings-section .range-with-number input[type=number] { width: 4rem; flex-shrink: 0; padding: 0 8px; }
-.settings-modal-box .settings-section .element-card .card-field input[type=number] { height: 30px; min-height: 30px; padding: 0 8px; font-size: var(--fs-small); }
 .settings-modal-box .settings-section .locked :is(input[type=number], input[type=text], select),
 .settings-modal-box .settings-section :is(input[type=number], input[type=text], select):disabled {
     color: var(--text-muted); background: transparent; border-color: var(--set-section-border); }
@@ -402,27 +398,19 @@ body { font-family: 'Segoe UI', system-ui, sans-serif; font-size: 0.875rem; line
 .settings-modal-box .element-mode-btn { min-height: 32px; padding: 0 14px; font-size: 12.5px; font-weight: 600; border-radius: 6px; }
 /* Segmented controls (Element Source, Paint/Single Extruder): one dark
    track, the active option tinted and outlined in the accent colour. */
-.settings-modal-box :is(.element-source-switch, .element-mode-switch) { display: grid; grid-auto-flow: column;
+.settings-modal-box .element-mode-switch { display: grid; grid-auto-flow: column;
     grid-auto-columns: minmax(0, 1fr); gap: 2px; padding: 3px; background: var(--set-input-bg);
     border: 1px solid var(--set-input-border); border-radius: 8px; }
-.settings-modal-box :is(.element-source-switch .shape-btn, .element-mode-switch .element-mode-btn) {
+.settings-modal-box .element-mode-switch .element-mode-btn {
     background: none; border: 1px solid transparent; border-radius: 6px; color: var(--text-secondary);
     font-size: 13px; font-weight: 600; min-height: 34px; }
-.settings-modal-box :is(.element-source-switch .shape-btn, .element-mode-switch .element-mode-btn):hover:not(:disabled):not(.active) {
+.settings-modal-box .element-mode-switch .element-mode-btn:hover:not(:disabled):not(.active) {
     background: rgba(255,255,255,0.05); border-color: transparent; color: var(--text-primary); }
-.settings-modal-box :is(.element-source-switch .shape-btn, .element-mode-switch .element-mode-btn).active {
+.settings-modal-box .element-mode-switch .element-mode-btn.active {
     background: var(--set-accent-tint); border-color: var(--accent); color: #fff; }
 .settings-modal-box .element-mode-switch .element-mode-btn:disabled { background: none; border-color: transparent; }
-/* Element Print Mode option: the button fills the cell, its "?" sits in the
-   top-right corner (same look as .trail-option > .preview-btn). */
-.settings-modal-box .element-mode-option { position: relative; display: flex; min-width: 0; }
-.settings-modal-box .element-mode-option > .element-mode-btn { flex: 1; min-width: 0; padding: 0 24px; }
-.settings-modal-box .element-mode-option > .preview-btn { position: absolute; top: 50%; right: 5px; transform: translateY(-50%);
-    width: 16px; height: 16px; min-width: 0; min-height: 0; border-radius: 50%; padding: 0; font-size: 9px; font-weight: 600;
-    background: none; border: 1px solid #5c6573; color: var(--text-muted); }
-.settings-modal-box .element-mode-option > .preview-btn:hover { border-color: var(--accent); color: var(--text-primary); background: none; }
-.element-source-block { grid-column: 1 / -1; }
-/* Other tab's API setup hint -- a sentence, not a label/control pair. */
+
+/* Elevation tab's API setup hint -- a sentence, not a label/control pair. */
 .api-setup-note { grid-column: 1 / -1; font-size: var(--fs-small); }
 /* A Settings popup row whose `showWhen` doesn't match (tp3dRefreshMapTabVisibility). */
 .adv-field-row.locked { color: #666; cursor: not-allowed; }
@@ -439,14 +427,7 @@ body { font-family: 'Segoe UI', system-ui, sans-serif; font-size: 0.875rem; line
     background: rgba(143, 52, 52, 0.08);
     border-color: rgba(190, 82, 82, 0.32);
 }
-.settings-modal-box .card-checklist label.locked.no-3mf {
-    color: #c98b8b;
-    background: rgba(143, 52, 52, 0.1);
-    border-radius: 4px;
-    box-shadow: inset 2px 0 rgba(190, 82, 82, 0.55);
-    padding: 3px 6px;
-}
-/* Other tab's elevation-source overview under the Elevation source dropdown. */
+/* Elevation tab's elevation-source overview under the Elevation source dropdown. */
 .api-summary { grid-column: 1 / -1; margin: 0; display: grid; gap: 4px; font-size: var(--fs-small); color: var(--text-muted); }
 .api-summary > div { display: grid; grid-template-columns: 8.5rem minmax(0, 1fr); gap: 8px; padding: 3px 6px; border-radius: 4px; }
 .api-summary dt { font-weight: bold; color: var(--text-secondary); }
@@ -458,6 +439,13 @@ body { font-family: 'Segoe UI', system-ui, sans-serif; font-size: 0.875rem; line
 /* Map tab's three-way Trail Appearance switch: a full-width segmented
    control, each option its name over a short description, with its "?"
    (when it has a preview) in the top-right corner. */
+/* A choice of picture buttons in place of a dropdown (tp3dBuildPictureSelect). */
+.picture-select { flex: 1; min-width: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px; padding: 3px;
+    background: var(--set-input-bg); border: 1px solid var(--set-input-border); border-radius: 8px; }
+.settings-modal-box .picture-select .element-mode-btn { padding: 6px 4px 8px; background: none; border: 1px solid transparent; color: var(--text-secondary); }
+.settings-modal-box .picture-select .element-mode-btn:hover:not(:disabled):not(.active) { background: rgba(255,255,255,0.05); color: var(--text-primary); }
+.settings-modal-box .picture-select .element-mode-btn.active { background: var(--set-accent-tint); border-color: var(--accent); color: #fff; }
+.picture-select img { display: block; width: 100%; max-width: 120px; height: auto; margin: 0 auto 4px; pointer-events: none; }
 .trail-appearance-row { grid-column: 1 / -1; }
 /* Trail tab: Trail Thickness, then the switch, then each mode's card in the
    column under its own switch option (3 columns, the switch's gap + inset),
@@ -476,6 +464,7 @@ body { font-family: 'Segoe UI', system-ui, sans-serif; font-size: 0.875rem; line
 .trail-option.disabled.no-3mf { background: rgba(143, 52, 52, 0.1); border-color: rgba(190, 82, 82, 0.32); }
 .trail-option-btn { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 3px;
     padding: 9px 26px; background: none; border: 0; color: var(--text-secondary); text-align: center; cursor: pointer; }
+.trail-option-btn img { display: block; width: 100%; max-width: 150px; height: auto; pointer-events: none; }
 .trail-option-name { font-size: var(--fs-small); font-weight: 600; }
 .trail-option-desc { font-size: var(--fs-tiny); color: var(--text-muted); line-height: 1.3; }
 .trail-option:hover:not(.disabled) .trail-option-btn, .trail-option.active .trail-option-btn { color: var(--text-primary); }
@@ -494,23 +483,7 @@ body { font-family: 'Segoe UI', system-ui, sans-serif; font-size: 0.875rem; line
 /* Format check of the chosen file, below its path. */
 .dem-status { font-size: 0.85em; color: var(--success); overflow-wrap: anywhere; }
 .dem-status.warning-text { color: var(--warning); }
-/* Cards wrap inside their section rather than forcing horizontal scrolling. */
-.map-tab-fields.elements-grid { display: flex; flex-direction: column; gap: 10px; }
-/* Cards grow to fill each row instead of leaving one orphan on its own. */
-.elements-grid .element-card { flex: 1 1 6rem; width: auto; max-width: 12rem; }
-.elements-grid .element-card.composite { flex: 2 1 14rem; max-width: none; }
-/* OSM/ESA WorldCover switch (settings_modal.js's tp3dBuildElementSourceSwitch) --
-   a segmented control (see the .settings-modal-box segmented rules above),
-   full-width at the top of the Elements tab. */
-.element-source-switch .shape-btn { flex: 1; padding: 8px 6px; font-size: var(--fs-small); }
-/* Each source button with its "?" laid over the right edge. */
-.element-source-option { position: relative; flex: 1; display: flex; min-width: 0; }
-.element-source-option .shape-btn { padding-left: 32px; padding-right: 32px; }
-.element-source-option .preview-btn { position: absolute; right: 8px; top: 50%; transform: translateY(-50%);
-    width: 18px; height: 18px; min-width: 0; min-height: 0; border-radius: 50%; font-size: 10px; font-weight: 600;
-    background: none; border: 1px solid #5c6573; color: var(--text-muted); }
-.element-source-option .preview-btn:hover { border-color: var(--accent); color: var(--text-primary); }
-.element-source-option .shape-btn.active + .preview-btn { color: #fff; }
+
 .element-mode-switch { display: flex; gap: 4px; flex-shrink: 0; }
 .element-mode-btn { padding: 3px 8px; font-size: 10px; font-weight: bold; letter-spacing: 0.2px;
     background: var(--surface-raised); color: var(--text-secondary); border: 1px solid var(--border); border-radius: 4px; cursor: pointer; }
@@ -544,79 +517,15 @@ body { font-family: 'Segoe UI', system-ui, sans-serif; font-size: 0.875rem; line
    handles). */
 .element-mode-btn.premium-locked,
 .element-mode-btn.premium-locked:hover { opacity: 0.4; cursor: pointer; background: var(--surface-field); color: #666; border-color: var(--surface-raised); }
-.elements-row { display: flex; flex-wrap: wrap; justify-content: flex-start; gap: 10px; }
-.element-card { background: rgba(0,0,0,0.16); border: 1px solid var(--set-section-border, var(--border)); border-radius: 8px; padding: 10px 12px;
-    display: flex; flex-direction: column; align-items: center; gap: 6px; width: 7.5rem; min-width: 0; max-width: 100%; }
-.element-card.composite { width: 14rem; align-items: stretch; }
-/* Visible, raised button chrome at rest (not just on :hover) -- a bare
-   colored SVG with no background didn't read as clickable to a new user.
-   Rounded-square + shadow to match the rest of this modal's actual buttons
-   (.settings-gear-btn, .preview-btn, the tab buttons) rather than a circle,
-   which nothing else here uses; the inset highlight + shadow + :active
-   press give it a tactile, obviously-pushable look. */
-.element-card .card-icon { width: 36px; height: 36px; padding: 7px; display: flex; align-items: center;
-    justify-content: center; cursor: pointer; border-radius: 8px; border: 1px solid #4a4a4a;
-    background: var(--surface-raised); box-shadow: 0 1px 3px rgba(0,0,0,0.4), inset 0 1px 0 rgba(255,255,255,0.06);
-    transition: background 0.15s ease, border-color 0.15s ease, transform 0.1s ease, box-shadow 0.1s ease; }
-.element-card .card-icon svg { width: 100%; height: 100%; }
-.element-card .card-icon:hover { background: #3d3d3d; border-color: var(--accent); }
-.element-card .card-icon:active { background: var(--surface-field); transform: translateY(1px);
-    box-shadow: 0 0 1px rgba(0,0,0,0.4); }
-.element-card .card-icon.enabled { color: #4caf50; border-color: rgba(76,175,80,0.7); }
-.element-card .card-icon.disabled { color: #666; }
-.element-card .card-label { font-size: var(--fs-tiny); font-weight: bold; text-align: center; line-height: 1.3; }
-/* Reserves exactly 2 lines' worth of height (2 * the line-height set just
-   above -- computed, not guessed, so it can't fall short of the browser's
-   own "normal" line-height the way a plain min-height estimate did) on
-   every non-composite card's title. Only "City Boundaries" actually wraps
-   at this card width, but without this, its card alone is taller up top,
-   pushing its own field(s) lower than every other simple card's --
-   reserving the same space on all of them keeps every field row starting
-   at the same height regardless of which label happens to wrap. Composite
-   cards (Water/Roads) put their label next to the icon in a row instead,
-   so they're excluded. */
-.element-card:not(.composite) .card-label { min-height: 2.6em; display: flex; align-items: center;
-    justify-content: center; }
-.element-card.composite .card-head { display: flex; align-items: center; gap: 8px; }
-.element-card.composite .card-label { text-align: left; }
-.element-card .card-field { display: flex; flex-direction: column; gap: 2px; font-size: 10px; color: var(--text-secondary); width: 100%; }
-.element-card .card-field input[type=number] { width: 100%; background: var(--surface-field); color: var(--text-primary); border: 1px solid var(--border);
-    border-radius: 4px; padding: 3px 5px; font-size: 11px; }
-.element-card .card-field.locked { color: #666; cursor: not-allowed; }
-/* Extras → Custom Elements card (settings_modal.js tp3dBuildCustomOsmCard) */
-.custom-osm-card { gap: 6px; }
-.custom-osm-list { display: flex; flex-direction: column; gap: 6px; width: 100%; }
-.custom-osm-slot { display: flex; flex-direction: column; gap: 4px; padding: 6px; border: 1px solid var(--border); border-radius: 6px; background: rgba(0,0,0,0.12); }
-.custom-osm-slot.disabled { opacity: 0.55; }
-.custom-osm-top { display: flex; align-items: center; gap: 4px; }
-.custom-osm-top input[type=color] { width: 26px; height: 22px; padding: 0; border: 1px solid var(--border); border-radius: 4px; background: none; cursor: pointer; flex: none; }
-.custom-osm-top .custom-osm-name { flex: 1 1 auto; min-width: 0; }
-.custom-osm-slot input[type=text], .custom-osm-slot select, .custom-osm-slot textarea {
-    background: var(--surface-field); color: var(--text-primary); border: 1px solid var(--border); border-radius: 4px; padding: 3px 5px; font-size: 11px; }
-.custom-osm-slot textarea { width: 100%; box-sizing: border-box; resize: vertical; font-family: ui-monospace, Consolas, monospace; min-height: 2.8em; }
-.custom-osm-remove { flex: none; padding: 1px 6px; font-size: 11px; color: var(--danger); background: none; border: 1px solid var(--border); border-radius: 4px; cursor: pointer; }
-.custom-osm-remove:hover { border-color: var(--danger); }
-.custom-osm-add { width: 100%; padding: 4px; font-size: 11px; cursor: pointer; }
-.custom-osm-add:disabled { cursor: not-allowed; opacity: 0.6; }
-.custom-osm-msg.error-text { color: var(--danger); }
-.element-card .card-field.locked input[type=number] { color: #666; background: var(--surface-panel); border-color: var(--surface-raised); cursor: not-allowed; }
-.element-card .card-checklist { display: flex; flex-direction: column; gap: 3px; width: 100%; margin: 2px 0; }
-.element-card .card-checklist label { display: flex; align-items: center; gap: 5px; font-size: 11px;
-    color: var(--text-secondary); cursor: pointer; }
-/* Shown while the checkbox's own composite category (Water/Roads) is off --
-   the checkbox still reflects its remembered value but can't be edited
-   until the category is turned back on. */
-.element-card .card-checklist label.locked { color: #777; cursor: not-allowed; }
-.element-card input[type=checkbox] { width: 13px; height: 13px; accent-color: var(--accent); cursor: pointer; flex-shrink: 0; }
-.element-card input[type=checkbox]:disabled { cursor: not-allowed; }
+
 /* Wraps onto a second row on narrow windows instead of scrolling sideways. */
 #elementStatus { flex-shrink: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 16px; padding: 10px 16px;
     background: var(--surface-panel); border-bottom: 1px solid var(--border); }
 .element-chip-wrap { flex-shrink: 0; }
 /* Compact OSM/ESA pill toggle in the element-status row itself
    (element_status.js's tp3dBuildCompactSourceSwitch) -- a quicker way to
-   switch source than opening the Settings modal for its own full-width
-   .element-source-switch pair below. */
+   switch source than opening the Settings popup for the bigger
+   one on its Elements tab (elements_tab.js). */
 .element-source-switch-compact { flex-shrink: 0; display: flex; background: var(--surface-field);
     border: 1px solid var(--border); border-radius: calc(var(--radius-control) + 3px); padding: 2px; gap: 2px; }
 .source-switch-btn { border: none; background: none; color: #999; font-size: 11px; font-weight: bold;
@@ -624,6 +533,10 @@ body { font-family: 'Segoe UI', system-ui, sans-serif; font-size: 0.875rem; line
 .source-switch-btn:hover:not(.active):not(:disabled) { color: var(--text-primary); }
 .source-switch-btn.active { background: var(--accent); color: #fff; }
 .source-switch-btn:disabled { opacity: 0.6; cursor: progress; }
+.source-tip { position: fixed; z-index: 2000; box-sizing: border-box; width: max-content; max-width: min(300px, calc(100vw - 16px)); padding: 10px 12px;
+    display: flex; flex-direction: column; gap: 5px; font-size: 12px; line-height: 1.4; color: var(--text-primary); pointer-events: none;
+    background: var(--surface-field); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 6px 16px rgba(0,0,0,0.5); }
+.source-tip ul { margin: 0; padding-left: 16px; display: flex; flex-direction: column; gap: 3px; }
 /* Hover flyout with a Water/Roads chip's sub-categories (element_status.js). Fixed so the
    strip can't clip it; no gap to the chip so the hover isn't lost on the way down. */
 .element-flyout { position: fixed; z-index: 2000; display: flex; flex-direction: column; gap: 6px; padding: 10px 12px;
@@ -635,7 +548,7 @@ body { font-family: 'Segoe UI', system-ui, sans-serif; font-size: 0.875rem; line
 .element-flyout input[type=checkbox]:disabled { cursor: not-allowed; }
 .element-chip { display: flex; align-items: center; gap: 7px; flex-shrink: 0;
     background: none; border: none; padding: 5px 8px; border-radius: 4px; font: inherit; color: inherit; }
-/* Same reasoning and look as .card-icon above -- a persistent, raised
+/* A persistent, raised
    rounded-square button background so the icon itself reads as clickable,
    not just the chip's own (hover-only) background. */
 .element-chip .element-icon { width: 26px; height: 26px; padding: 5px; display: flex; align-items: center;
@@ -694,7 +607,7 @@ button.element-chip:active { background: rgba(255,255,255,0.16); }
 #status:has(.tp3d-draw-hint):hover { outline: 1px solid var(--accent); }
 .tp3d-draw-hint { display: flex; align-items: center; gap: 10px; width: 100%; padding: 0; border: 0;
     background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-.tp3d-draw-hint svg { flex: none; width: 18px; height: 18px; color: var(--accent); }
+.tp3d-draw-hint svg { flex: none; width: 22px; height: 22px; color: var(--accent); }
 .tp3d-draw-hint:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 2px; }
 /* left/z-index/look shared by every page; each page's own <style> adds just
    a `top` offset (170px -- right below #drawActions -- on every page now that
@@ -709,6 +622,8 @@ button.element-chip:active { background: rgba(255,255,255,0.16); }
 .move-handle svg { pointer-events: none; }
 .rotation-handle { width: 24px; height: 24px; background: transparent; border: none;
     box-shadow: none; cursor: grab; display: flex; align-items: center; justify-content: center; }
+.tp3d-dimension-label span { position: absolute; white-space: nowrap; font: 700 13px/1 system-ui, -apple-system, "Segoe UI", sans-serif;
+    color: #1f2933; text-shadow: 0 0 2px #fff, 0 0 2px #fff, 0 0 3px #fff, 0 0 4px #fff, 0 0 4px #fff; }
 .rotation-handle svg { height: 30px; width: auto; pointer-events: none; }
 .btn-send { padding: 12px 20px; background: var(--accent); color: white; border: none; border-radius: 4px; cursor: pointer; font-weight: bold; margin-top: auto; }
 .btn-send:disabled { background: var(--border); cursor: not-allowed; }
@@ -750,7 +665,6 @@ button.element-chip:active { background: rgba(255,255,255,0.16); }
 #gpxList .gpx-list-body, #geojsonList .gpx-list-body, #svgShapeList .gpx-list-body { padding: 0 8px 6px; }
 #gpxList .gpx-item, #geojsonList .gpx-item, #svgShapeList .gpx-item { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 #gpxList .gpx-item-name, #geojsonList .gpx-item-name, #svgShapeList .gpx-item-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1 1 auto; cursor: pointer; }
-.gpx-name-clip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #gpxList .gpx-item-name:hover, #geojsonList .gpx-item-name:hover, #svgShapeList .gpx-item-name:hover { color: var(--focus); text-decoration: underline; }
 #gpxList .gpx-remove-btn, #geojsonList .gpx-remove-btn, #svgShapeList .gpx-remove-btn { width: 16px; height: 16px; flex-shrink: 0; display: flex; align-items: center;
     justify-content: center; background: rgba(255,255,255,0.06); border: 1px solid var(--border); border-radius: 50%;
@@ -809,6 +723,14 @@ button.element-chip:active { background: rgba(255,255,255,0.16); }
 .shape-extras-ui select, .shape-extras-ui input[type=text] {
     background: var(--surface-field); color: var(--text-primary); border: 1px solid var(--border); border-radius: 4px; padding: 4px 6px;
     font-size: 12px; font-family: inherit; min-width: 0; }
+/* Buttons with an example picture above their name (picker_ui.js's
+   tp3dPicture); the chosen one gets a check mark. */
+.seg-pics { grid-auto-columns: minmax(0, 1fr); gap: 6px; }
+.seg-pics .element-mode-btn { position: relative; padding: 4px 4px 6px; font-size: 12px; border-width: 2px; border-radius: 6px; }
+.seg-pics .element-mode-btn.active { background: color-mix(in srgb, var(--accent) 25%, var(--surface-raised)); }
+.seg-pics .element-mode-btn.active::after { content: "\2713"; position: absolute; top: 4px; right: 4px; width: 16px; height: 16px;
+    border-radius: 50%; background: var(--accent); color: #fff; font-size: 11px; line-height: 16px; }
+.seg-pics img { display: block; width: 100%; height: auto; margin-bottom: 2px; pointer-events: none; }
 .shape-extra-switch { display: flex; width: 100%; gap: 4px; }
 .shape-extra-switch .element-mode-btn { flex: 1 1 0; min-width: 0; padding: 5px 3px; font-size: 10px;
     white-space: normal; line-height: 1.15; }
@@ -1102,12 +1024,12 @@ input[type=range] { min-width: 0; min-height: var(--control-height); }
 .resolution-label { margin-bottom: var(--space-1); }
 .numeric-readout { color: var(--text-primary); font-weight: 600; }
 .full-width, .resolution-slider { width: 100%; }
-/* Sidebar Resolution: label and slider on one line. The readout keeps a
-   fixed width so the slider doesn't shift between "9" and "10". */
-#sidebar div:has(> #resolutionSlider) { display: flex; align-items: center; gap: var(--space-2); }
-#sidebar div:has(> #resolutionSlider) .resolution-label { margin-bottom: 0; white-space: nowrap; }
-#sidebar div:has(> #resolutionSlider) .numeric-readout { display: inline-block; min-width: 2ch; }
-#sidebar #resolutionSlider { flex: 1; min-width: 0; width: auto; }
+/* Sidebar Resolution: label and slider on one line, the value small above the slider. */
+#sidebar div:has(> .tp3d-res-col) { display: flex; align-items: center; gap: var(--space-2); }
+#sidebar div:has(> .tp3d-res-col) .resolution-label { margin-bottom: 0; white-space: nowrap; }
+.tp3d-res-col { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; }
+.tp3d-res-col #resolutionValue { font-size: 0.6875rem; line-height: 1; margin-bottom: -2px; }
+#sidebar .tp3d-res-col #resolutionSlider { flex: none; width: 100%; }
 .brand-link { color: inherit; text-decoration: none; }
 .sidebar-heading { font-size: 1rem; font-weight: 600; margin-bottom: var(--space-2); }
 .sidebar-subtitle { font-size: 0.8125rem; font-weight: 400; color: var(--text-secondary); }
@@ -1159,7 +1081,6 @@ input[aria-invalid=true] { border-color: var(--danger); }
 .settings-panel-host { flex: 1; min-height: 0; display: flex; }
 .settings-modal-tab-panel { width: 100%; }
 .warning-text { color: var(--warning); }
-.smoothing-strength { width: 11.25rem; max-width: 100%; }
 .history-action { display: flex; align-items: center; gap: var(--space-2);
     background: none; border: 0; padding: 0; color: inherit; text-align: left; width: 100%; cursor: pointer; }
 .history-entry-top > .history-action { flex: 1; min-width: 0; }
@@ -1180,10 +1101,8 @@ input[aria-invalid=true] { border-color: var(--danger); }
 .element-mode-btn, .source-switch-btn { font-size: 0.75rem; }
 .preview-btn, .history-entry-delete, .tp3d-modal-close-btn { min-width: 2rem; min-height: 2rem; }
 #gpxList .gpx-remove-btn, #geojsonList .gpx-remove-btn, #svgShapeList .gpx-remove-btn { width: 1.75rem; height: 1.75rem; }
-.element-card .card-field, .element-card .card-label, .element-card .card-checklist label { font-size: 0.8125rem; }
-.element-card .card-icon { color: var(--text-muted); flex-shrink: 0; }
-.element-card .card-icon.enabled, .element-chip.enabled { color: var(--success); }
-.element-card .card-icon.disabled, .element-chip.disabled { color: var(--text-muted); }
+.element-chip.enabled { color: var(--success); }
+.element-chip.disabled { color: var(--text-muted); }
 .element-flyout { max-width: calc(100vw - 1rem); max-height: calc(100dvh - 1rem); overflow: auto; }
 .element-chip-wrap { display: flex; align-items: center; gap: 2px; }
 .tp3d-modal-box { border-radius: var(--radius-panel); }
@@ -1255,13 +1174,15 @@ input[aria-invalid=true] { border-color: var(--danger); }
 }
 @media (max-width: 48rem) {
     #sidebar { width: 15rem; padding: var(--space-3); }
+    .trail-option-btn { display: grid; grid-template-columns: 84px minmax(0, 1fr); column-gap: 12px; padding: 6px 30px 6px 8px; text-align: left; }
+    .trail-option-btn img { grid-row: 1 / 3; }
+    .trail-option-name { align-self: end; }
+    .trail-option-desc { align-self: start; }
     .map-tab-fields, .map-tab-fields.settings-grid-2, .trail-appearance-switch { grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
     .settings-subsection { grid-column: 1 / -1; }
     .settings-section .trail-tab-fields { grid-template-columns: minmax(0, 1fr); column-gap: var(--space-3); }
     .settings-section .trail-tab-fields > .settings-subsection { grid-column: 1 / -1; }
     .adv-field-row { flex-wrap: wrap; }
-    .element-card { flex: 1 1 7.5rem; }
-    .element-card.composite { flex-basis: 14rem; }
 }
 @media (max-width: 36rem) {
     body { flex-direction: column; }
@@ -1307,11 +1228,17 @@ input[aria-invalid=true] { border-color: var(--danger); }
    with the generator's icon and name; it opens .tp3d-generator-panel, a grid
    of square tiles. Leaves the heading's top-right corner to the language
    picker (.tp3d-translate). */
-/* The switch and, right of it, the Discord invite. Full width; room is left
-   for the language picker only when the browser can translate (translate.js
-   mounts it then). */
+/* Logo, menu button and, at the right end, the Discord invite (site_menu.js).
+   Room is left for the language picker only when the browser can translate
+   (translate.js mounts it then). */
+.tp3d-home-link { display: flex; align-items: center; gap: 10px; color: var(--text-primary); font-size: 1.25rem; font-weight: 700;
+    letter-spacing: -0.01em; text-decoration: none; }
+.tp3d-home-link img { width: 28px; height: 28px; flex-shrink: 0; }
+.tp3d-home-link span { transition: color 0.15s; }
+.tp3d-home-link:hover span { color: #fff; }
+.tp3d-home-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
 .tp3d-generator-row { display: flex; align-items: stretch; gap: 8px; width: 100%; }
-.tp3d-translate-host:has(> .tp3d-translate) .tp3d-generator-row { width: calc(100% - 76px); }
+.tp3d-translate-host:has(> .tp3d-translate) .tp3d-home-row { flex-wrap: wrap; padding-top: 32px; }
 .tp3d-generator-row .tp3d-generator-switch { flex: 1 1 auto; min-width: 0; width: auto; }
 .tp3d-discord-link { flex: 0 0 auto; display: flex; align-items: center; justify-content: center; width: 44px; min-height: 44px;
     box-sizing: border-box; color: #5865F2; background-color: var(--surface-field); border: 1px solid var(--border);
@@ -1319,6 +1246,26 @@ input[aria-invalid=true] { border-color: var(--danger); }
 .tp3d-discord-link svg { width: 22px; height: 22px; }
 .tp3d-discord-link:hover { border-color: #5865F2; background-color: color-mix(in srgb, #5865F2 15%, var(--surface-field)); }
 .tp3d-discord-link:focus-visible { outline: none; border-color: #5865F2; box-shadow: 0 0 0 2px rgba(255,255,255,0.08); }
+.tp3d-home-row { display: flex; align-items: center; gap: 8px; margin: -4px 0 var(--space-4); padding: 0 0 10px; border-bottom: 1px solid var(--border); }
+.tp3d-home-row .tp3d-home-link { min-width: 0; margin: 0; padding: 0; border: 0; }
+.tp3d-menu-btn { flex: none; display: flex; align-items: center; justify-content: center; box-sizing: border-box; width: 36px; height: 36px; padding: 0;
+  border: 0; border-radius: 10px; background: none; color: var(--text-secondary); cursor: pointer; }
+.tp3d-home-row .tp3d-discord-link { width: 36px; height: 36px; min-height: 0; margin-left: auto; box-sizing: border-box; border-color: transparent; border-radius: 10px; }
+.tp3d-home-row .tp3d-discord-link svg { width: 20px; height: 20px; }
+.tp3d-menu-btn:hover, .tp3d-menu-btn[aria-expanded="true"] { background: var(--surface-field); color: var(--text-primary); }
+.tp3d-menu-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.tp3d-menu { position: fixed; z-index: calc(var(--z-modal) - 1); box-sizing: border-box; width: 270px; max-width: calc(100vw - 16px); overflow-y: auto; padding: 6px;
+  border: 1px solid var(--border); border-radius: 12px; background: var(--surface-panel); box-shadow: 0 10px 30px rgba(0,0,0,0.5); }
+.tp3d-menu[hidden] { display: none; }
+.tp3d-menu a { display: block; box-sizing: border-box; width: 100%; padding: 8px 10px; border-radius: 8px; color: var(--text-primary); font-size: 14px; font-weight: 500; line-height: 1.35; text-decoration: none; }
+.tp3d-menu hr { margin: 6px 10px; border: 0; border-top: 1px solid var(--border); }
+.tp3d-menu a:is(:hover, :focus-visible) { background: var(--surface-field); outline: none; }
+.tp3d-menu a:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
+.tp3d-menu-social { display: flex; gap: 4px; }
+.tp3d-menu .tp3d-menu-social a { flex: 1; display: flex; align-items: center; justify-content: center; height: 44px; padding: 0; }
+.tp3d-menu-social svg { width: 22px; height: 22px; }
+.tp3d-menu .tp3d-menu-social a:is(:hover, :focus-visible) { color: var(--brand); }
+.tp3d-menu small { display: block; color: var(--text-secondary); font-size: 12px; font-weight: 400; }
 .tp3d-generator-switch { display: flex; align-items: center; gap: 10px; width: calc(100% - 56px); box-sizing: border-box;
     margin: 0; padding: 6px 34px 6px 8px; min-height: 44px; font-family: inherit; font-size: 1.0625rem; font-weight: 600;
     text-align: left; color: var(--text-primary); background-color: var(--surface-field); border: 1px solid var(--border);
@@ -1400,7 +1347,7 @@ input[aria-invalid=true] { border-color: var(--danger); }
 .tp3d-library-rename { width: 100%; box-sizing: border-box; font: inherit; font-size: 12.5px; font-weight: 600; padding: 2px 5px;
     color: var(--text-primary); background: var(--surface-field); border: 1px solid var(--accent); border-radius: 4px; }
 /* Configuration / Model switch (picker_ui.js buildModeSwitch). */
-.tp3d-mode-switch { display: flex; width: calc(100% - 56px); box-sizing: border-box; margin: 6px 0 var(--space-2);
+.tp3d-mode-switch { display: flex; width: calc(100% - 56px); box-sizing: border-box; margin: 6px auto var(--space-2);
     padding: 3px; gap: 3px; background: var(--surface-field); border: 1px solid var(--border); border-radius: var(--radius-control); }
 .tp3d-mode-switch button { flex: 1; padding: 6px 8px; border: none; border-radius: 4px; background: transparent;
     color: var(--text-secondary); font-family: inherit; font-size: 0.8125rem; font-weight: 600; cursor: pointer; }

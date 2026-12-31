@@ -1,0 +1,157 @@
+/* The Settings popup's Elements tab (assets/elements_tab.js): the list of
+   elements beside the selected one's settings, or one after the other on a phone. */
+#settings-panel-elements.active { display: flex; overflow: hidden; padding-right: 0; }
+.el-tab { --el-line: #3b3f43; flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 12px; font-size: 14px; line-height: 1.4; }
+.el-tab button { font: inherit; color: inherit; cursor: pointer; }
+.el-tab :is(h3, p) { margin: 0; }
+.el-tab .guide-pinned { outline: none; }
+.el-tab .el-label { font-weight: 600; color: var(--text-primary); }
+.el-tab .el-hint, .el-tab .el-note { font-size: 13px; color: var(--text-muted); }
+.el-tab .el-link { padding: 0; border: 0; background: none; color: var(--focus); font-size: 13px; font-weight: 500; text-decoration: underline; text-underline-offset: 3px; }
+
+/* Where the map data comes from */
+.el-source { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.el-segments { display: flex; gap: 2px; padding: 3px; border-radius: 10px; background: var(--surface-base); }
+.el-segments button { min-height: 32px; padding: 0 12px; border: 0; border-radius: 8px; background: none; color: var(--text-secondary); font-weight: 500; white-space: nowrap; }
+.el-segments button:hover:not(.active) { background: var(--surface-raised); }
+.el-segments button.active { background: var(--accent); color: #fff; }
+.el-segments .el-short { display: none; }
+
+.el-columns { flex: 1; min-height: 0; display: flex; gap: 16px; }
+:is(.el-list, .el-detail) { overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--accent) transparent; }
+
+/* The list */
+.el-list { flex: 0 0 268px; box-sizing: border-box; padding: 1px; display: flex; flex-direction: column; gap: 2px; }
+.el-row { flex: none; display: flex; align-items: center; min-height: 42px; border-radius: 10px; }
+.el-row:hover { background: var(--surface-raised); }
+.el-row.selected { background: #33363a; box-shadow: inset 0 0 0 1px var(--text-secondary); }
+.el-row.off { color: var(--text-muted); }
+.el-tab .el-pick { flex: 1; min-width: 0; align-self: stretch; display: flex; align-items: center; gap: 10px; padding: 0 6px 0 7px; border: 0; border-radius: 10px; background: none; text-align: left; }
+.el-name { flex: 1; min-width: 0; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.el-icon { flex: none; box-sizing: border-box; width: 28px; height: 28px; padding: 5px; border-radius: 8px; background: var(--surface-raised); color: var(--text-muted); display: grid; place-items: center; }
+.el-icon svg { display: block; width: 100%; height: 100%; }
+.el-icon.on { color: #141516; }
+:is(.el-pick[data-element="all"], .el-detail[data-element="all"]) .el-icon { background: var(--accent); color: #fff; }
+.el-badge { flex: none; padding: 1px 7px; border-radius: 6px; background: #3b4046; color: var(--text-primary); font-size: 12px; font-weight: 500; }
+.el-tab .el-more { flex: none; display: flex; align-items: center; gap: 8px; min-height: 42px; margin-top: 6px; padding: 0 10px; border: 0; border-top: 1px solid var(--el-line); background: none; color: var(--text-secondary); text-align: left; }
+.el-more .el-name { font-weight: 600; }
+.el-more .el-count { font-size: 13px; color: var(--text-muted); }
+.el-more:hover { color: var(--text-primary); }
+.el-tab .el-add { flex: none; min-height: 40px; margin-top: 4px; border: 1px dashed var(--line-strong); border-radius: 10px; background: none; font-weight: 500; }
+.el-add:hover { background: var(--surface-raised); }
+.el-list .el-note { margin: 8px 10px; }
+
+/* On/off switches: a small one in the list, a larger one in the settings */
+.el-tab .el-switch { flex: none; width: 48px; min-height: 40px; padding: 0; border: 0; border-radius: 10px; background: none; display: grid; place-items: center; }
+.el-switch > span { position: relative; display: block; width: 32px; height: 18px; border-radius: 9px; background: var(--accent); }
+.el-switch > span::before { content: ''; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: #e4e6e7; transition: transform .12s; }
+.el-switch[aria-checked="true"] > span { background: var(--send-action); }
+.el-switch[aria-checked="true"] > span::before { background: var(--on-action); transform: translateX(14px); }
+.el-detail .el-switch { width: 44px; }
+.el-detail .el-switch > span { width: 44px; height: 24px; border-radius: 12px; }
+.el-detail .el-switch > span::before { top: 3px; left: 3px; width: 18px; height: 18px; }
+.el-detail .el-switch[aria-checked="true"] > span::before { transform: translateX(20px); }
+
+/* The selected element */
+.el-detail { flex: 1; min-width: 0; box-sizing: border-box; padding: 16px 20px 18px; border-radius: 14px; background: var(--set-section-bg); }
+/* A single element wears its color, so it can't be taken for All elements */
+.el-detail:not([data-element="all"]) { border-top: 4px solid var(--el-color); }
+.el-detail:not([data-element="all"]).off { border-top-color: var(--accent); }
+.el-head { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
+.el-head .el-icon { width: 40px; height: 40px; padding: 8px; border-radius: 11px; }
+.el-title { flex: 1; min-width: 0; }
+.el-title h3 { font-size: 18px; font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; }
+.el-onoff { flex: none; display: flex; align-items: center; gap: 10px; font-weight: 500; }
+.el-tab .el-back { display: none; }
+.el-body { display: flex; flex-direction: column; gap: 16px; }
+.el-detail.off .el-body { opacity: .55; }
+
+.el-group { display: flex; gap: 8px; }
+.el-group > .el-label { flex: none; width: 82px; padding-top: 6px; }
+.el-chips { flex: 1; display: flex; flex-wrap: wrap; gap: 6px; }
+.el-chip { position: relative; display: flex; align-items: center; gap: 7px; min-height: 32px; padding: 0 12px 0 9px; border-radius: 9px; color: var(--text-secondary); font-weight: 500; box-shadow: inset 0 0 0 1px var(--set-input-border); cursor: pointer; }
+.el-chip input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: inherit; }
+.el-chip::before { content: ''; flex: none; width: 14px; height: 14px; background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='3' stroke-linecap='round'%3E%3Cpath d='M12 6v12M6 12h12'/%3E%3C/svg%3E") center / contain no-repeat; }
+.el-chip:has(input:checked) { background: var(--accent); color: #fff; box-shadow: none; }
+.el-chip:has(input:checked)::before { mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E"); }
+.el-chip:hover:not(.locked) { color: #fff; }
+.el-chip.locked { cursor: not-allowed; }
+.el-chip:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+.el-shared { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 10px; background: var(--set-input-bg); }
+.el-shared-text { flex: 1 1 150px; display: flex; flex-direction: column; }
+.el-tab .el-for-all { margin-left: 8px; font-size: 12px; font-weight: 400; color: var(--text-muted); }
+.el-modes-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; margin-bottom: 8px; }
+.settings-modal-box .el-modes .element-mode-switch { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; padding: 0; border: 0; background: none; }
+.settings-modal-box .el-modes .element-mode-btn { height: auto; min-height: 0; padding: 6px 4px 9px; border: 0; border-radius: 10px; background: var(--set-input-bg); color: var(--text-primary);
+  box-shadow: inset 0 0 0 1px var(--border); display: flex; flex-direction: column; align-items: center; gap: 2px; line-height: 1.3; white-space: normal; text-align: center; }
+#settings-panel-elements .el-modes .element-mode-btn.active { background: #23392d; box-shadow: inset 0 0 0 2px var(--send-action); color: #fff; }
+.settings-modal-box .el-modes .element-mode-btn:hover:not(.active) { background: var(--surface-raised); }
+.el-modes .element-mode-btn img { display: block; width: 100%; max-width: 132px; height: auto; pointer-events: none; }
+.el-mode-name { font-size: 13.5px; font-weight: 600; }
+.el-mode-sub { font-size: 13px; font-weight: 400; color: var(--text-secondary); }
+.settings-modal-box .el-plain .element-mode-btn { padding: 12px 8px; justify-content: center; }
+
+.el-setting { display: flex; align-items: center; gap: 14px; min-height: 46px; box-sizing: border-box; padding: 5px 0; border-top: 1px solid var(--el-line); }
+.el-setting.tall { flex-wrap: wrap; padding: 10px 0; }
+.el-setting.tall .el-setting-text { flex-basis: 100%; }
+.el-setting-text { flex: 1; min-width: 0; }
+.el-setting .el-label { display: block; font-weight: 500; }
+.el-help { font-size: 13px; line-height: 1.35; color: var(--text-muted); }
+/* The guide beside it says the same */
+.settings-modal-box:not(.guide-hidden) .el-help:not(.shown) { display: none; }
+.el-help.warning-text { color: var(--warning); }
+.el-help.warning-text:empty, .el-message:empty { display: none; }
+.el-message { flex-basis: 100%; font-size: 13px; }
+.el-message.error-text { color: var(--danger); }
+.el-message.warning-text { color: var(--warning); }
+.el-number, .el-range { flex: none; display: flex; align-items: center; gap: 8px; }
+.el-unit { width: 30px; font-size: 13px; color: var(--text-secondary); }
+.el-tab :is(input[type=number], input[type=text], select, textarea) { box-sizing: border-box; border: 1px solid var(--set-input-border); border-radius: var(--radius-control); background: var(--set-input-bg); color: var(--text-primary); font-family: inherit; }
+.el-tab :is(input[type=number], input[type=text], select) { height: 34px; padding: 0 8px 0 10px; font-size: 14px; }
+.el-tab input[type=number] { width: 84px; }
+.el-tab input[type=text] { flex: 1.5 1 0; min-width: 0; }
+.el-tab textarea { width: 100%; padding: 8px 10px; resize: vertical; font: 13px/1.5 ui-monospace, Consolas, monospace; }
+.el-tab input[type=color] { flex: none; width: 52px; height: 34px; padding: 3px; border: 1px solid var(--set-input-border); border-radius: var(--radius-control); background: var(--set-input-bg); cursor: pointer; }
+.el-range input { width: 130px; }
+.el-range-value { width: 38px; text-align: right; }
+
+.el-own { display: flex; align-items: center; gap: 10px; min-height: 44px; border-top: 1px solid var(--el-line); }
+.el-owns > .el-label { margin-bottom: 4px; }
+.el-own .el-link { font-size: 14px; color: var(--text-primary); text-decoration-color: var(--line-strong); }
+.el-own .el-hint { flex: 1; }
+
+.el-tab .el-small { min-height: 32px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--surface-raised); font-size: 13px; font-weight: 500; }
+.el-small:hover { background: var(--surface-hover); }
+.el-tab .el-remove { align-self: flex-start; min-height: 36px; padding: 0 14px; border: 0; border-radius: 10px; background: #35282a; color: var(--danger); font-weight: 500; }
+.el-tab :is(button, input, select, textarea):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.el-pick:focus-visible, .el-more:focus-visible { outline-offset: -2px !important; }
+
+/* Beside the list the guide needs less room than on the other tabs */
+@media (min-width: 70.01rem) {
+  .settings-modal-body:has(#settings-panel-elements.active) .settings-modal-right { flex-basis: clamp(17rem, 27%, 24rem); }
+}
+@media (max-width: 760px) {
+  .el-list { flex-basis: 100%; }
+  .el-row { min-height: 48px; }
+  .el-row.selected { background: none; box-shadow: none; }
+  .el-pick[data-element="all"]::after { content: ''; flex: none; width: 9px; height: 9px; margin-right: 18px; border: solid var(--text-muted); border-width: 2px 2px 0 0; transform: rotate(45deg); }
+  .el-detail { display: none; padding: 10px 14px 16px; }
+  .el-tab.show-detail :is(.el-list, .el-source) { display: none; }
+  .el-tab.show-detail .el-detail { display: block; }
+  .el-tab .el-back { flex: none; width: 44px; height: 44px; margin: 0 -8px 0 -12px; padding: 0; border: 0; background: none; display: grid; place-items: center; }
+  .el-segments { flex: 1 1 100%; }
+  .el-segments button { flex: 1; min-height: 40px; }
+  .el-segments .el-long { display: none; }
+  .el-segments .el-short { display: inline; }
+  .el-group { flex-direction: column; }
+  .el-group > .el-label { width: auto; padding: 0; }
+  .el-chip, .el-tab .el-shared .el-small { min-height: 40px; }
+  .el-shared-text { flex-basis: 100%; }
+  .el-tab .el-shared .el-small { flex: 1 1 auto; }
+  .el-tab .el-for-all { display: block; margin: 0; }
+  .el-setting { padding: 8px 0; }
+  .el-tab :is(input[type=number], input[type=text], input[type=color], select) { height: 42px; }
+  .el-tab .el-more { min-height: 48px; }
+}

@@ -38,11 +38,11 @@ if "TrailPrint3D" not in bpy.context.preferences.addons:
 from TrailPrint3D import constants as const
 from TrailPrint3D.progress import WarningsOverlay
 from TrailPrint3D.props import set_road_active
-from TrailPrint3D.utils import color_styles, ui_state
+from TrailPrint3D.utils import color_styles, own_modes, ui_state
 from TrailPrint3D.utils import elevation as _elevation_module
 from TrailPrint3D.utils.dataclasses import GenerationContext
 from TrailPrint3D.utils.generation import elements as _elements
-from TrailPrint3D.utils.osm import extras, fetch_group, fetch_utils
+from TrailPrint3D.utils.osm import extras, fetch_group, fetch_utils, trees
 from TrailPrint3D.utils.osm.roads import TIER_TAGS
 
 # Synthetic Overpass data must never land in the user's real cache.
@@ -140,7 +140,11 @@ def test_every_kind_is_in_overlap_priority():
     assert order.index("skilift") < order.index("water")
     assert order.index("skislope") < order.index("skiarea")
     assert order.index("forest") < order.index("skiarea")
-    assert order[-1] == "ocean"
+    # The sea outranks all land, water and lines outrank the sea.
+    assert order.index("water") + 1 == order.index("ocean")
+    assert order.index("ocean") < min(order.index(k) for k in ("sports", "golf", "beach", "forest", "city"))
+    # One order for every element mode: the texture's, from its end.
+    assert order == [k.lower() for k in reversed(const._RASTER_ORDER) if k not in ("ROADS", "TRAIL")]
     assert order.index("water") < order.index("forest") < order.index("greenspace") < order.index("city")
 
 
@@ -153,19 +157,19 @@ def test_sub_flags_and_ui_state_composite():
     assert ui_state._COMPOSITE_MASTER_FLAGS["extras"] == extras.MASTER_FLAG
     for flag in extras.SUB_FLAGS:
         assert flag in ui_state._ATTR_TO_ADVANCED_KEY, flag
-    for attr in ("el_xLineWidth", "el_xLineHeight", "el_xArea", "el_sRailwayWidth",
-                 "el_sRailwayHeight"):
+    for attr in ("ownSkiWidth", "ownSkiHeight", "ownRunwayWidth", "ownRunwayHeight", "ownWallHeight", "el_xWallMultiplier", "el_xArea"):
         assert attr in ui_state._ATTR_TO_ADVANCED_KEY, attr
 
 
 def test_picker_js_mirrors_sub_flags():
     root = os.path.join(_REPO_ROOT, "TrailPrint3D", "assets")
-    expected = [ui_state._ATTR_TO_ADVANCED_KEY[f] for f in extras.SUB_FLAGS]
+    # The page has its own order (SUB_FLAGS only ever grows at its end).
+    expected = sorted(ui_state._ATTR_TO_ADVANCED_KEY[f] for f in extras.SUB_FLAGS)
     with open(os.path.join(root, "element_status.js"), encoding="utf-8") as fh:
         status_js = fh.read()
     match = re.search(r"extras: \{ subflags: \[([^\]]*)\], bootstrap: \[([^\]]*)\]", status_js)
     assert match, "TP3D_COMPOSITE_FLAGS.extras missing"
-    assert re.findall(r"'(\w+)'", match.group(1)) == expected
+    assert sorted(re.findall(r"'(\w+)'", match.group(1))) == expected
     assert re.findall(r"'(\w+)'", match.group(2)) == [
         ui_state._ATTR_TO_ADVANCED_KEY[f] for f in extras.BOOTSTRAP_FLAGS
     ]
@@ -176,9 +180,9 @@ def test_picker_js_mirrors_sub_flags():
     ]
     with open(os.path.join(root, "settings_modal.js"), encoding="utf-8") as fh:
         modal_js = fh.read()
-    block = modal_js[modal_js.index("    extras: {\n        checkboxes"):]
-    block = block[: block.index("numberFields")]
-    assert re.findall(r"key: '(\w+)'", block) == expected
+    block = modal_js[modal_js.index("    extras: { checkboxes"):]
+    block = block[: block.index("    ] }")]
+    assert sorted(re.findall(r"key: '(\w+)'", block)) == expected
     assert os.path.exists(os.path.join(root, "prog_extras.svg"))
 
 
@@ -223,7 +227,7 @@ def test_classify_exclusions():
     route = {"type": "relation", "id": 5, "tags": {"type": "route", "piste:type": "nordic"}}
     assert extras.classify(route, k) == []
     mp = {"type": "relation", "id": 6, "tags": {"type": "multipolygon", "piste:type": "downhill"}}
-    assert extras.classify(mp, k) == ["SKISLOPE"]
+    assert extras.classify(mp, k) == ["SKISLOPEAREA"]
     assert extras.classify(_way(7, {"aerialway": "chair_lift"}), k) == ["SKILIFT"]
     assert extras.classify(_way(8, {"aerialway": "goods"}), k) == []
     assert extras.classify(_way(9, {"aerialway": "zip_line"}), k) == []
@@ -273,10 +277,11 @@ def test_ski_slopes_by_difficulty():
         }
         for i, (difficulty, kind) in enumerate(expected.items()):
             assert extras.classify(piste(i, difficulty), kinds) == [kind], (difficulty, kind)
-        # Multipolygon areas split too; route relations stay out.
+        # Areas aren't colored by difficulty; route relations stay out.
         mp = {"type": "relation", "id": 50, "tags": {
             "type": "multipolygon", "piste:type": "downhill", "piste:difficulty": "advanced"}}
-        assert extras.classify(mp, kinds) == ["SKIADVANCED"]
+        assert extras.classify(mp, kinds) == []
+        assert extras.classify(mp, [*kinds, "SKISLOPEAREA"]) == ["SKISLOPEAREA"]
         route = {"type": "relation", "id": 51, "tags": {
             "type": "route", "piste:type": "downhill", "piste:difficulty": "advanced"}}
         assert extras.classify(route, kinds) == []
@@ -298,6 +303,137 @@ def test_ski_slopes_by_difficulty():
         _all_extras_off(tp3d)
 
 
+def test_slope_areas():
+    """A slope drawn as an area is SKISLOPEAREA (on with Ski Areas), its
+    outline no slope line; a closed way without area=yes stays a line."""
+    tp3d = _tp3d()
+    lines = ["SKISLOPE", "SKINORDIC", *extras.DIFFICULTY_KINDS]
+    k = [*lines, "SKISLOPEAREA"]
+    ring = (1, 2, 3, 1)
+    slope = {"piste:type": "downhill"}
+    assert extras.classify(_way(1, slope, ring), k) == ["SKISLOPE"]
+    assert extras.classify(_way(2, {**slope, "area": "yes"}, ring), k) == ["SKISLOPEAREA"]
+    assert extras.classify(_way(3, {**slope, "area": "yes"}), k) == ["SKISLOPE"]
+    assert extras.classify(_way(4, {"piste:type": "sled", "area": "yes"}, ring), k) == []
+
+    relation = {"type": "relation", "id": 9, "tags": {**slope, "type": "multipolygon"},
+                "members": [{"type": "way", "ref": r, "role": "outer"} for r in (5, 6, 7)]}
+    outline = _way(5, slope)
+    nordic = _way(6, {"piste:type": "nordic"})  # a trail along the edge stays
+    plain = _way(7, {})
+    other = _way(8, slope)
+    answer = [relation, outline, nordic, plain, other]
+    assert extras.slope_edges(answer) == {5}
+    assert [e["id"] for e in extras.split_response("SKISLOPE", answer)] == [8]
+    assert [e["id"] for e in extras.split_response("SKINORDIC", answer)] == [6]
+    assert extras.split_response("SKISLOPEAREA", answer) is answer
+    # The same split of one combined answer.
+    edges = extras.slope_edges(answer)
+    assert [extras.classify(e, k, edges) for e in answer] == [
+        ["SKISLOPEAREA"], [], ["SKINORDIC"], [], ["SKISLOPE"]]
+    assert fetch_utils.cache_kind_version("SKISLOPE") != "SKISLOPE"
+
+    try:
+        tp3d.show_extras = True
+        tp3d.el_xSkiAreaActive = True
+        assert extras.kind_active(tp3d, "SKISLOPEAREA") and extras.kind_active(tp3d, "SKIAREA")
+        tp3d.el_xSkiAreaActive = False
+        tp3d.el_xSkiActive = True
+        assert not extras.kind_active(tp3d, "SKISLOPEAREA")
+        tp3d.el_minArea = 5
+        assert extras.area_threshold(tp3d, "SKISLOPEAREA") == 0
+        assert extras.area_threshold(tp3d, "PLAZA") == 5
+    finally:
+        tp3d.el_minArea = 0
+        _all_extras_off(tp3d)
+
+
+def test_squares():
+    k = ["PLAZA"]
+    ring = (1, 2, 3, 1)
+    area = {"highway": "pedestrian", "area": "yes"}
+    assert extras.classify(_way(1, area, ring), k) == k
+    assert extras.classify(_way(2, {"area:highway": "footway"}, ring), k) == k
+    assert extras.classify({"type": "relation", "id": 3, "tags": {
+        "type": "multipolygon", "highway": "pedestrian"}}, k) == k
+    assert extras.classify(_way(4, {"highway": "pedestrian"}, ring), k) == []  # a street in a ring
+    assert extras.classify(_way(5, {"place": "square"}, ring), k) == []
+    for extra in ({"tunnel": "yes"}, {"indoor": "yes"}, {"layer": "-1"}):
+        assert extras.classify(_way(6, {**area, **extra}, ring), k) == [], extra
+    assert extras.classify(_way(7, {**area, "layer": "1"}, ring), k) == k
+    settings = fetch_utils.OsmFetchSettings(0, 1, 10.0, {}, False, False, False)
+    query = fetch_group._build_union_query(46, 7, 46.1, 7.1, k, settings)
+    assert 'way["area:highway"~"^(pedestrian|footway)$"]' in query
+    limits = {key: limit for key, _on, limit, *_rest in extras.coloring_entries(100)}
+    assert limits["plaza"] == const.PLAZA_MAXSIZE and limits["beach"] == 100
+
+
+def test_squares_replace_their_streets():
+    """With Squares on, a pedestrian area isn't drawn as a street as well."""
+    from unittest.mock import patch
+
+    from TrailPrint3D.utils.osm import fetch_solo
+
+    tp3d = _tp3d()
+    nodes = [{"type": "node", "id": i, "lat": 46.0 + i / 1000, "lon": 7.0} for i in (1, 2, 3)]
+    data = {"elements": [*nodes, _way(1, {"highway": "pedestrian", "area": "yes"}, (1, 2, 3, 1)),
+                         _way(2, {"highway": "pedestrian"})]}
+    saved = tp3d.sMapInKm
+    try:
+        with patch.object(fetch_solo, "fetch_osm_data", return_value=data):
+            def count():
+                tiers = fetch_solo.fetch_tier_polylines(
+                    46.0, 7.0, 46.1, 7.1, {"pedestrian": {"pedestrian"}}, {"pedestrian": True},
+                    False, frozenset())
+                return len(tiers["pedestrian"])
+            tp3d.show_extras = True
+            tp3d.el_xPlazaActive = False
+            tp3d.sMapInKm = 5
+            assert count() == 2
+            tp3d.el_xPlazaActive = True
+            assert count() == 1
+            tp3d.sMapInKm = const.PLAZA_MAXSIZE + 1  # too big for squares
+            assert count() == 2
+    finally:
+        tp3d.sMapInKm = saved
+        _all_extras_off(tp3d)
+
+
+def test_railways_beside_roads():
+    """Railways win where they cross a road; separate pieces keep the cut
+    tolerance to each other."""
+    from types import SimpleNamespace
+
+    from shapely.geometry import box
+
+    gen = SimpleNamespace(
+        elevation=SimpleNamespace(el_sCutTolerance=0.2), runtime=SimpleNamespace(sScaleHor=10.0))
+    road, rail = box(-5, -0.5, 5, 0.5), box(-0.5, -5, 0.5, 5)
+    left = _elements._beside_railways(gen, {"_line_polys": {"RAILWAY": rail}}, road, False)
+    assert math.isclose(left.area, 9.0, abs_tol=1e-6)
+    left = _elements._beside_railways(gen, {"_line_polys": {"RAILWAY": rail}}, road, True)
+    assert math.isclose(left.area, 8.6, abs_tol=1e-6)
+    assert _elements._beside_railways(gen, {}, road, True) is road
+    assert _elements._beside_railways(gen, {"_line_polys": {"RAILWAY": road}}, road, False) is None
+
+
+def test_railways_as_roads():
+    tp3d = _tp3d()
+    saved = tp3d.el_sMultiplier, tp3d.el_sEnforceMinWidth, tp3d.el_sHeight
+    try:
+        tp3d.el_sEnforceMinWidth = False
+        tp3d.el_sMultiplier = 2.0
+        assert math.isclose(extras.line_width(tp3d, "RAILWAY", 100.0), 2 * 3 * 0.2 * 100 * 0.01 * 2, rel_tol=1e-6)
+        assert not extras.railways_widened(tp3d, 1.0)
+        tp3d.el_sEnforceMinWidth = True
+        assert math.isclose(extras.line_width(tp3d, "RAILWAY", 1.0), 0.4, rel_tol=1e-6)
+        assert extras.railways_widened(tp3d, 1.0)
+        tp3d.el_sHeight = 0.7
+        assert math.isclose(extras.line_height(tp3d, "RAILWAY"), 0.7, rel_tol=1e-6)
+    finally:
+        tp3d.el_sMultiplier, tp3d.el_sEnforceMinWidth, tp3d.el_sHeight = saved
+
+
 def test_city_walls():
     settings = fetch_utils.OsmFetchSettings(0, 1, 10.0, {}, False, False, False)
     query = fetch_group._build_union_query(46, 7, 46.1, 7.1, ["CITYWALL"], settings)
@@ -311,7 +447,6 @@ def test_city_walls():
     assert extras.classify(_way(3, {"historic": "castle"}), k) == []
     # A ring wall around an old town is still a line, not a filled area.
     assert extras.is_line_way("CITYWALL", {"barrier": "city_wall"}, closed=True)
-    assert extras.ribbon_half_width("CITYWALL", {}, 10.0, 0.6) == 0.3
     assert extras.chip_key("CITYWALL") == "extras"
     assert "el_xCityWallActive" in extras.SUB_FLAGS
 
@@ -382,6 +517,37 @@ def test_ribbon_half_width():
     assert math.isclose(extras.ribbon_half_width("RUNWAY", {"width": "50 m"}, 100.0, 0.1), 2.5)
 
 
+def test_city_walls_use_their_real_width():
+    def width_m(tags, multiplier=1.0):
+        # 1000 mm per km: 1 mm is 1 m. Line Width (0.6) plays no part.
+        return 2 * extras.ribbon_half_width("CITYWALL", tags, 1000.0, 0.6, multiplier)
+
+    for tags, expected in (
+        ({"barrier": "city_wall"}, 2.0),
+        ({"historic": "citywalls"}, 2.0),
+        ({"barrier": "wall"}, 0.5),
+        ({"barrier": "retaining_wall"}, 0.5),
+        ({}, 0.5),
+        ({"barrier": "wall", "width": "3"}, 3.0),
+        ({"barrier": "wall", "width": "1,5 m"}, 1.5),
+        # Not metres, or no wall's width: ignored.
+        ({"barrier": "wall", "width": "30 cm"}, 0.5),
+        ({"barrier": "city_wall", "width": "40"}, 2.0),
+        ({"barrier": "city_wall", "width": "6'"}, 2.0),
+    ):
+        assert math.isclose(width_m(tags), expected), (tags, width_m(tags))
+    assert math.isclose(width_m({"barrier": "city_wall"}, 3.0), 6.0)
+    # Never an empty shape, however small the scale.
+    assert math.isclose(2 * extras.ribbon_half_width("CITYWALL", {}, 1.0, 0.6), 0.02)
+
+
+def test_slope_kind_in_the_preview():
+    for difficulty, kind in ((None, "SKISLOPE"), ("easy", "SKISLOPE"), ("novice", "SKINOVICE"),
+                             ("intermediate", "SKIINTERMEDIATE"), ("expert", "SKIADVANCED"),
+                             ("extreme", "SKIFREERIDE")):
+        assert extras.slope_kind({"piste:difficulty": difficulty} if difficulty else {}) == kind, difficulty
+
+
 # ---------------------------------------------------------------------------
 # Composite chip
 # ---------------------------------------------------------------------------
@@ -395,9 +561,11 @@ def test_extras_toggle_and_fetch_items():
     with patch.object(ui_state, "save_generator_settings", lambda _t: None):
         assert ui_state.build_element_toggle_states(tp3d)["extras"] is False
         ui_state.apply_element_toggle(tp3d, "extras")
-        assert tp3d.show_extras and tp3d.el_xSkiActive  # bootstrap
+        assert tp3d.show_extras
+        assert not any(getattr(tp3d, f) for f in extras.SUB_FLAGS)  # nothing ticked by itself
         assert ui_state.build_element_toggle_states(tp3d)["extras"] is True
         tp3d.el_xGolfActive = True
+        tp3d.el_xSkiActive = True
         ui_state.apply_element_toggle(tp3d, "extras")  # off: remembers the mix
         assert not tp3d.show_extras and tp3d.el_xGolfActive
         remembered = ui_state.build_composite_remembered_state(tp3d)["extras"]
@@ -512,7 +680,10 @@ def test_custom_slot_activation_and_registry():
     # An Area slot keeps open ways as Width lines (a lift matched by its tags).
     assert extras.is_line_way("CUSTOM1", {}, closed=False)
     assert not extras.is_line_way("CUSTOM1", {}, closed=True)
+    assert extras.area_threshold(tp3d, "CUSTOM1") == tp3d.el_minArea
+    tp3d.el_minAreaOwn = True  # from before the shared Smallest area
     assert extras.area_threshold(tp3d, "CUSTOM1") == 2.5
+    tp3d.el_minAreaOwn = False
     assert extras.area_threshold(tp3d, "CUSTOM2") == 0.0
     assert math.isclose(extras.line_width(tp3d, "CUSTOM2"), 0.9, rel_tol=1e-6)
     assert extras.overpass_filters(["CUSTOM2"]) == ['way["barrier"="fence"]']
@@ -522,9 +693,9 @@ def test_custom_slot_activation_and_registry():
     assert extras.classify({**rel, "tags": {"amenity": "parking"}}, ["CUSTOM1"]) == []
     keys = [i["key"] for i in ui_state.build_fetch_items(map_km=10)]
     assert keys.count("extras") == 1
-    # Line customs rank above water, area customs below it.
+    # Customs rank above water, lines and areas alike.
     order = _elements._terrain_priority_order()
-    assert order.index("custom2") < order.index("water") < order.index("custom1")
+    assert max(order.index("custom1"), order.index("custom2")) < order.index("water")
     # Cache key follows the rules.
     key_before = fetch_utils.cache_kind_version("CUSTOM1")
     assert key_before.startswith("CUSTOM1#")
@@ -597,6 +768,8 @@ def _fake_get_tile_elevation(gen_or_obj, progress_cb=None):
 
 # Extra (wid, tags, x) N-S lines a test adds to _fake_overpass.
 _FIXTURE_EXTRA_LINES = []
+# Extra (wid, tags, x0, x1, y0, y1) boxes, the same way.
+_FIXTURE_EXTRA_BOXES = []
 
 
 def _fake_overpass(query, *_args, **_kwargs):
@@ -634,6 +807,8 @@ def _fake_overpass(query, *_args, **_kwargs):
     square(204, {"leisure": "pitch"}, 0.0, 2.5, 0.4)
     square(205, {"landuse": "vineyard"}, 2.0, 2.5, 0.4)
     square(206, {"amenity": "parking"}, -2.5, 2.5, 0.4)  # custom area slot
+    square(207, {"highway": "pedestrian", "area": "yes"}, 3.0, -2.5, 0.4)
+    square(208, {"piste:type": "downhill", "area": "yes"}, -3.0, -2.5, 0.4)
     line(107, {"barrier": "fence"}, 3.5, -1.5, 1.5)  # custom line slot
     line(109, {"barrier": "city_wall"}, -3.0, -1.5, 1.5)
     # An open way the custom AREA slot's tags match (a lift-like thin
@@ -641,6 +816,9 @@ def _fake_overpass(query, *_args, **_kwargs):
     line(108, {"amenity": "parking"}, -3.5, -1.5, 1.5)
     for wid, tags, x in _FIXTURE_EXTRA_LINES:
         line(wid, tags, x, -1.5, 1.5)
+    for wid, tags, x0, x1, y0, y1 in _FIXTURE_EXTRA_BOXES:
+        ids = [node(clat + y * dlat, clon + x * dlon) for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1))]
+        elements.append(_way(wid, tags, ids + [ids[0]]))
     return {"elements": elements}
 
 
@@ -658,7 +836,7 @@ def _reset_generation_scene(mode):
     tp3d.elementChoice = True
     tp3d.elementSource = "OSM"
     tp3d.elementMode = mode
-    tp3d.el_xSingleExtruder = False
+    _separate_lines(tp3d, False)
     tp3d.disableCache = True
     tp3d.disable_auto_export = True
     tp3d.disable_3mf_export = True
@@ -671,23 +849,23 @@ def _reset_generation_scene(mode):
     for road_id in TIER_TAGS:
         set_road_active(tp3d, road_id, False)
     tp3d.col_grActive = True  # vineyard square
-    tp3d.col_grArea = 0
+    tp3d.el_minArea = 0
     tp3d.show_extras = True
     for flag in extras.SUB_FLAGS:
         setattr(tp3d, flag, True)
     tp3d.show_roads = True  # railways only -- every road tier stays off
     tp3d.el_sRailwayActive = True
     tp3d.el_xSkiDifficulty = False
-    tp3d.el_sRailwayWidth = 0.8
-    tp3d.el_xLineWidth = 0.6
-    # Lines have their own heights, all different from the roads'.
+    tp3d.el_sMultiplier = 2.0  # the railways' width too
+    tp3d.ownSkiWidth = tp3d.ownRunwayWidth = 0.6
+    tp3d.el_xWallMultiplier = 20.0  # a 2 m city wall comes out 40 m wide
+    # Lines have their own height, different from the roads' and railways'.
     tp3d.el_sHeight = 0.4
-    tp3d.el_sRailwayHeight = 0.25
-    tp3d.el_xLineHeight = 0.3
-    tp3d.el_xArea = 0
+    tp3d.ownSkiHeight = tp3d.ownRunwayHeight = tp3d.ownWallHeight = 0.3
+    tp3d.el_minArea = 0
     _set_custom(tp3d, [
-        {"name": "Parking", "geometry": "AREA", "tags": "amenity=parking", "area": 0},
-        {"name": "Fences", "geometry": "LINE", "tags": "barrier=fence", "width": 0.7},
+        {"name": "Parking", "geometry": "AREA", "tags": "amenity=parking", "area": 0, "height": 0.3},
+        {"name": "Fences", "geometry": "LINE", "tags": "barrier=fence", "width": 0.7, "height": 0.3},
     ])
     tp3d.file_path = os.path.join(_RESOURCES_DIR, "3BergeTour.gpx")
     tp3d.trailName = f"extras_{mode.lower()}"
@@ -751,11 +929,11 @@ def _cleanup(objects):
 # Every line of the fixture (_fake_overpass) and its printed width (mm);
 # the runway's is its real 60 m, scaled (see _check_line_strips).
 _LINE_WIDTHS = {
-    "SKISLOPE": 0.6, "SKILIFT": 0.6, "SKINORDIC": 0.6, "RAILWAY": 0.8,
-    "RUNWAY": None, "CITYWALL": 0.6, "CUSTOM1": 0.6, "CUSTOM2": 0.7,
+    "SKISLOPE": 0.6, "SKILIFT": 0.6, "SKINORDIC": 0.6, "RAILWAY": "road",
+    "RUNWAY": None, "CITYWALL": None, "CUSTOM1": 0.6, "CUSTOM2": 0.7,
 }
 # Kinds left with a colored area once their lines are strips.
-_AREA_KINDS = {"SKIAREA", "BEACH", "GOLF", "SPORTS", "CUSTOM1", "GREENSPACE"}
+_AREA_KINDS = {"SKIAREA", "SKISLOPEAREA", "PLAZA", "BEACH", "GOLF", "SPORTS", "CUSTOM1", "GREENSPACE"}
 
 
 def _line_strips(new):
@@ -777,14 +955,17 @@ def _check_line_strips(mode, new, widths=None):
         co = [strip.matrix_world @ v.co for v in strip.data.vertices]
         assert co, (mode, kind)
         width = max(c.x for c in co) - min(c.x for c in co)
+        if line_w == "road":
+            line_w = extras.line_width(_tp3d(), kind, _tp3d().sScaleHor)
         if line_w is None:
-            line_w = max(0.6, 0.060 * _tp3d().sScaleHor)
+            real = 0.060 if kind == "RUNWAY" else 0.040
+            line_w = max(0.6 if kind == "RUNWAY" else 0.0, real * _tp3d().sScaleHor)
         assert 0.6 * line_w < width < 1.5 * line_w, (mode, kind, width, line_w)
-        # Its own height (Line Height / Railway Height), not the roads':
+        # Line Height, not the roads' (railways: theirs):
         # its top sits that far above its bottom (on the terrain, or
         # deeper for Single Extruder's full-depth piece).
         height = extras.line_height(_tp3d(), kind)
-        expected = _tp3d().el_sRailwayHeight if kind == "RAILWAY" else _tp3d().el_xLineHeight
+        expected = _tp3d().el_sHeight if kind == "RAILWAY" else 0.3
         assert math.isclose(height, expected, rel_tol=1e-6), (mode, kind, height)
         assert math.isclose(_STRIP_HEIGHTS.get(kind, -1), height, rel_tol=1e-6), (
             mode, kind, _STRIP_HEIGHTS.get(kind), height)
@@ -829,7 +1010,7 @@ def _generate_textured(include_roads):
         _reset_generation_scene("PAINT")
         tp3d.disable_3mf_export = False
         tp3d.tex_use_texture = True
-        tp3d.tex_include_roads = include_roads
+        tp3d.ownRoadsMode = "PAINT" if include_roads else "SHARED"
         assert tp3d.tex_use_texture
         before = set(bpy.data.objects)
         _run_generation()
@@ -840,7 +1021,7 @@ def _generate_textured(include_roads):
     finally:
         temp.has3mf = saved
         tp3d.disable_3mf_export = True
-        tp3d.tex_include_roads = False
+        tp3d.ownRoadsMode = "SHARED"
 
 
 def test_generation_texture_lines_ignore_paint_roads():
@@ -898,6 +1079,77 @@ def test_generation_ski_difficulty():
         tp3d.el_xSkiDifficulty = False
 
 
+def _outline_of(map_obj):
+    from shapely.affinity import translate
+
+    from TrailPrint3D.utils.outline import map_outline_local
+
+    return translate(map_outline_local(map_obj), xoff=map_obj.location.x, yoff=map_obj.location.y)
+
+
+def test_generation_keep_outer_edge():
+    """Single Extruder Mode: with Keep outer edge the map keeps its full
+    height all around, and every piece ends more than 1 mm before the
+    outline. Without it, or in Paint, elements reach the edge."""
+    from TrailPrint3D.utils import geometry2d as g2d
+
+    tp3d = _tp3d()
+    # A golf course across the whole map, a beach only in the very edge.
+    _FIXTURE_EXTRA_BOXES[:] = [
+        (301, {"leisure": "golf_course"}, -9, 9, 3.2, 3.8),
+        (302, {"natural": "beach"}, -4.95, -4.85, -2, 2),
+    ]
+    _FIXTURE_EXTRA_LINES[:] = [(303, {"railway": "rail"}, 4.5)]
+    try:
+        for keep, mode in ((True, "SINGLECOLORMODE_REMESH"), (False, "SINGLECOLORMODE_REMESH"), (True, "PAINT")):
+            _reset_generation_scene(mode)
+            tp3d.el_keepEdge = keep
+            before = set(bpy.data.objects)
+            _run_generation()
+            new = [o for o in bpy.data.objects if o not in before]
+            try:
+                notes = [m for m, _icon in WarningsOverlay._messages]
+                map_obj = next(o for o in new if o.get("Object type") == "MAP" and o.type == "MESH")
+                if mode == "PAINT":
+                    assert not any("Keep outer edge" in m for m in notes), notes
+                    continue
+                outline = _outline_of(map_obj)
+                pieces = [o for o in new if o.type == "MESH" and o is not map_obj
+                          and o.get("Object type") not in ("BUILDINGS", None)]
+                assert len(pieces) > 8, [o.name for o in pieces]
+                reach = {}
+                for o in pieces:
+                    fp = g2d.footprint_with_holes(o)
+                    reach[o.name] = outline.boundary.distance(fp)
+                golf = next(d for n, d in reach.items() if n.endswith("GOLF"))
+                if keep:
+                    assert min(reach.values()) > 1.0, reach
+                    assert golf < 1.2, golf
+                    # The map's own rim is whole: no recess floor in it.
+                    rim = outline.difference(outline.buffer(-0.9, join_style="mitre"))
+                    x, y = rim.bounds[0] + 0.45, outline.centroid.y
+                    top = _hit_from_above(map_obj, x, y + 34)
+                    inner = _hit_from_above(map_obj, x + 2, y + 34)
+                    assert top > inner + 0.5, (top, inner)
+                else:
+                    assert golf < 0.01, golf
+                    assert not any("Keep outer edge" in m for m in notes), notes
+            finally:
+                _cleanup(new)
+    finally:
+        tp3d.el_keepEdge = True
+        _FIXTURE_EXTRA_BOXES.clear()
+        _FIXTURE_EXTRA_LINES.clear()
+
+
+def _separate_lines(tp3d, on):
+    """Every extras line in Single Extruder Mode of its own, or as all are."""
+    mode = own_modes.SINGLE if on else own_modes.SHARED
+    tp3d.ownSkiMode = tp3d.ownRunwayMode = tp3d.ownWallMode = mode
+    for slot in tp3d.custom_osm:
+        slot.mode = mode if slot.geometry == "LINE" else own_modes.SHARED
+
+
 def test_generation_single_extruder():
     _check_solid_mode("SINGLECOLORMODE_REMESH")
 
@@ -906,29 +1158,30 @@ def test_generation_multi_extruder():
     _check_solid_mode("MULTI_EXTRUDER")
 
 
-def test_extras_single_extruder_kinds():
-    """The Extras card's Single Extruder Lines cover its own lines -- not
-    the Roads card's railways -- in Paint and Multi Extruder Mode."""
+def test_print_mode_of_the_lines():
+    """Separate extras lines are the ski lines, runways, walls and custom
+    lines -- not the Roads card's railways, which follow the roads."""
     tp3d = _tp3d()
-    saved = (tp3d.elementMode, tp3d.el_xSingleExtruder)
+    saved = tp3d.elementMode
+    kinds = ("SKISLOPE", "SKILIFT", "SKINORDIC", "SKIADVANCED", "RUNWAY", "CITYWALL", "CUSTOM2")
     try:
-        tp3d.el_xSingleExtruder = True
+        _set_custom(tp3d, [{"geometry": "AREA"}, {"geometry": "LINE"}])
+        _separate_lines(tp3d, True)
         for mode in ("PAINT", "MULTI_EXTRUDER"):
             tp3d.elementMode = mode
-            for kind in ("SKISLOPE", "SKILIFT", "SKINORDIC", "SKIADVANCED", "RUNWAY", "CITYWALL", "CUSTOM3"):
-                assert extras.single_extruder(tp3d, kind), (mode, kind)
-                assert extras.line_mode(tp3d, kind) == "SINGLECOLORMODE_REMESH", (mode, kind)
-            assert extras.single_extruder(tp3d, "skilift_lines")
-            assert not extras.single_extruder(tp3d, "RAILWAY"), mode
-            assert extras.line_mode(tp3d, "RAILWAY") == mode
-        tp3d.elementMode = "SINGLECOLORMODE_REMESH"
-        assert not extras.single_extruder(tp3d, "SKILIFT")  # every strip is one already
-        tp3d.elementMode = "PAINT"
-        tp3d.el_xSingleExtruder = False
-        assert not extras.single_extruder(tp3d, "SKILIFT")
-        assert extras.line_mode(tp3d, "SKILIFT") == "PAINT"
+            for kind in kinds:
+                assert own_modes.strip_mode(tp3d, kind) == own_modes.SINGLE, (mode, kind)
+            assert own_modes.strip_apart(tp3d, "skilift_lines")
+            assert own_modes.strip_mode(tp3d, "RAILWAY") == mode
+        tp3d.ownRoadsMode = own_modes.SINGLE
+        assert own_modes.strip_apart(tp3d, "RAILWAY") and own_modes.strip_apart(tp3d, "ROADS")
+        tp3d.ownRoadsMode = own_modes.SHARED
+        _separate_lines(tp3d, False)
+        for kind in kinds:
+            assert own_modes.strip_mode(tp3d, kind) == "MULTI_EXTRUDER"
     finally:
-        tp3d.elementMode, tp3d.el_xSingleExtruder = saved
+        tp3d.elementMode, tp3d.ownRoadsMode = saved, own_modes.SHARED
+        _separate_lines(tp3d, False)
 
 
 def _hit_from_above(obj, x, y):
@@ -954,14 +1207,14 @@ def _hit_from_below(obj, x, y):
 
 
 def test_generation_extras_single_extruder():
-    """Single Extruder Lines on a Paint and a Multi Extruder map: the
-    Extras' lines are separate pieces cut into the map and printed apart;
-    railways and every area (ski areas included) keep the map's mode."""
+    """Separate lines on a Paint and a Multi Extruder map: they are cut into
+    the map and printed apart, and the ski areas with their slopes; railways
+    and every other area keep the map's mode."""
     tp3d = _tp3d()
     try:
         for mode in ("PAINT", "MULTI_EXTRUDER"):
             _reset_generation_scene(mode)
-            tp3d.el_xSingleExtruder = True
+            _separate_lines(tp3d, True)
             before = set(bpy.data.objects)
             _run_generation()
             new = [o for o in bpy.data.objects if o not in before]
@@ -971,16 +1224,17 @@ def test_generation_extras_single_extruder():
                 assert not errors, (mode, errors)
                 areas = [o for o in new if o.type == "MESH" and not o.get("LineKind")
                          and o.get("Object type") in _AREA_KINDS]
-                if mode == "PAINT":
-                    assert not areas, ("areas stay painted", [o.name for o in areas])
-                else:
-                    assert {o.get("Object type") for o in areas} == _AREA_KINDS
-                    for piece in areas:
-                        assert piece.get("elementMode") == mode, piece.name
-                        assert piece.get("ExportGroup") == 1, piece.name
+                ski = set(own_modes.SKI_AREAS)
+                kinds = {o.get("Object type") for o in areas}
+                assert kinds == (_AREA_KINDS & ski if mode == "PAINT" else _AREA_KINDS), (mode, kinds)
+                for piece in areas:
+                    single = piece.get("Object type") in ski
+                    assert piece.get("elementMode") == ("SINGLECOLORMODE_REMESH" if single else mode), piece.name
+                    assert piece.get("ExportGroup") == (0 if single else 1), piece.name
                 strips = _line_strips(new)
                 for kind, strip in strips.items():
-                    single = kind != "RAILWAY"
+                    # CUSTOM1, an Area element, has a few open ways too: they follow its areas.
+                    single = kind not in {"RAILWAY", "CUSTOM1"}
                     assert _STRIP_FULL_DEPTH.get(kind) == single, (mode, kind, _STRIP_FULL_DEPTH.get(kind))
                     assert strip.get("elementMode") == ("SINGLECOLORMODE_REMESH" if single else mode)
                     assert strip.get("ExportGroup") == (0 if single else 1), (mode, kind)
@@ -1013,7 +1267,7 @@ def test_generation_extras_single_extruder():
             finally:
                 _cleanup(new)
     finally:
-        tp3d.el_xSingleExtruder = False
+        _separate_lines(tp3d, False)
 
 
 def test_single_extruder_lines_without_lines_leave_a_paint_map():
@@ -1024,7 +1278,7 @@ def test_single_extruder_lines_without_lines_leave_a_paint_map():
 
     tp3d = _tp3d()
     _reset_generation_scene("PAINT")
-    tp3d.el_xSingleExtruder = True
+    _separate_lines(tp3d, True)
     for flag in extras.SUB_FLAGS:
         setattr(tp3d, flag, False)
     before = set(bpy.data.objects)
@@ -1039,7 +1293,7 @@ def test_single_extruder_lines_without_lines_leave_a_paint_map():
         finally:
             _cleanup(new)
     finally:
-        tp3d.el_xSingleExtruder = False
+        _separate_lines(tp3d, False)
         for flag in extras.SUB_FLAGS:
             setattr(tp3d, flag, True)
 
@@ -1063,12 +1317,100 @@ def test_generation_paint():
         _cleanup(new)
 
 
+def _tree_node(nid, lat, lon, **tags):
+    return {"type": "node", "id": nid, "lat": lat, "lon": lon, "tags": {"natural": "tree", **tags}}
+
+
+def test_real_trees_query_and_buckets():
+    settings = fetch_utils.OsmFetchSettings(0, 1, 10.0, {}, False, False, False)
+    query = fetch_group._build_union_query(46, 7, 46.1, 7.1, ["GREENSPACE", "TREES"], settings)
+    assert 'node["natural"="tree"]' in query and 'way["natural"="tree_row"]' in query
+    assert "tree" not in fetch_group._build_union_query(46, 7, 46.1, 7.1, ["GREENSPACE"], settings)
+    tp3d = _tp3d()
+    source = tp3d.elementSource
+    try:
+        tp3d.elementSource, tp3d.el_tActive = "OSM", True
+        assert trees.fetch_status(tp3d, 3) is None
+        assert trees.fetch_status(tp3d, 6.5) == "too-big"
+        tp3d.el_tActive = False
+        assert trees.fetch_status(tp3d, 3) == "off"
+        tp3d.elementSource = "WORLDCOVER"
+        assert trees.fetch_status(tp3d, 3) == "worldcover"
+    finally:
+        tp3d.elementSource, tp3d.el_tActive = source, True
+
+
+def test_real_trees_collect():
+    data = {"elements": [
+        _tree_node(1, 1.0, 1.0, diameter_crown="8 m", leaf_type="needleleaved"),
+        _tree_node(2, 2.0, 2.0, height="40 ft"),
+        _tree_node(3, 50.0, 50.0),
+        {"type": "node", "id": 4, "lat": 0.0, "lon": 0.0},
+        {"type": "node", "id": 5, "lat": 0.0, "lon": 10.0},
+        _way(6, {"natural": "tree_row", "leaf_type": "broadleaved"}, [4, 5]),
+    ]}
+    # Two tiles holding the same trees: each one counts once.
+    tiles = {(0, 0, 1, 1): (data, False), (1, 0, 2, 1): (data, True)}
+    found, rows = trees.collect(tiles, lambda lat, lon: (lon, lat), lambda x, y: x < 20)
+    assert found == [[1.0, 1.0, 8.0, 0.0, 2], [2.0, 2.0, 0.0, 12.2, 0]], found
+    assert rows == [[1, [[0.0, 0.0], [10.0, 0.0]]]], rows
+    assert trees.crown_width(8.0, 0, 0, 18) == 8.0
+    assert trees.crown_width(0, 10.0, 2, 18) == 4.0 and trees.crown_width(0, 10.0, 1, 18) == 6.0
+    assert trees.crown_width(0, 0, 0, 18) == 18
+    assert trees._meters("12-15", 1, 40) == 0.0 and trees._meters("400", 1, 40) == 0.0
+    line = trees.row_points([(0.0, 0.0), (5.0, 0.0), (5.0, 5.0)], 4.0)
+    assert line == [(0, 2.0, 0.0), (1, 5.0, 1.0), (2, 5.0, 5.0)], line
+
+
+def test_generation_keeps_real_trees():
+    """The fetched trees end up on the map, in its own mm: one mapped in the
+    middle of the beach stands on the beach."""
+    from unittest.mock import patch
+
+    from shapely.geometry import Point, Polygon
+
+    fixture = _fake_overpass
+    centers = []
+
+    def with_trees(query, *args, **kwargs):
+        data = fixture(query, *args, **kwargs)
+        if 'node["natural"="tree"]' in query:
+            s, w, n, e = (float(v) for v in re.search(r"\[bbox:([^\]]+)\]", query).group(1).split(","))
+            lat, lon = (s + n) / 2 - 2.5 * (n - s) / 10, (w + e) / 2 + 1.5 * (e - w) / 10
+            centers.append((lat, lon))
+            data["elements"].append(_tree_node(900000 + len(centers), lat, lon, diameter_crown="9"))
+            data["elements"].append(_tree_node(990000 + len(centers), lat + 5, lon))  # far away
+        return data
+
+    new = []
+    try:
+        with patch.dict(globals(), _fake_overpass=with_trees), patch.object(const, "TREES_MAXSIZE", 1000):
+            new, errors = _generate("PAINT")
+        assert not errors, errors
+        assert centers, "trees were not asked for"
+        map_obj = next(o for o in new if o.get("Object type") == "MAP" and o.type == "MESH")
+        found, rows = trees.read(map_obj)
+        assert trees.TREES_STATUS_PROP not in map_obj, map_obj.get(trees.TREES_STATUS_PROP)
+        assert found and not rows and all(t[2] == 9.0 for t in found), (found, rows)
+        mesh = map_obj.data
+        beach = [Polygon([mesh.vertices[v].co.xy for v in p.vertices]) for p in mesh.polygons
+                 if mesh.materials[p.material_index].name == "BEACH"]
+        assert any(p.distance(Point(t[0], t[1])) < 0.1 for t in found for p in beach), found
+    finally:
+        _cleanup(new)
+
+
 for _test in (
     test_every_kind_has_color_role_in_every_style,
     test_every_kind_has_texture_material_and_raster_slot,
     test_every_kind_is_in_overlap_priority,
     test_sub_flags_and_ui_state_composite,
     test_picker_js_mirrors_sub_flags,
+    test_slope_areas,
+    test_squares,
+    test_squares_replace_their_streets,
+    test_railways_beside_roads,
+    test_railways_as_roads,
     test_union_query_contains_extras_and_vineyards,
     test_classify_extras_on_top_of_classic_kinds,
     test_classify_exclusions,
@@ -1079,18 +1421,24 @@ for _test in (
     test_combined_fetch_splits_one_way_into_two_kinds,
     test_closed_way_rules,
     test_ribbon_half_width,
+    test_city_walls_use_their_real_width,
+    test_slope_kind_in_the_preview,
     test_extras_toggle_and_fetch_items,
     test_railways_are_a_roads_subcategory,
     test_coloring_elements_include_extras,
     test_custom_rule_parser,
     test_custom_slot_activation_and_registry,
     test_custom_slot_add_remove_and_state,
+    test_real_trees_query_and_buckets,
+    test_real_trees_collect,
+    test_generation_keeps_real_trees,
     test_generation_paint,
     test_generation_texture_lines_ignore_paint_roads,
     test_generation_ski_difficulty,
+    test_generation_keep_outer_edge,
     test_generation_single_extruder,
     test_generation_multi_extruder,
-    test_extras_single_extruder_kinds,
+    test_print_mode_of_the_lines,
     test_generation_extras_single_extruder,
     test_single_extruder_lines_without_lines_leave_a_paint_map,
 ):

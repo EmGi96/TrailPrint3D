@@ -55,9 +55,9 @@ def test_top_is_level_across_a_side_slope():
     # Bottom on the terrain.
     for x, y, z in bottom:
         assert abs(z - _ground(x, y)) < 1e-6, (x, y, z)
-    # Top: one height across the road (uphill edge + HEIGHT) ...
-    zs = {round(z, 6) for _x, _y, z in top}
-    assert zs == {round(0.5 * HALF_WIDTH + HEIGHT, 6)}, sorted(zs)
+    # Top: close to level across the road (the ground rises by 0.5 mm) ...
+    zs = [z for _x, y, z in top if abs(y - OY) < 2.0]
+    assert max(zs) - min(zs) < 0.15, (min(zs), max(zs))
     # ... and never thinner than HEIGHT.
     for (x, y, zt), (_bx, _by, zb) in zip(top, bottom):
         assert zt - zb >= HEIGHT - 1e-6
@@ -76,6 +76,33 @@ def test_top_follows_the_slope_along_the_road():
         g = _ground(x, y, 0.0, 0.3)
         # Raised by at most the slope over one road width.
         assert HEIGHT - 1e-6 <= z - g <= HEIGHT + 0.3 * 2 * HALF_WIDTH + 1e-3, (y, z - g)
+
+
+def test_bumpy_ground_gives_a_smooth_top():
+    """Every bump would be a facet of the road. The top never goes below the
+    ground + HEIGHT and barely bends between neighboring points."""
+    import math
+
+    def z(x, y):
+        return 5 + 0.25 * math.sin(4 * x) * math.cos(3.3 * y) + 0.1 * math.sin(9 * x + 7 * y)
+
+    tris = [tuple((x, y, z(x - OX, y - OY)) for x, y, _z in tri) for tri in _terrain(step=0.2)]
+    bend = {}
+    for radius in (0.0, 2 * HALF_WIDTH):
+        verts, faces = roads.roads_geometry_for_polygon(_road(), tris, HEIGHT, radius)
+        n = len(verts) // 2
+        for (x, y, top), (_x, _y, bottom) in zip(verts[:n], verts[n:]):
+            assert top - bottom >= HEIGHT - 1e-6
+        slopes = []
+        for face in faces:
+            if len(face) == 3 and max(face) < n:
+                a, b, c = (verts[i] for i in face)
+                u, v = [b[i] - a[i] for i in range(3)], [c[i] - a[i] for i in range(3)]
+                nx, ny, nz = u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]
+                if abs(nz) > 1e-4:
+                    slopes.append((abs(nz), math.hypot(nx, ny) / abs(nz)))
+        bend[radius] = sum(a * s for a, s in slopes) / sum(a for a, _s in slopes)
+    assert bend[2 * HALF_WIDTH] < 0.25 * bend[0.0], bend
 
 
 def test_puzzle_pieces_roads_meet_at_the_seam():

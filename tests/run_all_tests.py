@@ -80,6 +80,7 @@ _TEST_FILES = [
     "test_backplate_ribbon_slots.py",
     "test_backplate_side_shift.py",
     "test_color_by_height.py",
+    "test_date_line.py",
     "test_element_colors.py",
     "test_online_access.py",
     "test_map_scale_ratio.py",
@@ -101,6 +102,8 @@ _TEST_FILES = [
     "test_projection_origin.py",
     "test_satellite.py",
     "test_tile_generation.py",
+    "test_trail_import.py",
+    "test_strips_and_water.py",
     "test_updater.py",
 ]
 

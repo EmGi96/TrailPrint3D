@@ -1152,7 +1152,10 @@ def _water_surface_fixture(flatten, insert):
     water = bpy.context.active_object
     water.scale = (9.0, 20.0, 1.0)
     bpy.ops.object.transform_apply(scale=True)
-    tp3d = SimpleNamespace(col_wFlattenTop=flatten, col_wInsert=insert, minThickness=3.0)
+    tp3d = SimpleNamespace(
+        col_wFlattenTop=flatten, col_wInsert=insert, minThickness=3.0,
+        elementMode="MULTI_EXTRUDER", singleColorMode=False, ownWaterMode="SHARED",
+    )
     fake_bpy = SimpleNamespace(
         context=SimpleNamespace(scene=SimpleNamespace(tp3d=tp3d), collection=bpy.context.collection),
         data=bpy.data,

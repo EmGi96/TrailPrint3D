@@ -4,6 +4,7 @@
 # Leaflet.js map.  The user draws a rectangle; clicking "Confirm → Blender"
 # POSTs the coordinates to /confirm and writes them to a temp JSON file that
 # the Blender operator polls via a modal timer.
+import hashlib
 import json
 import math
 import os
@@ -1170,12 +1171,17 @@ _HTML_PATH = pathlib.Path(__file__).parent / 'premium' / 'generators' / 'multiti
 # __PORT__ already gets substituted below.
 _ASSETS_DIR = pathlib.Path(__file__).parent / 'assets'
 _COMMON_CSS_PATH = _ASSETS_DIR / 'picker_common.css'
-_PICKER_UI_JS_PATH = _ASSETS_DIR / 'picker_ui.js'
-_MAP_INIT_JS_PATH = _ASSETS_DIR / 'map_init.js'
+_PICKER_UI_JS_PATHS = [_ASSETS_DIR / name for name in ('site_menu.js', 'picker_ui.js')]
+# The satellite background first: map_init.js lists it.
+_MAP_INIT_JS_PATHS = [_ASSETS_DIR / name for name in ('mapterhorn_layer.js', 'map_init.js')]
 _LOCATION_PANEL_JS_PATH = _ASSETS_DIR / 'location_panel.js'
 _ELEMENT_STATUS_JS_PATH = _ASSETS_DIR / 'element_status.js'
-_SETTINGS_MODAL_JS_PATH = _ASSETS_DIR / 'settings_modal.js'
+# The Elements tab first: settings_modal.js builds the popup with it.
+_SETTINGS_MODAL_JS_PATHS = [_ASSETS_DIR / name for name in ('elements_tab.js', 'settings_modal.js')]
 _RECT_EDITOR_JS_PATH = _ASSETS_DIR / 'rect_editor.js'
+# Served together as __RECT_EDITOR_JS__, in this order.
+_AREA_JS_PATHS = (_ASSETS_DIR / 'area_dimensions.js', _ASSETS_DIR / 'area_snapping.js', _ASSETS_DIR / 'area_rotation.js',
+                  _RECT_EDITOR_JS_PATH, _ASSETS_DIR / 'trail_lines.js')
 _PREFETCH_JS_PATH = _ASSETS_DIR / 'prefetch_layer.js'
 _SHAPE_EXTRAS_JS_PATH = _ASSETS_DIR / 'shape_extras.js'
 # Generated icon outlines (generate_text_icons.py) the Backplate top view in
@@ -1184,6 +1190,10 @@ _TEXT_ICONS_JS_PATH = _ASSETS_DIR / 'text_icons.js'
 # Every Material Design Icon (generate_mdi_icons.py) for the pages' icon
 # picker (picker_ui.js) -- GET /mdi_icons, fetched only once a page needs it.
 _MDI_ICONS_JSON_PATH = _ASSETS_DIR / 'mdi' / 'mdi_icons.json'
+# {"plate/shell": path}: assets/pictures/<folder>/<name>.webp by folder and name.
+_PICTURES = {f'{p.parent.name}/{p.stem}': p for p in (_ASSETS_DIR / 'pictures').glob('*/*.webp')}
+# The pages' look: colors, type and buttons, after each page's own styles.
+_LOOK_DIR = _ASSETS_DIR / 'look'
 _HISTORY_PANEL_JS_PATH = _ASSETS_DIR / 'history_panel.js'
 _TUTORIAL_JS_PATH = _ASSETS_DIR / 'tutorial.js'
 _MAP_TUTORIALS_JS_PATH = _ASSETS_DIR / 'map_tutorials.js'
@@ -1192,8 +1202,16 @@ _MULTITILE_TUTORIALS_JS_PATH = _ASSETS_DIR / 'multitile_tutorials.js'
 _EXPORT_FOLDER_JS_PATH = _ASSETS_DIR / 'export_folder.js'
 _THREEMF_PROMO_JS_PATH = _ASSETS_DIR / 'threemf_promo.js'
 _TRANSLATE_JS_PATH = _ASSETS_DIR / 'translate.js'
+_PREVIEW_LIGHTING_JS_PATH = _ASSETS_DIR / 'preview_lighting.js'
 
 _element_icons_js_cache: str | None = None
+
+
+def look_style() -> str:
+    """The <style> of every generator page's look (assets/look/), for the end
+    of its <head>."""
+    css = ''.join((_LOOK_DIR / name).read_text(encoding='utf-8') for name in ('fonts.css', 'look.css', 'elements_tab.css'))
+    return f'<style id="tp3d-look">\n{css}</style>\n'
 
 
 def _element_icons_js() -> str:
@@ -1831,6 +1849,20 @@ class _Handler(BaseHTTPRequestHandler):
         with self.server.request_lock:
             self._do_post()
 
+    def _send_asset(self, path, content_type):
+        """Answer with one of the addon's own files; 404 for None."""
+        if path is None:
+            self.send_response(404)
+            self.end_headers()
+            return
+        body = path.read_bytes()
+        self.send_response(200)
+        self.send_header('Content-Type', content_type)
+        self.send_header('Content-Length', str(len(body)))
+        self.send_header('Cache-Control', 'max-age=3600')
+        self.end_headers()
+        self.wfile.write(body)
+
     def _do_get(self):
         if self.path == '/support_prompt':
             # Fetched once on load by the free generator pages (the ones
@@ -1953,6 +1985,18 @@ class _Handler(BaseHTTPRequestHandler):
             self.send_header('Cache-Control', 'max-age=3600')
             self.end_headers()
             self.wfile.write(body)
+            return
+        if self.path.startswith('/picture/'):
+            # Example pictures on the pages' buttons (picker_ui.js's tp3dPicture).
+            self._send_asset(_PICTURES.get(self.path[len('/picture/'):]), 'image/webp')
+            return
+        if self.path.startswith('/look/'):
+            # The pages' font (assets/look/fonts.css) and logo (site_menu.js).
+            if self.path == '/look/logo.svg':
+                self._send_asset(_LOOK_DIR / 'logo.svg', 'image/svg+xml')
+                return
+            fonts = {f'/look/{font.name}': font for font in _LOOK_DIR.glob('*.woff2')}
+            self._send_asset(fonts.get(self.path), 'font/woff2')
             return
         if self.path.startswith('/font_file'):
             # The font file itself, so a page can draw text in the font
@@ -2267,12 +2311,13 @@ class _Handler(BaseHTTPRequestHandler):
             # page. Done first, before any token is filled in, so only the
             # page's own <head> <title> is touched, never an injected one.
             .replace('</title>', f" v{'.'.join(str(x) for x in const.ADDON_VERSION)}</title>", 1)
+            .replace('</head>', look_style() + '</head>', 1)
             .replace('__PORT__', str(cast(tuple[str, int], self.server.server_address)[1]))
             .replace('__OBJSIZE__', str(self.obj_size))
             .replace('__COMMON_CSS__', _COMMON_CSS_PATH.read_text(encoding='utf-8'))
-            .replace('__PICKER_UI_JS__', _PICKER_UI_JS_PATH.read_text(encoding='utf-8'))
+            .replace('__PICKER_UI_JS__', '\n'.join(path.read_text(encoding='utf-8') for path in _PICKER_UI_JS_PATHS))
             .replace('__DEM_BOUNDS_JS__', 'var DEM_BOUNDS = ' + self.dem_bounds_json.decode('utf-8') + ';')
-            .replace('__MAP_INIT_JS__', _MAP_INIT_JS_PATH.read_text(encoding='utf-8'))
+            .replace('__MAP_INIT_JS__', '\n'.join(path.read_text(encoding='utf-8') for path in _MAP_INIT_JS_PATHS))
             .replace('__LOCATION_PANEL_JS__', _LOCATION_PANEL_JS_PATH.read_text(encoding='utf-8'))
             .replace('__ELEMENT_ICONS_JS__', _element_icons_js())
             .replace('__ELEMENT_STATES_JS__', 'var ELEMENT_STATES = ' + self.element_states_json.decode('utf-8') + ';')
@@ -2281,9 +2326,9 @@ class _Handler(BaseHTTPRequestHandler):
             .replace('__SETTINGS_STATE_JS__', 'var SETTINGS_STATE = ' + self.settings_state_json.decode('utf-8') + ';')
             .replace('__ADVANCED_SETTINGS_STATE_JS__', 'var ADVANCED_SETTINGS_STATE = ' + self.advanced_settings_json.decode('utf-8') + ';')
             .replace('__COLOR_STYLES_JS__', 'var TP3D_COLOR_STYLES = ' + self.color_styles_json.decode('utf-8') + ';')  # ── COLOR STYLES
-            .replace('__SETTINGS_MODAL_JS__', _SETTINGS_MODAL_JS_PATH.read_text(encoding='utf-8'))
+            .replace('__SETTINGS_MODAL_JS__', '\n'.join(path.read_text(encoding='utf-8') for path in _SETTINGS_MODAL_JS_PATHS))
             .replace('__HISTORY_PANEL_JS__', _HISTORY_PANEL_JS_PATH.read_text(encoding='utf-8'))
-            .replace('__RECT_EDITOR_JS__', _RECT_EDITOR_JS_PATH.read_text(encoding='utf-8'))
+            .replace('__RECT_EDITOR_JS__', '\n'.join(path.read_text(encoding='utf-8') for path in _AREA_JS_PATHS))
             .replace('__PREFETCH_JS__', _PREFETCH_JS_PATH.read_text(encoding='utf-8'))
             .replace('__SHAPE_EXTRAS_JS__', _TEXT_ICONS_JS_PATH.read_text(encoding='utf-8') + '\n'
                      + _SHAPE_EXTRAS_JS_PATH.read_text(encoding='utf-8'))
@@ -2293,6 +2338,7 @@ class _Handler(BaseHTTPRequestHandler):
             .replace('__MULTITILE_TUTORIALS_JS__', _MULTITILE_TUTORIALS_JS_PATH.read_text(encoding='utf-8'))
             .replace('__EXPORT_FOLDER_JS__', _EXPORT_FOLDER_JS_PATH.read_text(encoding='utf-8'))
             .replace('__THREEMF_PROMO_JS__', _THREEMF_PROMO_JS_PATH.read_text(encoding='utf-8'))
+            .replace('__PREVIEW_LIGHTING_JS__', _PREVIEW_LIGHTING_JS_PATH.read_text(encoding='utf-8'))
             .replace('__TRANSLATE_JS__', _TRANSLATE_JS_PATH.read_text(encoding='utf-8'))
             .encode('utf-8')
         )
@@ -2905,6 +2951,10 @@ class _Handler(BaseHTTPRequestHandler):
             safe = ''.join(c if c.isalnum() or c in '-_.' else '_' for c in raw_name).lstrip('.')
             if not safe:
                 safe = default_names[self.path]
+            if self.path == '/upload_gpx':
+                # Two different trails can both be called activity.gpx: the
+                # content's hash keeps the second from replacing the first.
+                safe = f'{hashlib.sha256(body).hexdigest()[:16]}_{safe}'
             out_path = pathlib.Path(tempfile.gettempdir()) / f'trailprint_{safe}'
             try:
                 out_path.write_bytes(body)

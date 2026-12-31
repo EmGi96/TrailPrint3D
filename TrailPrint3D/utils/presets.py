@@ -4,6 +4,10 @@ import os
 import bpy  # type: ignore
 
 from .. import constants as const
+from .min_area import keep_old_areas
+from .own_modes import OLD_SETTINGS
+from .own_modes import upgrade as upgrade_own_modes
+from .plate_settings import keep_old_border
 
 
 def _is_array_like(value):
@@ -49,7 +53,7 @@ def save_myproperties_to_csv(filename):
 
         for p in props.bl_rna.properties:
             name = p.identifier
-            if name == "rna_type" or p.is_readonly:
+            if name in ("rna_type", "outerBorderSize", *OLD_SETTINGS) or p.is_readonly:
                 continue
 
             if name == "road_types":
@@ -207,11 +211,13 @@ def load_myproperties_from_csv(filename):
         reader = csv.reader(f)
         next(reader)  # skip header
 
+        seen = set()
         for row in reader:
             if len(row) < 2:
                 continue
 
             name, value = row[0], row[1]
+            seen.add(name)
 
             if name.startswith("road_types."):
                 # See save_myproperties_to_csv's matching special-case.
@@ -251,6 +257,15 @@ def load_myproperties_from_csv(filename):
             except (AttributeError, TypeError, ValueError) as e:
                 print(f"Skipping '{name}': {e}")
                 continue
+
+        if "el_minArea" not in seen:
+            keep_old_areas(props)
+        if "ownRoadsMode" not in seen:
+            upgrade_own_modes(props, slots=False)
+        if "el_minPartWidth" not in seen:
+            props.el_minPartWidth = 0.0  # as maps were made before it
+        if "plateBorder" not in seen:
+            keep_old_border(props)
 
 
 def delete_preset_file(preset_name):

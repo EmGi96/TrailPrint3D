@@ -29,8 +29,8 @@
             <span class="sidebar-subtitle">Map Generator</span>
         </div>
         <div>
-            <div class="resolution-label">Resolution: <span class="numeric-readout" id="resolutionValue">8</span><button type="button" class="preview-btn sidebar-preview-btn" data-preview-img="https://trailprint3d.com/images/howto/Resolution.webp" aria-label="Show an example of the resolution">?</button></div>
-            <input class="resolution-slider" type="range" id="resolutionSlider" min="1" max="10" step="1" value="8">
+            <div class="resolution-label">Resolution<button type="button" class="preview-btn sidebar-preview-btn" data-preview-img="https://trailprint3d.com/images/howto/Resolution.webp" aria-label="Show an example of the resolution">?</button></div>
+            <span class="tp3d-res-col"><span class="numeric-readout" id="resolutionValue">8</span><input class="resolution-slider" type="range" id="resolutionSlider" min="1" max="10" step="1" value="8"></span>
         </div>
         <div class="field-row">
             <span class="preview-wrap"><label for="objSizeInput">Size (mm)</label><button type="button" class="preview-btn" data-preview-img="https://trailprint3d.com/images/howto/ObjSizeGif.webp" aria-label="Show an example of the size">?</button></span>
@@ -44,13 +44,13 @@
         <hr class="sidebar-divider">
         <div class="section-label">Shape</div>
         <div id="shapeToggle">
-            <button class="shape-btn icon-btn active" data-shape="rectangle" title="Rectangle">
+            <button class="shape-btn icon-btn" data-shape="rectangle" title="Rectangle">
                 <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="5" width="16" height="10"/></svg>
             </button>
             <button class="shape-btn icon-btn" data-shape="hexagon" title="Hexagon (keeps aspect ratio 1:1)">
                 <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><polygon points="17,10 13.5,16.06 6.5,16.06 3,10 6.5,3.94 13.5,3.94"/></svg>
             </button>
-            <button class="shape-btn icon-btn" data-shape="square" title="Square (keeps aspect ratio 1:1)">
+            <button class="shape-btn icon-btn active" data-shape="square" title="Square (keeps aspect ratio 1:1)">
                 <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="5" width="10" height="10"/></svg>
             </button>
             <button class="shape-btn icon-btn" data-shape="circle" title="Circle (keeps aspect ratio 1:1)">
@@ -75,8 +75,10 @@
         <hr class="sidebar-divider">
         <div id="status" role="status" aria-live="polite">Draw a shape to begin.</div>
         <div id="totalSizeInfo"></div>
-        <div id="exportFolderSlot"></div>
-        <button id="send" class="btn-send" disabled>Generate</button>
+        <div class="tp3d-send-bar">
+            <div id="exportFolderSlot"></div>
+            <button id="send" class="btn-send" disabled>Generate</button>
+        </div>
     </div>
     <div id="mapColumn" role="main" tabindex="-1" aria-label="Generator workspace">
     <div id="elementStatus"></div>
@@ -135,6 +137,7 @@
         __ELEMENT_STATUS_JS__
         __SETTINGS_STATE_JS__
         __ADVANCED_SETTINGS_STATE_JS__
+        var TP3D_IS_MAP_GENERATOR = true; // read by settings_modal.js: shows "Keep outer edge"
         __COLOR_STYLES_JS__
         __SETTINGS_MODAL_JS__
         __HISTORY_PANEL_JS__
@@ -159,7 +162,7 @@
         var existingTrailsLayer = new L.FeatureGroup();
         map.addLayer(existingTrailsLayer);
 
-        var currentShape = 'rectangle';
+        var currentShape = 'square';
         var drawMode = 'corner'; // 'corner' | 'center' -- how the drawn area is drawn/edited
         var TP3D_SHAPE_ROTATION_DEG = parseInt(SETTINGS_STATE.shapeRotation, 10) || 0;
         var coords = null;
@@ -190,12 +193,13 @@
             }
             listEl.style.display = 'block';
             clearBtn.style.display = 'block';
-            listEl.innerHTML = '<div class="gpx-item-name" title="' + tp3dEscapeHtml(gpxNames[0]) + '">+ ' + tp3dEscapeHtml(gpxNames[0]) + '</div>'
-                + '<div style="color:#888; font-style:italic; margin-top:2px;">'
+            listEl.innerHTML = tp3dFileRow(gpxNames[0])
+                + '<div class="import-hint">'
                 + 'Upload Multiple GPX files with the Premium Version</div>';
         }
 
         document.getElementById('gpxList').addEventListener('click', function(e) {
+            if (e.target.closest('.gpx-remove-btn')) { document.getElementById('clearGpx').click(); return; }
             if (e.target.closest('.gpx-item-name') && gpxLayer.getBounds().isValid()) {
                 map.fitBounds(gpxLayer.getBounds(), { padding: [50, 50] });
             }
@@ -232,12 +236,13 @@
             }
             listEl.style.display = 'block';
             clearBtn.style.display = 'block';
-            listEl.innerHTML = '<div class="gpx-item-name" title="' + tp3dEscapeHtml(geojsonNames[0]) + '">+ ' + tp3dEscapeHtml(geojsonNames[0]) + '</div>'
-                + '<div style="color:#888; font-style:italic; margin-top:2px;">'
+            listEl.innerHTML = tp3dFileRow(geojsonNames[0], 0, 'boundary')
+                + '<div class="import-hint">'
                 + 'Upload Multiple GeoJSON files with the Premium Version</div>';
         }
 
         document.getElementById('geojsonList').addEventListener('click', function(e) {
+            if (e.target.closest('.gpx-remove-btn')) { document.getElementById('clearGeojson').click(); return; }
             if (e.target.closest('.gpx-item-name') && geojsonLayer.getBounds().isValid()) {
                 map.fitBounds(geojsonLayer.getBounds(), { padding: [50, 50] });
             }
@@ -254,8 +259,7 @@
             // Same per-item "-" remove affordance the GPX/GeoJSON lists use
             // (only ever one item here -- a single tile has one outline
             // shape -- so no <details> collapsing is needed).
-            listEl.innerHTML = '<div class="gpx-item"><span class="gpx-item-name" title="' + tp3dEscapeHtml(svgShapeName) + '">+ ' + tp3dEscapeHtml(svgShapeName) + '</span>'
-                + '<button type="button" class="gpx-remove-btn" title="Remove this SVG shape">-</button></div>';
+            listEl.innerHTML = tp3dFileRow(svgShapeName, 0, 'SVG shape');
         }
 
         document.getElementById('svgShapeList').addEventListener('click', function(e) {
@@ -319,7 +323,8 @@
                 coords: coords,
                 prefetch: tp3dPrefetchState(),
                 gpxPaths: gpxPaths,
-                gpxNames: gpxNames
+                gpxNames: gpxNames,
+                gpxHidden: tp3dHiddenTrails()
             };
         }
 
@@ -435,6 +440,7 @@
                             })
                             .catch(function() {});
                     }
+                    tp3dRestoreHiddenTrails(s.gpxHidden);
                     if (s.coords) {
                         coords = s.coords;
                         var rect = L.rectangle([[coords.south, coords.west], [coords.north, coords.east]], {
@@ -748,9 +754,6 @@
             var files = Array.from(e.target.files).slice(0, 1);
             this.value = '';
             if (!files.length) return;
-            // No trail on the map before: an area that's already drawn is
-            // moved onto the new trail (below).
-            var firstTrail = gpxPaths.length === 0;
             if (gpxPaths.length > 0) {
                 gpxPaths = []; gpxNames = [];
                 gpxLayer.clearLayers();
@@ -773,7 +776,7 @@
                         .then(function(r) { return r.json(); })
                         .then(function(res) {
                             gpxPaths.push(res.path);
-                            gpxNames.push(file.name);
+                            gpxNames.push(tp3dTrailName(file.name, res.path, gpxNames, gpxPaths));
                             updateGpxList();
                             updateSendState();
                             updateStatus();
@@ -790,21 +793,9 @@
                     finally {
                         pending--;
                         if (pending === 0 && gpxLayer.getBounds().isValid()) {
-                            // Auto-place a shape centered on the trail's bounding
-                            // box, sized so the shape's own outline covers every
-                            // trail point (trail ~80% of it), and fit to that
-                            // instead. Also when this trail replaces an earlier
-                            // one: the old area belonged to the old trail.
-                            // For the first trail an existing area (including
-                            // one restored from the previous session) is kept,
-                            // but moved onto the trail's center (same size).
-                            // Skipped for a GeoJSON boundary, which is the
-                            // tile outline instead.
-                            if ((coords === null || !firstTrail) && geojsonPaths.length === 0) {
-                                placeShapeAroundBounds(gpxLayer.getBounds(), 0.8, tp3dLayerLatLngs(gpxLayer));
-                            } else if (firstTrail && coords && geojsonPaths.length === 0) {
-                                tp3dCenterShapeOnTrail();
-                            }
+                            // The area goes onto the trail, sized to it. Not with
+                            // a GeoJSON boundary, which is the tile outline instead.
+                            if (geojsonPaths.length === 0) tp3dFitShapeToTrail();
                             tp3dFitTrailImport();
                         }
                     }
@@ -840,7 +831,7 @@
             var reader = new FileReader();
             reader.onload = function(event) {
                 try {
-                    var parsed = JSON.parse(event.target.result);
+                    var parsed = tp3dUnbrokenGeojson(JSON.parse(event.target.result));
                     if (!extractGeojsonRings(parsed).length) {
                         tp3dAlert(file.name + ' has no closed polygon boundary -- GeoJSON import needs a Polygon/MultiPolygon shape, not a line or point.', 'Import Error');
                         return;

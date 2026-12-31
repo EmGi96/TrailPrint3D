@@ -29,11 +29,12 @@ def _rg_validate_inputs(flags, gen_type: int = 0, locked_scale: float | None = N
     from bpy.types import Scene
 
     from ...props import (  # deferred to avoid circular import at load time
-        any_road_active,
         extruded_trail_active,
         single_extruder_active,
         texture_trail_active,
     )
+
+    from ..own_modes import anything_painted, roads_painted  # deferred to avoid circular import at load time
 
     start_time = time.time()
     print("\n" * 30, end="")
@@ -67,7 +68,7 @@ def _rg_validate_inputs(flags, gen_type: int = 0, locked_scale: float | None = N
         minThickness: float = tp3d.minThickness
         xTerrainOffset: float = tp3d.xTerrainOffset
         yTerrainOffset: float = tp3d.yTerrainOffset
-        # The SEM element mode locks the Trail's Single Extruder checkbox on
+        # Separate elements lock the Trail's Single Extruder checkbox on
         # (panels.py), so it counts as on here even while the raw flag is off.
         singleColorMode: bool = single_extruder_active(tp3d)
         elementChoice: bool = tp3d.elementChoice
@@ -77,17 +78,18 @@ def _rg_validate_inputs(flags, gen_type: int = 0, locked_scale: float | None = N
         num_subdivisions: int = tp3d.num_subdivisions
         textFont: str = tp3d.textFont
         plateThickness: float = tp3d.plateThickness
-        outerBorderSize: int = tp3d.outerBorderSize
+        plateBorder: float = tp3d.plateBorder
         plateBevel: float = tp3d.plateBevel
         el_Smoothing: float = tp3d.col_osmSmoothing
-        el_sActive: bool = any_road_active(tp3d)
-        el_sHeight: float = tp3d.el_sHeight
+        # Older .blend files can still hold less than the property's minimum.
+        el_sHeight: float = max(0.2, tp3d.el_sHeight)
         rectangleHeight: int = tp3d.rectangleHeight
         ellipseRatio: float = tp3d.ellipseRatio
         customFilePath: str = bpy.path.abspath(tp3d.customFilePath)
         geojsonFilePath: str = bpy.path.abspath(tp3d.geojson_path)
         tolerance: float = tp3d.tolerance
         shellWallThickness: float = tp3d.shellWallThickness
+        shellExtraHeight: float = tp3d.shellExtraHeight
         plateInsertValue: float = tp3d.plateInsertValue
         pathThickness: float = tp3d.pathThickness
         extrudedTrail: bool = extruded_trail_active(tp3d)
@@ -104,9 +106,9 @@ def _rg_validate_inputs(flags, gen_type: int = 0, locked_scale: float | None = N
         jMapLat2: float = tp3d.jMapLat2
         jMapLon2: float = tp3d.jMapLon2
 
-        useTexture: bool = tp3d.tex_use_texture and elementMode == "PAINT"
+        useTexture: bool = tp3d.tex_use_texture and anything_painted(tp3d)
         texResolution: int = tp3d.tex_resolution
-        texRoads: bool = tp3d.tex_include_roads
+        texRoads: bool = roads_painted(tp3d)
         texTrail: bool = texture_trail_active(tp3d)
         exportFormat: str = tp3d.exportformat
     except AttributeError as e:
@@ -121,11 +123,6 @@ def _rg_validate_inputs(flags, gen_type: int = 0, locked_scale: float | None = N
     from ...addon_preferences import get_prefs
 
     _ot_api_key = get_prefs().openTopographyApiKey
-
-    if elementMode == "PAINT" and el_sActive and el_sHeight == 0:
-        raise ValidationError(
-            _("Road Height is 0 in Paint mode — this produces degenerate geometry. Set Road Height above 0 or disable roads.")
-        )
 
     if api == "OPENTOPOGRAPHY" and not _ot_api_key:
         print("No OPENTOPOGRAPHY API key entered")
@@ -232,7 +229,7 @@ def _rg_validate_inputs(flags, gen_type: int = 0, locked_scale: float | None = N
             disableCache=disableCache,
             num_subdivisions=num_subdivisions,
             plateThickness=plateThickness,
-            outerBorderSize=outerBorderSize,
+            plateBorder=plateBorder,
             plateBevel=plateBevel,
             rectangleHeight=rectangleHeight,
             ellipseRatio=ellipseRatio,
@@ -240,6 +237,7 @@ def _rg_validate_inputs(flags, gen_type: int = 0, locked_scale: float | None = N
             geojsonFilePath=geojsonFilePath,
             tolerance=tolerance,
             shellWallThickness=shellWallThickness,
+            shellExtraHeight=shellExtraHeight,
             plateInsertValue=plateInsertValue,
             pathThickness=pathThickness,
             extrudedTrail=extrudedTrail,
@@ -280,7 +278,12 @@ def _rg_load_coordinates(gen: GenerationContext):
 
     Returns (coordinates, separate_paths, coordinates2) or None on error.
     """
-    from ..geo import move_coordinates  # deferred to avoid circular import at load time
+    from ..geo import (  # deferred to avoid circular import at load time
+        move_coordinates,
+        segments_near_lon,
+        unbroken_lon_cut,
+        unbroken_segments,
+    )
     from ..io_gpx import (  # deferred to avoid circular import at load time
         read_gpx_directory,
         read_gpx_file,
@@ -319,7 +322,7 @@ def _rg_load_coordinates(gen: GenerationContext):
     separate_sources_by_file = []  # each group's file path, same order
     try:
         if "gpx_file" in gen.settings.flags and "trail_map" not in gen.settings.flags:
-            separate_paths = read_gpx_file()
+            separate_paths = unbroken_segments(read_gpx_file())
         if "gpx_chain" in gen.settings.flags:
             separate_paths_by_file = read_gpx_directory(
                 gen.settings.gpx_chain_path, sources=separate_sources_by_file
@@ -327,6 +330,19 @@ def _rg_load_coordinates(gen: GenerationContext):
             separate_paths = [
                 seg for file_segs in separate_paths_by_file for seg in file_segs
             ]
+            # Trails on both sides of the 180 degree meridian: one cut for all.
+            cut = unbroken_lon_cut([p[1] for seg in separate_paths for p in seg])
+            if cut is not None:
+                separate_paths_by_file = [
+                    [
+                        [(p[0], p[1] + 360.0, *p[2:]) if p[1] < cut else p for p in seg]
+                        for seg in file_segs
+                    ]
+                    for file_segs in separate_paths_by_file
+                ]
+                separate_paths = [
+                    seg for file_segs in separate_paths_by_file for seg in file_segs
+                ]
         if "jmap" in gen.settings.flags:
             nlat, nlon = move_coordinates(gen.jmap.jMapLat, gen.jmap.jMapLon, gen.jmap.jMapRadius, "e")
             separate_paths.append([(nlat, nlon, 0, 0)])
@@ -337,7 +353,7 @@ def _rg_load_coordinates(gen: GenerationContext):
             nlat, nlon = move_coordinates(gen.jmap.jMapLat, gen.jmap.jMapLon, gen.jmap.jMapRadius, "n")
             separate_paths.append([(nlat, nlon, 0, 0)])
             if "trail_map" in gen.settings.flags:
-                tempcoordinates = read_gpx_file()
+                tempcoordinates = segments_near_lon(read_gpx_file(), gen.jmap.jMapLon)
                 coordinates2 = [item for sublist in tempcoordinates for item in sublist]
         if "jmap_bbox" in gen.settings.flags:
             separate_paths.append([(gen.jmap.jMapLat1, gen.jmap.jMapLon1, 0, 0)])

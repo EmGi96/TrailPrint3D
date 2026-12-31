@@ -200,6 +200,7 @@ function tp3dPostProcessTutorialWelcome() {
             target: '#targetSummary',
             placement: 'right',
             title: 'Which map',
+            skipIf: function() { var el = document.getElementById('targetSummary'); return !el || el.style.display === 'none'; },
             text: 'This shows which map the tools change. For a map made of several tiles, all tiles are changed ' +
                   'together.'
         },
@@ -478,8 +479,8 @@ function tp3dPostProcessTutorialDovetails() {
 var TP3D_PP_TYPE_HELP =
     '<b>Type</b> decides how it ends up on the print:<ul class="tp3d-tut-list">' +
     '<li><b>Paint:</b> painted onto the surface in the <b>Color</b> you pick (multi-color printer)</li>' +
-    '<li><b>SEM:</b> its own part in a recess with a small gap. Print it separately and press it in</li>' +
-    '<li><b>MEM:</b> its own part that fits exactly, printed together with the map on a multi-color ' +
+    '<li><b>Single Extr.:</b> its own part in a recess with a small gap. Print it separately and press it in</li>' +
+    '<li><b>Multi Extr.:</b> its own part that fits exactly, printed together with the map on a multi-color ' +
     'printer</li>' +
     '<li><b>Cut in:</b> engraved into the surface</li></ul>';
 

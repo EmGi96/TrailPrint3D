@@ -15,18 +15,17 @@
         '  display: block;',
         '  width: 100%;',
         '  margin-bottom: 0;',
-        '  padding: 7px 10px;',
-        '  background: var(--color-accent, #3d7aff);',
-        '  color: #fff;',
+        '  padding: 10px;',
+        '  background: var(--surface-raised);',
+        '  color: var(--text-primary);',
         '  border: none;',
-        '  border-radius: 5px;',
+        '  border-radius: 10px;',
         '  font-size: 13px;',
         '  font-weight: 600;',
         '  cursor: pointer;',
         '  text-align: center;',
-        '  opacity: 0.92;',
         '}',
-        '.tp3d-3mf-install-btn:hover { opacity: 1; }',
+        '.tp3d-3mf-install-btn:hover { background: var(--surface-hover); color: #fff; }',
         '.tp3d-3mf-install-btn:disabled { opacity: 0.5; cursor: default; }',
 
         '.tp3d-3mf-overlay {',
@@ -37,10 +36,9 @@
         '}',
 
         '.tp3d-3mf-dialog {',
-        '  background: var(--color-panel-bg, #2a2a2a);',
-        '  color: var(--color-text, #e8e8e8);',
-        '  border: 1px solid var(--color-border, #444);',
-        '  border-radius: 10px;',
+        '  background: var(--surface-panel);',
+        '  color: var(--text-primary);',
+        '  border-radius: var(--radius-panel, 14px);',
         '  padding: 24px 28px 20px;',
         '  max-width: 380px;',
         '  width: 90%;',
@@ -72,8 +70,8 @@
         '}',
 
         '.tp3d-3mf-dialog-actions button {',
-        '  padding: 8px 18px;',
-        '  border-radius: 6px;',
+        '  padding: 10px 18px;',
+        '  border-radius: 10px;',
         '  font-size: 13px;',
         '  font-weight: 600;',
         '  cursor: pointer;',
@@ -81,31 +79,30 @@
         '}',
 
         '.tp3d-3mf-btn-install {',
-        '  background: var(--color-accent, #3d7aff);',
-        '  color: #fff;',
+        '  background: var(--send-action);',
+        '  color: var(--on-action);',
         '}',
         '.tp3d-3mf-btn-install:hover { opacity: 0.88; }',
         '.tp3d-3mf-btn-install:disabled { opacity: 0.5; cursor: default; }',
 
         '.tp3d-3mf-btn-decline {',
-        '  background: var(--color-panel-bg2, #363636);',
-        '  color: var(--color-text-muted, #aaa);',
-        '  border: 1px solid var(--color-border, #444) !important;',
+        '  background: var(--surface-raised);',
+        '  color: var(--text-primary);',
         '}',
-        '.tp3d-3mf-btn-decline:hover { color: var(--color-text, #e8e8e8); }',
+        '.tp3d-3mf-btn-decline:hover { background: var(--surface-hover); }',
 
         '.tp3d-3mf-github-link {',
         '  display: inline-block;',
         '  margin-top: 4px;',
         '  font-size: 12px;',
-        '  color: var(--color-accent, #3d7aff);',
-        '  text-decoration: none;',
+        '  color: var(--text-secondary);',
+        '  text-decoration: underline;',
         '}',
-        '.tp3d-3mf-github-link:hover { text-decoration: underline; }',
+        '.tp3d-3mf-github-link:hover { color: var(--text-primary); }',
 
         '.tp3d-3mf-status {',
         '  font-size: 12px;',
-        '  color: var(--color-text-muted, #aaa);',
+        '  color: var(--text-secondary);',
         '  margin-top: 8px;',
         '  min-height: 16px;',
         '  text-align: center;',
@@ -113,7 +110,7 @@
         /* the install button takes over the flex margin-top:auto that keeps these at the
            bottom of the sidebar, so whichever of Send / Select Export Folder is showing
            sits 4px below it instead of splitting the free space with it */
-        '.tp3d-3mf-install-btn ~ #send, .tp3d-3mf-install-btn ~ #exportFolderSlot { margin-top: 4px !important; }',
+        '.tp3d-3mf-install-btn ~ #send, .tp3d-3mf-install-btn ~ #exportFolderSlot { margin-top: 8px !important; }',
         '.tp3d-3mf-install-btn { margin-top: auto; }'
     ].join('\n');
     document.head.appendChild(style);
@@ -131,7 +128,7 @@
         btn.addEventListener('click', function () { showDialog(); });
         // Before the export folder slot, not between it and Send --
         // export_folder.js shows one or the other in the same spot.
-        var anchor = document.getElementById('exportFolderSlot') || sendBtn;
+        var anchor = sendBtn.closest('.tp3d-send-bar') || document.getElementById('exportFolderSlot') || sendBtn;
         anchor.parentNode.insertBefore(btn, anchor);
     }
 

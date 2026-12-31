@@ -43,6 +43,20 @@ union_all: Any = None
 polygonize: Any = None
 
 
+def _safe_union(union_all, failure):
+    """Shapely's union_all, once more on a fine grid (0.001 micrometer) where
+    GEOS gives up: faces of a mesh that nearly touch can do that ("found two
+    shells in EdgeRing list")."""
+
+    def safe(geoms, **options):
+        try:
+            return union_all(geoms, **options)
+        except failure:
+            return union_all(geoms, **{**options, "grid_size": 1e-6})
+
+    return safe
+
+
 def _load_shapely():
     """Attempt to import Shapely and populate module-level globals.
 
@@ -94,7 +108,7 @@ def _load_shapely():
         prep = _prep
         _make_valid_compat = _mvc
         _make_valid_v2 = _mv2
-        union_all = _uu
+        union_all = _safe_union(_uu, _shapely_mod.errors.GEOSException)
         polygonize = _pg
         _shapely = _shapely_mod
         _HAS_SHAPELY = True
