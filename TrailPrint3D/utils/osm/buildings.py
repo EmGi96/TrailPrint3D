@@ -692,6 +692,71 @@ def buildings_geometry_for_polygon(piece_polygon, buildings_data):
     return b_verts, b_faces
 
 
+# A part of a house cut at the edge of a separate piece is left out if it is
+# less than this share of the house, or nowhere this wide (mm) though the
+# house is: no pillars and no loose walls. The biggest part always stays.
+_HOUSE_PART_MIN_SHARE = 0.25
+_HOUSE_PART_MIN_WIDTH = 0.4
+
+
+def share_buildings(buildings_data, zones, recesses, min_side):
+    """Each building goes with what it stands on: the footprints in
+    *buildings_data* (_puzzle_buildings_data) cut along the edges of the
+    separate pieces. *zones*: the pieces' regions, *recesses*: their cutouts,
+    gaps included -- what stands over a gap is left out. Returns
+    [(verts, faces)] for the map and then every zone (None, None: nothing),
+    or None if no building stands on a piece."""
+    from shapely import STRtree, prepare
+
+    footprints, sample_z = buildings_data
+    prepare(recesses)
+    if not any(recesses.intersects(fp["poly"]) for fp in footprints):
+        return None
+    # Pieces and cutouts of a whole map are big: only the parts nearby count.
+    recess_parts = list(g2d.iter_polygons(recesses))
+    recess_tree = STRtree(recess_parts)
+    zone_parts = [(i, part) for i, zone in enumerate(zones) for part in g2d.iter_polygons(zone)]
+    zone_tree = STRtree([part for _i, part in zone_parts])
+    out = [([], []) for _ in range(len(zones) + 1)]
+    min_area = min_side**2
+
+    def add(index, part, fp, clipped):
+        if part.area < min_area:
+            return
+        if clipped and min_side > 0 and part.buffer(-min_side / 2.0, join_style="mitre").is_empty:
+            return
+        _append_building(
+            part, fp["z_offset"], sample_z, *out[index],
+            roof_shape=fp["roof_shape"], roof_height=fp["roof_height"],
+            roof_angle=fp["roof_angle"], roof_direction=fp["roof_direction"],
+            z_min_offset=fp["z_min_offset"], building_type=fp["building_type"],
+        )
+
+    for fp in footprints:
+        poly = fp["poly"]
+        if not recesses.intersects(poly):
+            add(0, poly, fp, False)
+            continue
+        near = [recess_parts[int(i)] for i in recess_tree.query(poly)]
+        cut = [(0, p) for p in g2d.iter_polygons(g2d.validate(poly.difference(g2d.union(near))))]
+        for i in zone_tree.query(poly):
+            index, zone = zone_parts[int(i)]
+            cut += [(index + 1, p) for p in g2d.iter_polygons(g2d.validate(poly.intersection(zone)))]
+        cut.sort(key=lambda item: -item[1].area)
+        if len(cut) == 1 and cut[0][1].area > poly.area - 1e-6:
+            add(cut[0][0], poly, fp, False)  # all of it stands on one thing
+            continue
+        width = _HOUSE_PART_MIN_WIDTH / 2.0
+        wide = not poly.buffer(-width, join_style="mitre").is_empty
+        for n, (index, part) in enumerate(cut):
+            small = part.area < _HOUSE_PART_MIN_SHARE * poly.area or (
+                wide and part.buffer(-width, join_style="mitre").is_empty
+            )
+            if n == 0 or not small:
+                add(index, part, fp, True)
+    return [(verts, faces) if verts else (None, None) for verts, faces in out]
+
+
 def create_buildings(
     gen: GenerationContext, default_height=10, scaleHor=1.0, prefetched_tiles=None,
     surface_obj=None,
@@ -1272,17 +1337,28 @@ def create_buildings(
     if not b_verts:
         return None if _fetch_failed else BUILDINGS_EMPTY
 
-    # Build one mesh containing every building across all tiles. b_verts are
-    # float64 world coordinates, but mesh vertices are float32 -- at real-world
-    # map locations that snaps them to a ~0.06 mm grid and makes edges clipped
+    obj = buildings_object(map, b_verts, b_faces, "Buildings")
+    if _ov.active:
+        _ov.set_fetch_progress("buildings", 1.0)
+
+    print(
+        f"[TP3D buildings] final mesh build ({len(b_verts)} verts) took {time.time() - _t0:.1f}s"
+    )
+    return obj
+
+
+def buildings_object(map_obj, b_verts, b_faces, name):
+    """One object of all the buildings in *b_verts* (world space)."""
+    # b_verts are float64, but mesh vertices are float32 -- at real-world map
+    # locations that snaps them to a ~0.06 mm grid and makes edges clipped
     # along the map outline zigzag. Store them relative to the map instead.
-    _off = map.matrix_world.translation
+    _off = map_obj.matrix_world.translation
     _ox, _oy = float(_off.x), float(_off.y)
     mesh = bpy.data.meshes.new("building_mesh")
     mesh.from_pydata([(x - _ox, y - _oy, z) for x, y, z in b_verts], [], b_faces)
     mesh.update(calc_edges=True)
 
-    obj = bpy.data.objects.new("Buildings", mesh)
+    obj = bpy.data.objects.new(name, mesh)
     obj.location = (_ox, _oy, 0.0)
     bpy.context.collection.objects.link(obj)
 
@@ -1290,24 +1366,14 @@ def create_buildings(
     mesh.update(calc_edges=True)
     bpy.context.view_layer.update()
 
-    if _ov.active:
-        _ov.set_fetch_progress("buildings", 0.99)
-
     for poly in mesh.polygons:
         poly.use_smooth = False  # flat shading for buildings
 
     recalculateNormals(obj)
-    if _ov.active:
-        _ov.set_fetch_progress("buildings", 1.0)
 
-    mat = bpy.data.materials.get("BUILDINGS")
     obj.data.materials.clear()
-    obj.data.materials.append(mat)
+    obj.data.materials.append(bpy.data.materials.get("BUILDINGS"))
 
     obj["Object type"] = "BUILDINGS"
     obj["ExportGroup"] = 1
-
-    print(
-        f"[TP3D buildings] final mesh build ({len(b_verts)} verts) took {time.time() - _t0:.1f}s"
-    )
     return obj

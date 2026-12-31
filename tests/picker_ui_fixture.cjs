@@ -30,7 +30,7 @@ const elementStates = Object.fromEntries([
 ].map(key => [key, true]));
 const icon = '<svg viewBox="0 0 20 20" aria-hidden="true"><path fill="currentColor" d="M2 2h16v16H2z"/></svg>';
 const settingsState = {elementMode: 'PAINT', scaleElevation: 1, minThickness: 2, elementSource: 'OSM', api: 'MAPTERHORN', disableCache: false, texIncludeTrail: false, texResolution: 2048};
-const advancedSettings = {_compositeMaster: {water: true, roads: true}, colWPondsActive: true, elSResidentialActive: true, toleranceElements: 0.12, elORdpEpsilon: 0, texIncludeRoads: false};
+const advancedSettings = {_compositeMaster: {water: true, roads: true}, colWPondsActive: true, elSResidentialActive: true, toleranceElements: 0.12, elORdpEpsilon: 0};
 function renderPage(index, port) {
     const tokens = {
         PORT: port, OBJSIZE: 100, DEM_BOUNDS_JS: 'var DEM_BOUNDS = null;',

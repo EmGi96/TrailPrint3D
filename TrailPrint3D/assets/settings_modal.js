@@ -263,11 +263,12 @@ function tp3dBuild3mfDisabledNote(text) {
     });
     return note;
 }
-// Single Extruder elements force a Single Extruder trail too -- panels.py
+// Single Extruder elements force a Single Extruder trail too, unless all have a
+// print mode of their own (utils/own_modes.py forces_separate_trail) -- panels.py
 // shows singleColorMode checked and locked then, with Height/Tolerance live.
 // Multi Extruder elements leave the trail free (like Paint).
 function tp3dElementsForceScmTrail() {
-    return SETTINGS_STATE.elementMode === 'SINGLECOLORMODE_REMESH';
+    return SETTINGS_STATE.elementMode === 'SINGLECOLORMODE_REMESH' && (typeof tp3dElForcesTrail !== 'function' || tp3dElForcesTrail());
 }
 function tp3dTrailIsSingleExtruder() {
     return MAP_TAB_CONTROL_VALUES.singleColorMode === true || tp3dElementsForceScmTrail();

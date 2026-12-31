@@ -28,6 +28,7 @@ from bpy.app.translations import pgettext_iface as _
 
 from . import export, operators, panels
 from .utils.min_area import upgrade_scene as _upgrade_min_area
+from .utils.own_modes import upgrade_scene as _upgrade_own_modes
 from .utils.plate_settings import upgrade_scene as _upgrade_plate_settings
 
 # Base (non-premium) classes — built once at import time.
@@ -134,6 +135,7 @@ def startup_function(scene, dummy=None):
         props.ensure_road_types(scn.tp3d)
         props.ensure_custom_osm(scn.tp3d)
         _upgrade_min_area(scn.tp3d)
+        _upgrade_own_modes(scn.tp3d)
         _upgrade_plate_settings(scn.tp3d)
         utils.apply_default_slicer_profile(scn.tp3d)
 
@@ -238,6 +240,7 @@ def _load_collections_deferred():
             props.ensure_road_types(scn.tp3d)
             props.ensure_custom_osm(scn.tp3d)
             _upgrade_min_area(scn.tp3d)
+            _upgrade_own_modes(scn.tp3d)
             _upgrade_plate_settings(scn.tp3d)
             utils.apply_default_slicer_profile(scn.tp3d)
         utils.loadCollections(None, None)

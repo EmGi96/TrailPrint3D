@@ -7,6 +7,7 @@ from bpy.app.translations import pgettext_rpt as _rpt
 from bpy.types import Object
 
 from ... import progress as _progress
+from .. import own_modes
 from ..dataclasses import GenerationContext
 from ..osm import extras as _extras
 
@@ -104,6 +105,8 @@ def _rg_assign_materials(gen: GenerationContext):
     bpy.ops.object.select_all(action="DESELECT")
 
     writeMetadata(obj, "MAP")
+    if gen.runtime.built is not None:
+        own_modes.stamp_map(obj, bpy.context.scene.tp3d, gen.runtime.built)
     if curveObjs:
         for tcrv in curveObjs:
             try:
@@ -224,17 +227,9 @@ def _rg_export(gen: GenerationContext):
     plateobj = gen.runtime.plateObj
     exportformat = gen.settings.exportFormat
 
-    # PAINT mode bakes terrain-element colors as per-face materials on a single
-    # mesh; STL cannot store material data at all, so PAINT-mode maps must be
-    # exported as OBJ to keep the colors. Mirrors the equivalent computation in
-    # terrain.coloring_main().
-    # When using a texture: 3MF is the primary export; STL serves as no-addon fallback.
-    if gen.settings.elementMode == "PAINT":
-        exportformat = "OBJ"
-    elif gen.texture.useTexture:
-        exportformat = "STL"  # fallback only; 3MF addon handles the real export
-    else:
-        exportformat = "STL"
+    # Painted elements are per-face materials of the map; STL cannot store
+    # material data at all, so a map with any is exported as OBJ to keep them.
+    exportformat = "OBJ" if own_modes.anything_painted(bpy.context.scene.tp3d) else "STL"
     if gen.settings.autoExport:
         print("Auto export disabled, skipping export")
         return
@@ -253,23 +248,9 @@ def _rg_export(gen: GenerationContext):
                     pass
         gen.runtime.mapObject.select_set(True)
 
-        if elements and gen.settings.elementMode in ("SINGLECOLORMODE_REMESH", "MULTI_EXTRUDER"):
-            for elem_obj in elements.values():
-                if _alive_object(elem_obj):
-                    elem_obj.select_set(True)
-        elif elements and gen.settings.elementMode == "PAINT":
-            # Roads, buildings and custom elements' line strips
-            # (elements._rg_build_line_roads) sit on the painted map; the
-            # Extras in their own Single Extruder Mode are separate pieces.
-            for key, elem_obj in elements.items():
-                if not _alive_object(elem_obj):
-                    continue
-                if (
-                    key in ("roads", "buildings")
-                    or key.endswith("_lines")
-                    or _is_separate_piece(elem_obj)
-                ):
-                    elem_obj.select_set(True)
+        for elem_obj in (elements or {}).values():
+            if _alive_object(elem_obj) and _is_part_of_print(elem_obj):
+                elem_obj.select_set(True)
 
         if textobj:
             textobj.select_set(True)
@@ -288,15 +269,9 @@ def _rg_export(gen: GenerationContext):
                 export_to_STL(tcrv, exportformat)
         export_to_STL(gen.runtime.mapObject, exportformat)
 
-        if elements and gen.settings.elementMode in ("SINGLECOLORMODE", "SINGLECOLORMODE_REMESH", "MULTI_EXTRUDER"):
-            for elem_obj in elements.values():
-                if _alive_object(elem_obj):
-                    export_to_STL(elem_obj, exportformat)
-        elif elements:
-            # Paint: the Extras in their own Single Extruder Mode.
-            for elem_obj in elements.values():
-                if _alive_object(elem_obj) and _is_separate_piece(elem_obj):
-                    export_to_STL(elem_obj, exportformat)
+        for elem_obj in (elements or {}).values():
+            if _alive_object(elem_obj) and _is_part_of_print(elem_obj):
+                export_to_STL(elem_obj, exportformat)
 
         if textobj:
             export_to_STL(textobj, exportformat)
@@ -328,11 +303,16 @@ _ELEMENT_OBJECT_TYPES = frozenset(
 ) | _extras.EXTRA_KIND_NAMES
 
 
-def _is_separate_piece(obj) -> bool:
-    """A Single Extruder piece printed apart from the map -- on a Paint or
-    Multi Extruder map, the Extras in their own Single Extruder Mode."""
+def _is_part_of_print(obj) -> bool:
+    """Whether an element's object is printed: every piece and layer, and the
+    roads, lines and buildings on the map -- not the leftover mesh of an area
+    painted onto it."""
     try:
-        return obj.get("elementMode") == "SINGLECOLORMODE_REMESH"
+        return (
+            obj.get("elementMode") in (own_modes.SINGLE, own_modes.MULTI)
+            or bool(obj.get("LineKind"))
+            or obj.get("Object type") in {"ROADS", "BUILDINGS"}
+        )
     except ReferenceError:
         return False
 
@@ -357,11 +337,6 @@ def _rg_export_tiles(gen: GenerationContext, objects):
         is_3mf_extension_installed()
         and not bpy.context.scene.tp3d.disable_3mf_export
     )
-    mode = gen.settings.elementMode
-    if use_3mf:
-        element_modes = ("SINGLECOLORMODE_REMESH", "MULTI_EXTRUDER")
-    else:
-        element_modes = ("SINGLECOLORMODE", "SINGLECOLORMODE_REMESH", "MULTI_EXTRUDER")
     trail_in_texture = gen.texture.useTexture and gen.texture.texTrail
 
     selected = []
@@ -373,9 +348,7 @@ def _rg_export_tiles(gen: GenerationContext, objects):
         if obj_type == "TRAIL":
             keep = not trail_in_texture
         elif obj_type in _ELEMENT_OBJECT_TYPES:
-            keep = mode in element_modes or (
-                use_3mf and mode == "PAINT" and obj_type in {"ROADS", "BUILDINGS"}
-            ) or _is_separate_piece(obj)
+            keep = _is_part_of_print(obj)
         else:
             # CONNECTOR: the dovetail map connectors placed beside the batch
             # (premium operators_pe._place_map_connectors).
@@ -393,6 +366,6 @@ def _rg_export_tiles(gen: GenerationContext, objects):
         export_selected_to_3mf(is_auto=True)
     else:
         print("exporting multi-tile map as STL/OBJ")
-        exportformat = "OBJ" if mode == "PAINT" else "STL"
+        exportformat = "OBJ" if own_modes.anything_painted(bpy.context.scene.tp3d) else "STL"
         for obj in selected:
             export_to_STL(obj, exportformat)

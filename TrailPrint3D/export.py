@@ -280,8 +280,10 @@ def auto_export_puzzle(objects, name):
     auto-export (generation/output.py _rg_export): skipped when "Disable
     auto export" is on; one 3MF named *name* when the 3MF addon is
     installed and 3MF export isn't disabled; otherwise one file per object
-    -- OBJ in Paint mode so the per-face colors survive, STL otherwise.
+    -- OBJ with painted elements so the per-face colors survive, STL otherwise.
     """
+    from .utils.own_modes import anything_painted
+
     tp3d = bpy.context.scene.tp3d
     if tp3d.disable_auto_export:
         print("Auto export disabled, skipping export")
@@ -304,7 +306,7 @@ def auto_export_puzzle(objects, name):
         bpy.context.view_layer.objects.active = alive[0]
         export_selected_to_3mf(filename=name, is_auto=True)
     else:
-        exportformat = "OBJ" if tp3d.elementMode == "PAINT" else "STL"
+        exportformat = "OBJ" if anything_painted(tp3d) else "STL"
         for obj in alive:
             export_to_STL(obj, exportformat)
     bpy.ops.object.select_all(action="DESELECT")
@@ -399,6 +401,7 @@ def export_selected_to_3mf(
             material_to_srgb,
             tag_solid_color_for_paint_export,
         )
+        from .utils.generation.output import _ELEMENT_OBJECT_TYPES
 
         # The palette comes from a *textured* map -- Color by Height mountain
         # pieces are "MAP" objects too (copies of the map) but carry no paint
@@ -456,9 +459,11 @@ def export_selected_to_3mf(
                         _ccol = material_to_srgb(
                             _own_mat or bpy.data.materials.get("BLACK")
                         )
-                    elif obj_type in {"BUILDINGS", "ROADS", "TREES"}:
-                        # TREES: the Post-processing page's trees, in the
-                        # forest color they replaced on the ground.
+                    elif obj_type in _ELEMENT_OBJECT_TYPES or obj_type == "TREES":
+                        # Elements that are pieces of their own beside painted
+                        # ones, and what stands on the map. TREES: the
+                        # Post-processing page's trees, in the forest color
+                        # they replaced on the ground.
                         _own_mat = (
                             dup.data.materials[0]
                             if dup.data and dup.data.materials

@@ -74,6 +74,7 @@ def _colors(tile, single_extruder):
     output._rg_assign_materials(
         SimpleNamespace(runtime=SimpleNamespace(
             mapObject=tile, curveObjs=pieces, elements={}, textObj=None, plateObj=None, shellObj=None,
+            built=None,
         ), settings=SimpleNamespace(elementMode="PAINT", singleColorMode=single_extruder))
     )
     return sorted((round(sum((p.matrix_world @ b.to_3d()).x for b in map(_vec, p.bound_box)) / 8), p.data.materials[0].name)

@@ -3644,13 +3644,14 @@ def remeshClearing(obj, voxelSize2, tolerance, map_obj=None):
 
 def single_color_mode_mesh_remesh(
     original, map, tolerance=None, map_outline=None, shared_bottom_z=None, min_tolerance=0.025,
-    edge=None,
+    edge=None, footprint=None,
 ):
     """Cut *original*'s footprint (grown by *tolerance*) out of *map* as a
     recess the element then sits in as its own part. *min_tolerance*: the
     smallest gap used -- 0 together with tolerance 0 gives an exact fit
     (the Post-processing page's MEM, Multi Extruder Mode). *edge*: the kept
-    outer edge (keep_edge.OuterEdge) the recess stays out of."""
+    outer edge (keep_edge.OuterEdge) the recess stays out of. *footprint*:
+    the recess itself, planned beforehand (piece_plan.py), used as it is."""
 
     # Original = Element usually
 
@@ -3668,12 +3669,15 @@ def single_color_mode_mesh_remesh(
     # downward faces into a Shapely footprint -- which preserves those holes as
     # interior rings by construction -- dilate it by the tolerance gap, earcut
     # it into a flat manifold cap (holes intact), and extrude that into a prism.
-    fp = _g2d.footprint_with_holes(original, down_only=True)
+    planned = footprint is not None
+    fp = footprint if planned else _g2d.footprint_with_holes(original, down_only=True)
     if fp is None or fp.is_empty:
         print("[single_color_mode_mesh_remesh] empty footprint -- skipping element")
         return None
 
-    if tolerance > 0:
+    if planned:
+        pass
+    elif tolerance > 0:
         # Dilate the footprint OUTWARD by tolerance (mm) so the recess is
         # slightly larger than the element, leaving a clean printed gap around
         # it. Growing (not insetting) also: thickens thin rivers so they still
@@ -3719,7 +3723,7 @@ def single_color_mode_mesh_remesh(
 
     # simplify removes near-coincident boundary vertices left by buffer at concave
     # pinch points -- the same tolerance coloring_main uses after smoothing.
-    fp = fp.simplify(0.1)
+    fp = fp.simplify(0.01 if planned else 0.1)
     fp = _g2d.validate(fp)
     if fp is None or fp.is_empty:
         print(
@@ -3757,7 +3761,7 @@ def single_color_mode_mesh_remesh(
     part_objs = []
     for poly in _g2d.iter_polygons(fp):
         for sub_poly in _g2d.iter_polygons(_g2d.validate(poly, force=True)):
-            sub_poly = sub_poly.simplify(0.075)
+            sub_poly = sub_poly.simplify(0.005 if planned else 0.075)
             if sub_poly is None or sub_poly.is_empty:
                 continue
             p_verts, p_faces = [], []

@@ -4,6 +4,7 @@ import math
 import bpy  # type: ignore
 
 from .. import constants as const
+from . import own_modes
 from .generation_snapshot import GenerationSnapshot
 from .min_area import min_area, shared_or
 from .osm.extras import EXTRA_KIND_NAMES
@@ -135,7 +136,6 @@ def writeMetadata(obj, type="MAP"):
         obj["show_extras"] = bpy.context.scene.tp3d.show_extras
         obj["el_xSkiActive"] = bpy.context.scene.tp3d.el_xSkiActive
         obj["el_xSkiDifficulty"] = bpy.context.scene.tp3d.el_xSkiDifficulty
-        obj["el_xSingleExtruder"] = bpy.context.scene.tp3d.el_xSingleExtruder
         obj["el_sRailwayActive"] = bpy.context.scene.tp3d.el_sRailwayActive
         obj["el_xSkiAreaActive"] = bpy.context.scene.tp3d.el_xSkiAreaActive
         obj["el_xPlazaActive"] = bpy.context.scene.tp3d.el_xPlazaActive
@@ -144,9 +144,7 @@ def writeMetadata(obj, type="MAP"):
         obj["el_xRunwayActive"] = bpy.context.scene.tp3d.el_xRunwayActive
         obj["el_xSportsActive"] = bpy.context.scene.tp3d.el_xSportsActive
         obj["el_xCityWallActive"] = bpy.context.scene.tp3d.el_xCityWallActive
-        obj["el_xLineWidth"] = bpy.context.scene.tp3d.el_xLineWidth
         obj["el_xWallMultiplier"] = bpy.context.scene.tp3d.el_xWallMultiplier
-        obj["el_xLineHeight"] = bpy.context.scene.tp3d.el_xLineHeight
         obj["el_xArea"] = min_area(bpy.context.scene.tp3d, "el_xArea")
         obj["el_xCustomActive"] = bpy.context.scene.tp3d.el_xCustomActive
         _tp3d = bpy.context.scene.tp3d
@@ -159,6 +157,10 @@ def writeMetadata(obj, type="MAP"):
                     "tags": s.tags,
                     "width": round(float(s.width), 3),
                     "area": round(shared_or(_tp3d, s.area), 3),
+                    "mode": s.mode,
+                    "gap": round(float(s.gap), 3),
+                    "thick": round(float(s.thick), 3),
+                    "height": round(float(s.height), 3),
                 }
                 for s in list(_tp3d.custom_osm)[: _tp3d.custom_osm_count]
             ]
@@ -186,7 +188,10 @@ def writeMetadata(obj, type="MAP"):
             obj[f"road_{_tier}_active"] = get_road_active(bpy.context.scene.tp3d, _tier)
         obj["el_oActive"] = bpy.context.scene.tp3d.el_oActive
 
+        # How the elements were built in the end: own_modes.stamp_map.
         obj["elementMode"] = bpy.context.scene.tp3d.elementMode
+        for _key, _value in own_modes.settings_dict(bpy.context.scene.tp3d).items():
+            obj[_key] = _value
         obj["tolerance"] = bpy.context.scene.tp3d.tolerance
         obj["toleranceElements"] = bpy.context.scene.tp3d.toleranceElements
         obj["el_tActive"] = bpy.context.scene.tp3d.el_tActive
@@ -215,7 +220,6 @@ def writeMetadata(obj, type="MAP"):
         obj["floorThickness"] = bpy.context.scene.tp3d.shellExtraHeight
 
         obj["tex_use_texture"] = bpy.context.scene.tp3d.tex_use_texture
-        obj["tex_include_roads"] = bpy.context.scene.tp3d.tex_include_roads
         obj["tex_include_trail"] = bpy.context.scene.tp3d.tex_include_trail
         obj["tex_resolution"] = bpy.context.scene.tp3d.tex_resolution
 
@@ -264,7 +268,7 @@ def writeMetadata(obj, type="MAP"):
             OWN_ELEVATION_KEY
         )
 
-        obj["ExportGroup"] = 0 if (bpy.context.scene.tp3d.singleColorMode or "SINGLECOLORMODE" in bpy.context.scene.tp3d.elementMode) else 1
+        obj["ExportGroup"] = 0 if single_extruder_active(bpy.context.scene.tp3d) else 1
 
     if type in {"CITY", "WATER", "FOREST", "GLACIER", "FARMLAND", "SCREE", "GREENSPACE"} or type in EXTRA_KIND_NAMES:
         obj["Object type"] = type
@@ -273,9 +277,9 @@ def writeMetadata(obj, type="MAP"):
         obj["minThickness"] = bpy.context.scene.tp3d.minThickness
         obj["xTerrainOffset"] = bpy.context.scene.tp3d.xTerrainOffset
         obj["yTerrainOffset"] = bpy.context.scene.tp3d.yTerrainOffset
-        obj["elementMode"] = bpy.context.scene.tp3d.elementMode
+        obj["elementMode"] = own_modes.element_mode(bpy.context.scene.tp3d, type)
 
-        obj["ExportGroup"] = 0 if "SINGLECOLORMODE" in bpy.context.scene.tp3d.elementMode else 1
+        obj["ExportGroup"] = 0 if "SINGLECOLORMODE" in obj["elementMode"] else 1
 
     if type == "BUILDINGS" or type == "ROADS":
 
@@ -290,10 +294,11 @@ def writeMetadata(obj, type="MAP"):
         # Roads is a real standalone base-to-top piece in Single-Color mode
         # (see finalize_roads/full_depth in generation.py) so it belongs in
         # its own print group, like the other coloring elements above.
-        # Buildings always sit on top of both terrain and elements untouched,
-        # so they always print with the map.
+        # Buildings print with the map; the parts of them on a Single Extruder
+        # piece go with that one (elements._share_buildings).
         if type == "ROADS":
-            obj["ExportGroup"] = 0 if "SINGLECOLORMODE" in bpy.context.scene.tp3d.elementMode else 1
+            obj["elementMode"] = own_modes.strip_mode(bpy.context.scene.tp3d, type)
+            obj["ExportGroup"] = 0 if "SINGLECOLORMODE" in obj["elementMode"] else 1
         else:
             obj["ExportGroup"] = 1
 

@@ -559,7 +559,7 @@ function tp3dMapTutorialColors() {
                   '<li><b>Multi Extruder:</b> every element is a thin shell sitting in the map, printed together ' +
                   'with it on a multi-color printer. Helps against colors bleeding into each other</li>' +
                   '</ul>' +
-                  'You choose it for the whole map, under <b>All elements</b>.',
+                  'Under <b>All elements</b> you choose it for the whole map. Every element can also have its own.',
             onEnter: function() {
                 if (window.tp3dActivateSettingsTab) window.tp3dActivateSettingsTab('elements');
                 tp3dSelectElement('all', true);

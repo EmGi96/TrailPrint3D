@@ -41,6 +41,7 @@ from mathutils import Vector  # type: ignore
 
 from . import constants as const
 from . import temp
+from .utils import own_modes
 from .utils.osm import trees as osm_trees
 from .utils.plate_settings import keep_old_border, upgrade_built_plate
 from .utils.trail_strips import PART_OF_KEY
@@ -1841,7 +1842,12 @@ def generation_notes(map_obj):
         elif status == "none":
             add("info", _rpt("OpenStreetMap has no trees mapped in this area"))
     mode = get("elementMode")
-    if elements_on and mode == "SINGLECOLORMODE_REMESH":
+    if elements_on and get(own_modes.MIXED_PROP):
+        note = _rpt("Elements had different print modes: {}").format(get("mixedModesText", ""))
+        if mode == own_modes.SINGLE:
+            note += _rpt(". Print each Single Extruder piece separately and insert it")
+        add("info", note)
+    elif elements_on and mode == "SINGLECOLORMODE_REMESH":
         add("info", _rpt("Elements were built in Single Extruder Mode (separate pieces)"))
     elif elements_on and mode == "MULTI_EXTRUDER":
         add("info", _rpt("Elements were built in Multi Extruder Mode (thin shells in recesses)"))
@@ -4402,6 +4408,10 @@ def recess_elements_reason(map_obj):
     if map_obj.get(FLUSH_ROADS_PROP):
         return _rpt("Not for maps with roads flush with the terrain")
     kind = _recess_kind(map_obj)
+    if kind and map_obj.get(own_modes.MIXED_PROP):
+        if kind == "MULTI_EXTRUDER":
+            return _rpt("Not for maps with elements in Multi Extruder Mode")
+        return _rpt("Not for maps with elements in Single Extruder Mode")
     if kind == "EXTRAS_SEM":
         return _rpt("Not for maps with the Extras in Single Extruder Mode")
     if kind == "SINGLECOLORMODE_REMESH":
@@ -4442,6 +4452,8 @@ def snow_reason(map_obj):
     single = _recess_element_piece(map_obj, "SINGLECOLORMODE_REMESH")
     if single is None:
         return None
+    if map_obj.get(own_modes.MIXED_PROP):
+        return _rpt("Not for maps with elements in Single Extruder Mode")
     if single.get("LineKind") and map_obj.get("elementMode") != "SINGLECOLORMODE_REMESH":
         return _rpt("Not for maps with the Extras in Single Extruder Mode")
     return _rpt("Not for maps generated in Single Extruder Mode")
@@ -4517,7 +4529,7 @@ def _fills_map_recess(obj) -> bool:
     if kind == "TRAIL":
         return bool(obj.get("singleColorModeTrail")) and not obj.get("extrudedTrail")
     if kind == "ROADS" and obj.get("elementMode") == "MULTI_EXTRUDER":
-        return False  # sits on the map, like Paint roads (roads_cut_into_map)
+        return False  # sits on the map, like Paint roads
     if kind in _ELEMENT_KINDS or kind in EXTRA_KIND_NAMES:
         return obj.get("elementMode") in _RECESS_FILL_MODES
     return False

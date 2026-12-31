@@ -5,6 +5,8 @@ import bpy  # type: ignore
 
 from .. import constants as const
 from .min_area import keep_old_areas
+from .own_modes import OLD_SETTINGS
+from .own_modes import upgrade as upgrade_own_modes
 from .plate_settings import keep_old_border
 
 
@@ -51,7 +53,7 @@ def save_myproperties_to_csv(filename):
 
         for p in props.bl_rna.properties:
             name = p.identifier
-            if name in ("rna_type", "outerBorderSize") or p.is_readonly:
+            if name in ("rna_type", "outerBorderSize", *OLD_SETTINGS) or p.is_readonly:
                 continue
 
             if name == "road_types":
@@ -258,6 +260,8 @@ def load_myproperties_from_csv(filename):
 
         if "el_minArea" not in seen:
             keep_old_areas(props)
+        if "ownRoadsMode" not in seen:
+            upgrade_own_modes(props, slots=False)
         if "plateBorder" not in seen:
             keep_old_border(props)
 

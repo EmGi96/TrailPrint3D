@@ -15,6 +15,7 @@ from shapely.geometry import LineString, MultiLineString, Point, Polygon, box
 
 from .. import progress as _progress
 from . import min_area as _min_area
+from . import own_modes
 from .dataclasses import GenerationContext
 from .geometry2d import polygonize, union_all
 from .osm import extras as _extras
@@ -437,12 +438,12 @@ def coloring_main(
     _river_area = min(col_Area, _min_area.RIVER_AREA) if kind == "WATER" else col_Area
     _river_bodies = []
 
-    elementMode = gen.settings.elementMode
+    elementMode = own_modes.element_mode(bpy.context.scene.tp3d, kind)
     flatten_water_top = bpy.context.scene.tp3d.col_wFlattenTop
     # Paint on Map: Insert recesses the water even with flattening off
     paint_water_pocket = flatten_water_top or bpy.context.scene.tp3d.col_wInsert > 0
     exportformat = "STL"
-    if elementMode == "PAINT":
+    if own_modes.anything_painted(bpy.context.scene.tp3d):
         exportformat = "OBJ"
 
     bpy.context.scene.tp3d.exportformat = exportformat
@@ -843,8 +844,7 @@ def coloring_main(
     # (elements._rg_build_line_roads), not painted or flush. They go to
     # *lines_out*; only the areas (closed ways, area=yes) carry on from
     # here. Unlike roads they have their own height (extras.line_height)
-    # and never go into the texture: Paint Roads (tex_include_roads)
-    # leaves them standing on the map.
+    # and never go into the texture: Paint Roads leaves them standing on the map.
     if (
         lines_out is not None
         and _is_extra
@@ -897,12 +897,13 @@ def coloring_main(
             and _river_marks.intersects(poly)
         )
 
-    if gen.texture.useTexture:
+    if gen.texture.useTexture and elementMode == "PAINT":
         if col_Area > 0:
             filtered_parts = [p for p in _g2d.iter_polygons(final_geom) if _keep_patch(p)]
             final_geom = _g2d.union(filtered_parts) if filtered_parts else final_geom
         if kind == "WATER" and paint_water_pocket:
             _flatten_painted_water(gen, map, polygon=final_geom)
+        gen.runtime.paintedRegions[kind] = final_geom
         return _ColoringTextureResult(kind=kind, polygon=final_geom)
 
     # Smooth raw OSM GPS-traced nodes so extruded solids have clean edges.
@@ -1078,13 +1079,12 @@ def coloring_main(
             map, merged_object, touch=_extras.is_line_kind(kind)
         )
 
+        _painted_geom = _g2d.union([p for p in _g2d.iter_polygons(final_geom) if _keep_patch(p)])
+        gen.runtime.paintedRegions[kind] = _painted_geom
         if kind == "WATER" and paint_water_pocket and merged_object.active_material:
             _water_idx = map.data.materials.find(merged_object.active_material.name)
             if _water_idx >= 0:
-                _water_geom = _g2d.union(
-                    [p for p in _g2d.iter_polygons(final_geom) if _keep_patch(p)]
-                )
-                _flatten_painted_water(gen, map, _water_geom, mat_index=_water_idx)
+                _flatten_painted_water(gen, map, _painted_geom, mat_index=_water_idx)
 
         print(f"PAINTING ({kind})")
         if bpy.app.debug:
@@ -1826,7 +1826,9 @@ def water_insert_margin(tp3d):
     """How much of Extra Map Height (mm) Water Insert must leave."""
     from .. import constants as _const  # deferred to avoid circular import at load time
 
-    if tp3d.elementMode == "SINGLECOLORMODE_REMESH" or tp3d.singleColorMode:
+    from ..props import single_extruder_active  # deferred to avoid circular import at load time
+
+    if own_modes.element_mode(tp3d, "WATER") == own_modes.SINGLE or single_extruder_active(tp3d):
         return _const.WATER_INSERT_MARGIN_SINGLE
     return _const.WATER_INSERT_MARGIN
 
@@ -2014,7 +2016,10 @@ def _flatten_painted_ocean(gen: GenerationContext, map_obj, polygon):
     the paint texture is generated, same as the WATER call.
     """
     tp3d = bpy.context.scene.tp3d
-    if not (tp3d.col_wFlattenTop or tp3d.col_wInsert > 0) or polygon is None or polygon.is_empty:
+    if polygon is None or polygon.is_empty:
+        return
+    gen.runtime.paintedRegions["OCEAN"] = polygon
+    if not (tp3d.col_wFlattenTop or tp3d.col_wInsert > 0):
         return
     if gen.texture.useTexture:
         _flatten_painted_water(gen, map_obj, polygon)
@@ -2763,9 +2768,9 @@ def createOcean(gen: GenerationContext, prefetched_coastline, scaleHor, tile):
         f"  [ocean] bbox_bl: x=[{bbox_bl[0]:.3f}, {bbox_bl[2]:.3f}]  y=[{bbox_bl[1]:.3f}, {bbox_bl[3]:.3f}]"
     )
 
-    elementMode = bpy.context.scene.tp3d.elementMode
+    elementMode = own_modes.element_mode(bpy.context.scene.tp3d, "OCEAN")
 
-    if gen.texture.useTexture:
+    if gen.texture.useTexture and elementMode == "PAINT":
         # Skip building any Blender mesh — return the Shapely polygon so the
         # texture rasterizer can paint it like every other OSM element.
         rdp_eps = _ocean_rdp_epsilon(bpy.context.scene.tp3d)
@@ -2924,9 +2929,9 @@ def createOceanFromWaterPolygons(gen: GenerationContext, scaleHor, tile):
         )
         return None
 
-    elementMode = bpy.context.scene.tp3d.elementMode
+    elementMode = own_modes.element_mode(bpy.context.scene.tp3d, "OCEAN")
 
-    if gen.texture.useTexture:
+    if gen.texture.useTexture and elementMode == "PAINT":
         # Same texture-paint short-circuit as createOcean(): hand back the
         # Shapely polygon for the rasterizer, no Blender mesh needed.
         _ocean_geom = union_all(ocean_polys)

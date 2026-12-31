@@ -1554,6 +1554,7 @@ def landcover_polygons(
               thin by a non-rectangular map edge are removed too.
     min_piece_width : narrower necks and slivers (map units) are cut off by
                       a morphological opening; 0 keeps everything (Paint).
+                      A function of the kind gives each its own.
     Returns {kind: Polygon | MultiPolygon}; empty if the image isn't loaded.
     """
     from .geometry2d import validate
@@ -1563,11 +1564,11 @@ def landcover_polygons(
         return {}
     t = time.time()
     kinds = vectorize_landcover(grid, min_lat, max_lat, min_lon, max_lon)
-    radius = min_piece_width / 2.0
     result = {}
     for kind, geom in kinds.items():
         if not getattr(tp3d, _LANDCOVER_KIND_TOGGLE[kind], False):
             continue
+        radius = (min_piece_width(kind) if callable(min_piece_width) else min_piece_width) / 2.0
         if outline is not None:
             geom = validate(geom.intersection(outline))
         if radius > 0 and geom is not None and not geom.is_empty:
