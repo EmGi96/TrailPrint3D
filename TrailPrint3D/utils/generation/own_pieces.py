@@ -10,13 +10,8 @@ from ... import progress as _progress
 from .. import geometry2d as _g2d
 from .. import own_modes
 from ..keep_edge import outer_edge
-from ..osm import extras as _extras
-from ..piece_plan import Element, plan_pieces
-
-
-def element_label(key):
-    kind = key.upper()
-    return _extras.EXTRAS_BY_KIND[kind].label if kind in _extras.EXTRAS_BY_KIND else key.capitalize()
+from ..piece_plan import Element, loose_bits, plan_pieces
+from .part_plan import element_label
 
 
 def _clip_to(obj, footprint, region):
@@ -50,15 +45,61 @@ def _drop(terrain, key):
     terrain[key] = None
 
 
-def build_own_mode_pieces(gen, obj, terrain, order, trail_cutters, painted_strips, on_land, progress):
+def _without_loose_bits(terrain, plan, gap, floor, through, edge):
+    """Slots that go all the way through the separate piece *plan* can leave
+    bits of it too small to be a piece: those stay part of the map. *floor*:
+    the piece's; *through*: [(footprint, floor)] of those slots. False if
+    nothing is left of it."""
+    from ..mesh_ops import slot_goes_through
+
+    cuts = _g2d.union([region for region, low in through if slot_goes_through(low, floor)])
+    if cuts is None or not cuts.intersects(plan.region):
+        return True
+    bits = loose_bits(plan.region, _g2d.validate(plan.region.difference(cuts)))
+    if bits is None:
+        return True
+    region = _g2d.validate(plan.region.difference(bits))
+    if region is None or region.is_empty or not _clip_to(terrain[plan.key], plan.region, region):
+        return False
+    plan.region = region
+    slot = region.buffer(gap, quad_segs=6)
+    plan.slot = edge.slot(slot) if edge is not None else slot
+    return True
+
+
+def _ski_floor(gen, terrain, obj):
+    """The floor everything ski has as one piece: the lower one of its lines
+    and its areas have by themselves. None unless both are there."""
+    ski = gen.runtime.ski
+    if ski is None or ski.areas is None or terrain.get(ski.areas) is None:
+        return None
+    lines = [
+        r["bottom_z"] for r in terrain.get("_line_roads") or ()
+        if r.get("joined") and r["bottom_z"] is not None
+    ]
+    depth = gen.elevation.el_sCutDepth
+    floors = [_lowest(terrain[ski.areas]), *(low - depth for low in lines)]
+    ski.floor = max(min(floors), _lowest(obj) + const.INSERT_FLOOR)
+    for road in terrain.get("_line_roads") or ():
+        if road.get("joined"):
+            road["bottom_z"] = ski.floor + depth
+    return ski.floor
+
+
+def build_own_mode_pieces(
+    gen, obj, terrain, order, trail_cutters, painted_strips, on_land, through, progress
+):
     """Shape every element piece to what plan_pieces gives it and cut its
     recess into the map *obj*: a full-height slot for a separate piece, a
     terrain-following one for a thin layer. *order*: element keys, highest
-    priority first. *progress(done, total, name)* reports each. Returns
-    [(key, region, slot)] of the separate pieces."""
+    priority first. *through*: [(footprint, floor)] of the separate trail's and
+    strips' slots, which are cut out of the separate pieces as well.
+    *progress(done, total, name)* reports each. Returns [(key, region, slot)]
+    of the separate pieces."""
     from ..mesh_ops import (
         SURFACE_OFFSET_PROP,
         boolean_operation,
+        cut_slot,
         multi_extruder_shell,
         single_color_mode_mesh_remesh,
     )
@@ -70,7 +111,10 @@ def build_own_mode_pieces(gen, obj, terrain, order, trail_cutters, painted_strip
     for key in order:
         kind = key.upper()
         piece = terrain.get(key)
-        if piece is not None:
+        ready = gen.runtime.plannedAreas.get(key)
+        if piece is not None and ready is not None:
+            footprints[key], region = ready.whole, ready.region
+        elif piece is not None:
             footprints[key] = region = (
                 _g2d.footprint_with_holes(piece, down_only=True) if piece.data.vertices else None
             )
@@ -82,7 +126,10 @@ def build_own_mode_pieces(gen, obj, terrain, order, trail_cutters, painted_strip
             if region is None or region.is_empty:
                 continue
         elements.append(
-            Element(key, element_label(key), own_modes.element_mode(tp3d, kind), region, own_modes.gap(tp3d, kind))
+            Element(
+                key, element_label(key), own_modes.element_mode(tp3d, kind), region, own_modes.gap(tp3d, kind),
+                final=ready is not None and ready.final,
+            )
         )
 
     planned = {p.key: p for p in plan_pieces(elements, painted_strips, on_land, edge)}
@@ -95,9 +142,23 @@ def build_own_mode_pieces(gen, obj, terrain, order, trail_cutters, painted_strip
     for key, footprint in footprints.items():
         if key not in planned or not _clip_to(terrain[key], footprint, planned[key].region):
             _drop(terrain, key)
+    ski_floor = _ski_floor(gen, terrain, obj)
+    ski_areas = gen.runtime.ski.areas if ski_floor is not None else None
+
+    def bottom_of(keys):
+        lows = [_lowest(terrain[k]) for k in keys if k != ski_areas]
+        return min(lows, default=0.0)
+
     keys = [k for k in order if terrain.get(k) is not None]
     separate = [k for k in keys if planned[k].mode == own_modes.SINGLE]
-    bottom = min((_lowest(terrain[k]) for k in separate), default=0.0)
+    bottom = bottom_of(separate)
+    for key in separate:
+        low = ski_floor if key == ski_areas else bottom
+        if not _without_loose_bits(terrain, planned[key], own_modes.gap(tp3d, key), low, through, edge):
+            _drop(terrain, key)
+    keys = [k for k in keys if terrain.get(k) is not None]
+    separate = [k for k in separate if terrain.get(k) is not None]
+    bottom = bottom_of(separate)
     floor = _lowest(obj) + const.INSERT_FLOOR  # sunk water must not open the map's bottom
 
     for done, key in enumerate(keys):
@@ -108,9 +169,10 @@ def build_own_mode_pieces(gen, obj, terrain, order, trail_cutters, painted_strip
             piece.location.z -= insert
             bpy.context.view_layer.update()  # matrix_world is read right away
         if plan.mode == own_modes.SINGLE:
+            low = ski_floor if key == ski_areas else bottom
             cutter = single_color_mode_mesh_remesh(
                 piece, obj, map_outline=gen.runtime.mapOutline, footprint=plan.slot,
-                shared_bottom_z=max(bottom - insert, floor) if insert > 0 else bottom,
+                shared_bottom_z=max(low - insert, floor) if insert > 0 else low,
             )
         else:
             piece[SURFACE_OFFSET_PROP] = float(insert)
@@ -124,7 +186,10 @@ def build_own_mode_pieces(gen, obj, terrain, order, trail_cutters, painted_strip
         if cutter is not None:
             bpy.data.objects.remove(cutter, do_unlink=True)
         for trail in trail_cutters:
-            boolean_operation(piece, trail)
+            if plan.mode == own_modes.SINGLE:
+                cut_slot(piece, trail)
+            else:
+                boolean_operation(piece, trail)
     return [(k, planned[k].region, planned[k].slot) for k in separate]
 
 
@@ -190,3 +255,66 @@ def building_objects(terrain):
         piece for key, piece in terrain.items()
         if piece is not None and (key == "buildings" or key.startswith("buildings_"))
     ]
+
+
+def _split_ski_areas(terrain, ski, region):
+    """The slope areas' piece, which has the ski areas in it, as two: they
+    share the wall between them."""
+    from ..flat_shapes import EMPTY
+    from ..mesh_ops import boolean_operation, cut_prism, lowest_z, strip_cutter
+    from ..metadata import writeMetadata  # deferred to avoid circular import at load time
+    from ..ski_shapes import split_areas
+
+    piece = terrain[ski.areas]
+    slopes, _resorts = split_areas(region, ski.slopes, ski.line if ski.line is not None else EMPTY)
+    cutter = strip_cutter(piece, slopes, lowest_z(piece) - 1.0)
+    rest = piece.copy()
+    rest.data = piece.data.copy()
+    bpy.context.collection.objects.link(rest)
+    if cutter is not None:
+        boolean_operation(piece, cutter, "INTERSECT")
+        cut_prism(rest, cutter)
+        bpy.data.objects.remove(cutter, do_unlink=True)
+    else:
+        piece.data.clear_geometry()
+    rest.name = piece.name.removesuffix(f"_{ski.areas.upper()}") + "_SKIAREA"
+    writeMetadata(rest, "SKIAREA")
+    rest.data.materials.clear()
+    rest.data.materials.append(bpy.data.materials.get("SKIAREA"))
+    terrain["skiarea"] = rest
+    for key in (ski.areas, "skiarea"):
+        if not terrain[key].data.vertices:
+            _drop(terrain, key)
+
+
+def join_ski_parts(gen, terrain):
+    """"Combine ski parts into one object": once everything is cut, its parts,
+    one per color, are marked as one piece to print."""
+    from ..trail_strips import PART_OF_KEY
+
+    ski = gen.runtime.ski
+    if ski is None:
+        return
+    planned = gen.runtime.plannedAreas.get(ski.areas)
+    areas = terrain.get(ski.areas) if ski.areas is not None else None
+    was = areas.name if areas is not None else None
+    if areas is not None and ski.slopes is not None and planned is not None:
+        _split_ski_areas(terrain, ski, planned.region)
+    parts = [r["obj"] for r in terrain.get("_line_roads") or () if r.get("joined") and _alive(r["obj"])]
+    if ski.areas is not None:
+        parts += [terrain[k] for k in ("skislopearea", "skiarea") if terrain.get(k) is not None]
+    if not parts:
+        return
+    first = parts[0]
+    for part in parts[1:]:
+        part[PART_OF_KEY] = first.name
+    for piece in building_objects(terrain):
+        if was is not None and piece.get(PART_OF_KEY) == was:
+            piece[PART_OF_KEY] = first.name
+
+
+def _alive(obj):
+    try:
+        return obj.name in bpy.data.objects
+    except ReferenceError:
+        return False

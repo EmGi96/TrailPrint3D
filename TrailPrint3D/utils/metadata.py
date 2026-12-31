@@ -136,6 +136,8 @@ def writeMetadata(obj, type="MAP"):
         obj["show_extras"] = bpy.context.scene.tp3d.show_extras
         obj["el_xSkiActive"] = bpy.context.scene.tp3d.el_xSkiActive
         obj["el_xSkiDifficulty"] = bpy.context.scene.tp3d.el_xSkiDifficulty
+        obj["el_xSkiUnion"] = bpy.context.scene.tp3d.el_xSkiUnion
+        obj["el_xSkiGaps"] = bpy.context.scene.tp3d.el_xSkiGaps
         obj["el_sRailwayActive"] = bpy.context.scene.tp3d.el_sRailwayActive
         obj["el_xSkiAreaActive"] = bpy.context.scene.tp3d.el_xSkiAreaActive
         obj["el_xPlazaActive"] = bpy.context.scene.tp3d.el_xPlazaActive
@@ -197,6 +199,7 @@ def writeMetadata(obj, type="MAP"):
         obj["el_tActive"] = bpy.context.scene.tp3d.el_tActive
         obj["el_minArea"] = bpy.context.scene.tp3d.el_minArea
         obj["el_keepEdge"] = bpy.context.scene.tp3d.el_keepEdge
+        obj["el_minPartWidth"] = round(float(bpy.context.scene.tp3d.el_minPartWidth), 4)
         obj["elementShellThickness"] = bpy.context.scene.tp3d.elementShellThickness
 
         obj["ellipseRatio"] = bpy.context.scene.tp3d.ellipseRatio

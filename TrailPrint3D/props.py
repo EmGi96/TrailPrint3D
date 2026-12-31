@@ -1371,13 +1371,24 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
         min=0.0,
         step=50,
         description=_tip(
-            "Patches of an element smaller than this on the print (mm²) are left out. Shared by all elements"
+            "Patches of an element smaller than this on the print (mm²) are left out. With Minimum part width, it counts for the finished pieces, and holes smaller than this are closed. Shared by all elements"
         ),
         update=_shared_min_area_edited,
     )  # type: ignore
     # A scene from before el_minArea: every element keeps its own old threshold
     # until el_minArea is edited (utils/min_area.py).
     el_minAreaOwn: BoolProperty(default=False, options={"HIDDEN"})  # type: ignore
+    el_minPartWidth: FloatProperty(
+        name=_("Minimum part width"),
+        default=1.2,
+        min=0.0,
+        max=10.0,
+        step=10,
+        precision=2,
+        description=_tip(
+            "Single Extruder Mode (mm): dense patches merge into one smooth piece. Thin lines and islands under the Smallest area become part of the map. Narrow rivers are widened, narrow gaps filled, also tiny ones between ski slopes. 0 is off. Shared by all areas in Single Extruder Mode. Maps from the Map Generator only"
+        ),
+    )  # type: ignore
     el_keepEdge: BoolProperty(
         name=_("Keep outer edge"),
         default=True,
@@ -1868,6 +1879,20 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
         default=True,
         description=_tip(
             "Green, blue, red, black and orange slope lines. Off prints them all blue. Slopes mapped as areas come with Ski Areas and are always gray"
+        ),
+    )  # type: ignore
+    el_xSkiUnion: BoolProperty(
+        name=_("Combine Ski Parts into One Object"),
+        default=False,
+        description=_tip(
+            "Single Extruder Mode: slopes, lifts and ski areas are one piece that keeps their colors, with a gap only to the map. Needs a multi-color printer"
+        ),
+    )  # type: ignore
+    el_xSkiGaps: BoolProperty(
+        name=_("Fill Tiny Gaps Between Slopes"),
+        default=True,
+        description=_tip(
+            "Single Extruder Mode: gaps between slopes and lifts too small to print take the color of the slope beside them. Off keeps every gap. Minimum part width sets how small"
         ),
     )  # type: ignore
     el_xSingleExtruder: BoolProperty(

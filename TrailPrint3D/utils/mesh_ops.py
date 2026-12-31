@@ -224,6 +224,33 @@ def prism_object(name, polygon, z_low, z_high, origin):
     return prism
 
 
+def strip_cutter(obj, polygon, bottom):
+    """A solid that cuts the world-space *polygon* out of everything above
+    *bottom*, or None."""
+    from . import geometry2d as _g2d
+    from .osm.roads import _build_extruded_mesh
+
+    points, tris = [], []
+    for part in _g2d.iter_polygons(polygon) if polygon is not None and not polygon.is_empty else ():
+        part = _g2d.orient(part)
+        exterior = list(part.exterior.coords)[:-1]
+        holes = [list(r.coords)[:-1] for r in part.interiors if len(r.coords) >= 4]
+        made = _g2d._cdt_triangulate(part, exterior, holes)
+        if made:
+            base = len(points)
+            points.extend(made[0])
+            tris += [(a + base, b + base, c + base) for a, b, c in made[1]]
+    if not points or not tris:
+        return None
+    top = max((obj.matrix_world @ Vector(c)).z for c in obj.bound_box) + 20.0
+    location = obj.matrix_world.translation
+    cutter = _build_extruded_mesh(
+        points, tris, bottom, top, origin=(float(location.x), float(location.y))
+    )
+    recalculateNormals(cutter)
+    return cutter
+
+
 def grown_cutter(obj, tolerance):
     """A new solid prism of *obj*'s footprint grown by *tolerance* mm, over
     *obj*'s own height -- to cut a recess with a gap around *obj* (a
@@ -341,6 +368,25 @@ class keep_target_materials:
         return False
 
 
+def cut_prism(target, cutter):
+    """Cut *cutter*, one of ours made from a flat outline, out of *target*:
+    with MANIFOLD, whatever is_mesh_manifold() says of the cutter. Where its
+    outline touches itself one edge has four faces, which MANIFOLD can handle,
+    while EXACT breaks big meshes (a town's roads). EXACT only where MANIFOLD
+    can't do it."""
+    if not target.data.vertices or not cutter.data.vertices:
+        return
+
+    def counts():
+        return (len(target.data.vertices), len(target.data.edges), len(target.data.polygons))
+
+    before = counts()
+    if is_mesh_manifold(target):
+        boolean_operation(target, cutter)
+    if counts() == before:
+        boolean_operation(target, cutter, solver="EXACT")
+
+
 def cut_from(target, cutter):
     """Boolean DIFFERENCE of *cutter* from *target* that doesn't silently do
     nothing: MANIFOLD when both are watertight, else EXACT, and a retry with
@@ -357,6 +403,51 @@ def cut_from(target, cutter):
     if solver == "MANIFOLD" and counts() == before:
         boolean_operation(target, cutter, "DIFFERENCE", solver="EXACT")
     return counts() != before
+
+
+# A separate piece is no thinner than this (mm) under a slot, or the slot goes
+# all the way through it.
+_THINNEST = 0.2
+
+
+def slot_goes_through(slot_floor, floor):
+    """Whether a slot with that floor goes all the way through a piece with
+    this one: under it the piece would be too thin to print."""
+    return round(slot_floor, 4) < round(floor, 4) + _THINNEST
+
+
+def lowest_z(obj):
+    mw = obj.matrix_world
+    return min((mw @ v.co).z for v in obj.data.vertices)
+
+
+def cut_slot(piece, cutter):
+    """Cut *cutter*, a prism with a flat floor (a trail groove, a road's slot),
+    out of the separate *piece*, which has one, too: all the way through where
+    it would leave only a film."""
+    if not piece.data.vertices or not cutter.data.vertices:
+        return
+    floor, bottom = lowest_z(piece), lowest_z(cutter)
+    if not slot_goes_through(bottom, floor) or bottom < floor - 0.5:
+        cut_prism(piece, cutter)
+        return
+    deep = cutter.copy()
+    deep.data = cutter.data.copy()
+    bpy.context.collection.objects.link(deep)
+    try:
+        inverse = deep.matrix_world.inverted()
+        for v in deep.data.vertices:
+            at = deep.matrix_world @ v.co
+            if at.z < bottom + 1e-3:
+                at.z = floor - 1.0
+                v.co = inverse @ at
+        deep.data.update()
+        bpy.context.view_layer.update()
+        cut_prism(piece, deep)
+    finally:
+        mesh = deep.data
+        bpy.data.objects.remove(deep, do_unlink=True)
+        bpy.data.meshes.remove(mesh)
 
 
 def splitCurves(obj):

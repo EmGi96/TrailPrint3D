@@ -621,6 +621,7 @@ _ADVANCED_SETTINGS_FIELDS = [
         "group": "OSM",
     },
     {"key": "elKeepEdge", "attr": "el_keepEdge", "type": bool, "group": "OSM"},
+    {"key": "elMinPartWidth", "attr": "el_minPartWidth", "type": float, "group": "OSM"},
     {
         "key": "elementShellThickness",
         "attr": "elementShellThickness",
@@ -741,6 +742,8 @@ _ADVANCED_SETTINGS_FIELDS = [
     },
     {"key": "elXSkiActive", "attr": "el_xSkiActive", "type": bool, "group": "Extras"},
     {"key": "elXSkiDifficulty", "attr": "el_xSkiDifficulty", "type": bool, "group": "Extras"},
+    {"key": "elXSkiUnion", "attr": "el_xSkiUnion", "type": bool, "group": "Extras"},
+    {"key": "elXSkiGaps", "attr": "el_xSkiGaps", "type": bool, "group": "Extras"},
     {"key": "elXSkiAreaActive", "attr": "el_xSkiAreaActive", "type": bool, "group": "Extras"},
     {"key": "elXPlazaActive", "attr": "el_xPlazaActive", "type": bool, "group": "Extras"},
     {"key": "elXBeachActive", "attr": "el_xBeachActive", "type": bool, "group": "Extras"},
@@ -1122,6 +1125,8 @@ def apply_generator_settings_snapshot(tp3d, data):
         keep_old_areas(tp3d)
     if data.get("advanced") and "ownRoadsMode" not in data["advanced"]:
         _own_modes.upgrade(tp3d)
+    if data.get("advanced") and "elMinPartWidth" not in data["advanced"]:
+        tp3d.el_minPartWidth = 0.0  # as maps were made before it
     if data.get("colorStyle"):
         assign("color_style", data["colorStyle"])
     if data.get("colors"):

@@ -149,6 +149,11 @@ class RuntimeState:
     roadUnion: Polygon | MultiPolygon | None = None
     # 2D region (world space) of every element painted on the map, by kind.
     paintedRegions: dict = field(default_factory=dict)
+    # The separate elements' regions, planned together before they are built
+    # ({key: part_plan.PlannedArea}), and everything ski as one piece
+    # (part_plan.SkiPiece).
+    plannedAreas: dict = field(default_factory=dict)
+    ski: object = None
     # How the elements on the map were built (own_modes.Built).
     built: object = None
     # Keep outer edge (keep_edge.py): False, True, or the world-space outline

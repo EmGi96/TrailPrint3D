@@ -993,6 +993,7 @@ def finalize_roads(
     cut_depth: float = 0.05,
     level_radius: float = 0.0,
     under_trail=None,
+    bottom_z=None,
 ) -> None:
     """Rebuild the road mesh's top surface from the terrain's own triangulated
     grid, clipped to the road footprint, so it shares the exact same
@@ -1020,6 +1021,8 @@ def finalize_roads(
     *under_trail*: the part of the road left out of *road_polygon* because a
     trail lies on the map there: over sunk water it is filled up to the
     ground's old height, so the trail has something to lie on.
+    *bottom_z*: the flat bottom of a full-depth strip that shares one with
+    others.
     A negative *el_sHeight* (flush_road_height): the top is the ground itself,
     and the road goes that deep into it.
     """
@@ -1056,7 +1059,8 @@ def finalize_roads(
         return
 
     if full_depth:
-        bottom_z = min(z for _x, _y, z in top_verts) - el_sHeight - depth - cut_depth
+        if bottom_z is None:
+            bottom_z = min(z for _x, _y, z in top_verts) - el_sHeight - depth - cut_depth
         bottom_zs = [bottom_z] * len(top_verts)
     elif depth:
         top_verts, top_tris, bottom_zs = _flush_slab(terrain_tris, road_polygon, depth)
@@ -1186,51 +1190,24 @@ def roads_geometry_for_polygon(
     return all_verts, faces
 
 
-def create_roads(
-    gen: GenerationContext, default_height=10.0, scaleHor=1.0, terrain_tris=None,
-    prefetched_tiles=None,
-):
-    """
-    Generate road geometry from OSM polylines and return the final mesh plus the road union polygon.
+@dataclass
+class RoadFootprint:
+    """All roads of a map seen from above."""
 
-    Args:
-        gen: Generation context (must contain mapObject, tile bounds, etc.)
-        default_height: Fallback height for extrusion if terrain data is missing.
-        scaleHor: Horizontal scaling factor.
-        terrain_tris: Optional pre-triangulated terrain surface (see
-            ``_triangulated_terrain_faces``), used to set the cutter's bottom Z exactly at
-            the terrain surface's lowest point instead of the model's own bounding box.
+    verts: list  # 2D points and triangles
+    tris: list
+    polygon: object
+    half_width: float
+    widened: bool  # some were too thin
 
-    Returns:
-        tuple: (roads_mesh_object, road_union_polygon) on success, or None
-        when no road lies inside the map footprint.
 
-    Raises:
-        GenerationError: On any critical failure (missing data, fetch error, mesh creation failure).
-    """
-    import time
-
-    from mathutils import Vector
-
+def road_footprint(gen: GenerationContext, scaleHor=1.0, prefetched_tiles=None):
+    """The roads' RoadFootprint, clipped to the map. Raises GenerationError."""
     from ... import progress as _progress
     from ..geometry2d import debug_dump_polylines, map_footprint_polygon
     from .fetch_solo import fetch_tier_polylines
 
-    # --- Input validation ------------------------------------------------
-    if gen is None:
-        raise GenerationError(_rpt("Generation context is None."))
-    if gen.runtime.mapObject is None:
-        raise GenerationError(_rpt("No map object assigned; cannot create roads."))
-    # Check that tile bounds are present and reasonable
-    required_bounds = ["tbMinLat", "tbMinLon", "tbMaxLat", "tbMaxLon"]
-    for attr in required_bounds:
-        if not hasattr(gen.runtime, attr) or getattr(gen.runtime, attr) is None:
-            raise GenerationError(_rpt("Missing tile bound: '{attr}'").format(attr=attr))
-
-    _t_setup = time.time()
     _ov = _progress.ProgressOverlay.get()
-    if _ov.active:
-        _ov.set_fetch_progress("roads", 0.0)
 
     # --- Configuration ---------------------------------------------------
     try:
@@ -1285,6 +1262,74 @@ def create_roads(
         scaleHor, config.street_width_multiplier, config.enforce_min_width
     )
 
+    # --- Clip to map footprint -------------------------------------------
+    try:
+        map_fp = map_footprint_polygon(gen.runtime.mapObject)
+        if map_fp is None or map_fp.is_empty:
+            raise GenerationError(_rpt("Failed to obtain valid map footprint polygon."))
+    except Exception as e:
+        raise GenerationError(_rpt("Map footprint computation failed: {error}").format(error=e))
+
+    # --- Buffer tiers into polygons --------------------------------------
+    try:
+        verts_2d, tris, road_union = _buffer_tiers_to_polygons(
+            tier_polylines, half_width, map_fp
+        )
+    except Exception as e:
+        raise GenerationError(_rpt("Failed to buffer road polylines into polygons: {error}").format(error=e))
+
+    return RoadFootprint(verts_2d, tris, road_union, half_width, width_was_adjusted)
+
+
+def create_roads(
+    gen: GenerationContext, default_height=10.0, scaleHor=1.0, terrain_tris=None,
+    prefetched_tiles=None, footprint=None,
+):
+    """
+    Generate road geometry from OSM polylines and return the final mesh plus the road union polygon.
+
+    Args:
+        gen: Generation context (must contain mapObject, tile bounds, etc.)
+        default_height: Fallback height for extrusion if terrain data is missing.
+        scaleHor: Horizontal scaling factor.
+        terrain_tris: Optional pre-triangulated terrain surface (see
+            ``_triangulated_terrain_faces``), used to set the cutter's bottom Z exactly at
+            the terrain surface's lowest point instead of the model's own bounding box.
+        footprint: What road_footprint() returned, if it was needed before.
+
+    Returns:
+        tuple: (roads_mesh_object, road_union_polygon) on success, or None
+        when no road lies inside the map footprint.
+
+    Raises:
+        GenerationError: On any critical failure (missing data, fetch error, mesh creation failure).
+    """
+    import time
+
+    from mathutils import Vector
+
+    from ... import progress as _progress
+
+    # --- Input validation ------------------------------------------------
+    if gen is None:
+        raise GenerationError(_rpt("Generation context is None."))
+    if gen.runtime.mapObject is None:
+        raise GenerationError(_rpt("No map object assigned; cannot create roads."))
+    # Check that tile bounds are present and reasonable
+    required_bounds = ["tbMinLat", "tbMinLon", "tbMaxLat", "tbMaxLon"]
+    for attr in required_bounds:
+        if not hasattr(gen.runtime, attr) or getattr(gen.runtime, attr) is None:
+            raise GenerationError(_rpt("Missing tile bound: '{attr}'").format(attr=attr))
+
+    _t_setup = time.time()
+    _ov = _progress.ProgressOverlay.get()
+    if _ov.active:
+        _ov.set_fetch_progress("roads", 0.0)
+
+    if footprint is None:
+        footprint = road_footprint(gen, scaleHor, prefetched_tiles)
+    verts_2d, tris, road_union = footprint.verts, footprint.tris, footprint.polygon
+
     # --- Z bounds from terrain --------------------------------------------
     # A full_depth cutter only needs to reach exactly as deep as the road
     # piece it will later stand in for (see finalize_roads, which sits
@@ -1303,22 +1348,6 @@ def create_roads(
         print(_("Warning: Could not compute bounding box Z, using fallback: {error}").format(error=e))
         bottom_z = -10.0
         top_z = default_height
-
-    # --- Clip to map footprint -------------------------------------------
-    try:
-        map_fp = map_footprint_polygon(gen.runtime.mapObject)
-        if map_fp is None or map_fp.is_empty:
-            raise GenerationError(_rpt("Failed to obtain valid map footprint polygon."))
-    except Exception as e:
-        raise GenerationError(_rpt("Map footprint computation failed: {error}").format(error=e))
-
-    # --- Buffer tiers into polygons --------------------------------------
-    try:
-        verts_2d, tris, road_union = _buffer_tiers_to_polygons(
-            tier_polylines, half_width, map_fp
-        )
-    except Exception as e:
-        raise GenerationError(_rpt("Failed to buffer road polylines into polygons: {error}").format(error=e))
 
     if not verts_2d or not tris:
         # No road inside the map footprint (e.g. a remote area) -- not an
@@ -1382,7 +1411,7 @@ def create_roads(
     if _ov.active:
         _ov.set_fetch_progress("roads", 1.0)
 
-    if width_was_adjusted:
+    if footprint.widened:
         _progress.WarningsOverlay.add_warning(
             _rpt("Some roads were too thin and made thicker"), "warn"
         )
@@ -1392,7 +1421,7 @@ def create_roads(
         f"{time.time() - _t_setup:.1f}s total"
     )
     # The road's width: how far level_road_tops reaches across it.
-    roads[_LEVEL_RADIUS_PROP] = 2.0 * half_width
+    roads[_LEVEL_RADIUS_PROP] = 2.0 * footprint.half_width
     gen.runtime.roadObj = roads
     gen.runtime.roadUnion = road_union
     return roads, road_union
