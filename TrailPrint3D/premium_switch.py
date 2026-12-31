@@ -1,14 +1,15 @@
 #  Copyright (C) 2026  EmGi
 
 """Log out of Premium: the "Log out" button behind the pages' "✓ Premium"
-badge (assets/picker_ui.js), and the way back.
+badge (assets/picker_ui.js), and logging in again.
 
 Logging out forgets the Patreon or Thangs login (patreon_login.py) and leaves a note in
 Blender's config folder, so the addon starts as the free version from the
-next start of Blender on. The Premium files stay, so Premium can be turned on
-again without a download, also by people who never had a login (installed from
-a zip). A Premium version installed later is active right away: the note only
-counts for the files it was written for.
+next start of Blender on. The Premium files stay, so a new login with Patreon or
+Thangs turns Premium on again without a download. Who bought the addon once has
+nothing to log in with and installs the Premium file again: a Premium version
+installed later is active right away, since the note only counts for the files
+it was written for.
 """
 
 import os
@@ -58,7 +59,7 @@ def log_out():
 
 
 def turn_on():
-    """Undo log_out() (not the forgotten login). Raises OSError."""
+    """Undo log_out(), after a new login (patreon_login.py). Raises OSError."""
     try:
         os.remove(_note_path())
     except FileNotFoundError:
@@ -67,11 +68,14 @@ def turn_on():
 
 def state():
     """What the page shows: *running*, this start of Blender has Premium;
-    *installed*; *loggedOut*, it is off from the next start on."""
-    from . import temp
+    *installed*; *loggedOut*, it is off from the next start on; *login*, how
+    the latest login with *service* went (patreon_login.status)."""
+    from . import patreon_login, temp
 
     return {
         "running": bool(temp.PREMIUMVERSION),
         "installed": bool(_installed_stamp()),
         "loggedOut": logged_out(),
+        "login": patreon_login.status,
+        "service": patreon_login.SERVICE_NAMES[patreon_login.service],
     }

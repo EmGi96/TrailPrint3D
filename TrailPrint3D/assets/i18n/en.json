@@ -1,5 +1,9 @@
 {
   "_meta": {
+    "The login did not work. Please try again.": "The login did not work. Please try again.",
+    "This Patreon account has no active Premium membership.": "This Patreon account has no active Premium membership.",
+    "This Thangs account has no active Premium membership.": "This Thangs account has no active Premium membership.",
+    "Waiting for the login in your browser...": "Waiting for the login in your browser...",
     "code": "en",
     "label": "English",
     "short": "EN",
@@ -1521,7 +1525,6 @@
     "Try again": "Try again",
     "Turn Mount Fuji into a 16-piece 3D terrain puzzle.": "Turn Mount Fuji into a 16-piece 3D terrain puzzle.",
     "Turn Mount Fuji into an 8-tile 3D terrain sliding puzzle.": "Turn Mount Fuji into an 8-tile 3D terrain sliding puzzle.",
-    "Turn Premium back on": "Turn Premium back on",
     "Turn elements on or off": "Turn elements on or off",
     "Turn on \"Use Texture\" (Other tab)": "Turn on \"Use Texture\" (Other tab)",
     "Turn on Buildings": "Turn on Buildings",

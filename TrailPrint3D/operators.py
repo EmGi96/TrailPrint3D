@@ -4070,7 +4070,7 @@ class TP3D_OT_install_update(bpy.types.Operator):
             # The free version would replace the whole addon folder.
             updater.status = "error"
             updater.error_message = _rpt(
-                "This update would delete your Premium files. Turn Premium back on first."
+                "This update would delete your Premium files. Log in to Premium or install its file again first."
             )
             self.report({"WARNING"}, updater.error_message)
             return {"CANCELLED"}

@@ -14,6 +14,7 @@ import time
 import urllib.request
 from http.server import ThreadingHTTPServer
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlencode, urlparse
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
@@ -61,22 +62,61 @@ def _with_install(test):
             finally:
                 server.shutdown()
                 server.server_close()
-                patreon_login._cached = None
+                patreon_login._cached, patreon_login.status, patreon_login.service = None, "idle", "patreon"
     return wrapped
 
 
 @_with_install
-def test_log_out_and_back_on(ask, premium, note):
-    assert ask() == {"running": True, "installed": True, "loggedOut": False}
+def test_log_out_and_log_in_again(ask, premium, note):
+    assert ask() == {"running": True, "installed": True, "loggedOut": False,
+                     "login": "idle", "service": "Patreon"}
     assert premium_switch.active()
     state = ask("logout")
     # Until the restart this session keeps Premium.
-    assert state == {"running": True, "installed": True, "loggedOut": True, "error": False}
+    assert state == {"running": True, "installed": True, "loggedOut": True, "error": False,
+                     "login": "idle", "service": "Patreon"}
     assert not premium_switch.active()
     assert not patreon_login.logged_in()
     assert os.path.exists(premium)
-    assert ask("turn_on")["loggedOut"] is False
-    assert premium_switch.active()
+    # Nothing but a login turns it on again.
+    assert ask("turn_on")["loggedOut"] is True
+
+    def browser(result):
+        """The login page, sending the browser back to the addon."""
+        def visit(url):
+            port, nonce = parse_qs(urlparse(url).query)["addon"][0].split(".", 1)
+            back = {"nonce": nonce, "result": result}
+            if result == "ok":
+                back["token"] = f"a1.{int(time.time()) + 3600}.{'y' * 30}"
+            threading.Thread(target=urllib.request.urlopen, daemon=True, args=(
+                f"http://127.0.0.1:{port}/patreon_callback?{urlencode(back)}",)).start()
+        return visit
+
+    for result, logged_out in (("not_patron", True), ("ok", False)):
+        with patch.object(patreon_login.webbrowser, "open", browser(result)):
+            assert ask("login")["error"] is False
+            for _i in range(50):
+                state = ask()
+                if state["login"] != "waiting":
+                    break
+                time.sleep(0.1)
+        assert state["login"] == result and state["loggedOut"] is logged_out, state
+    assert premium_switch.active() and patreon_login.logged_in()
+
+
+@_with_install
+def test_log_in_again_with_thangs(ask, premium, note):
+    ask("logout")
+    answers = {"/thangs/start": {"url": "https://thangs.com/allow", "code": "c1"},
+               "/thangs/check": {"result": "ok", "token": f"a1.{int(time.time()) + 3600}.{'z' * 30}"}}
+    with patch.object(patreon_login.webbrowser, "open"), patch.object(patreon_login, "THANGS_POLL", 0.01), \
+            patch.object(patreon_login, "_thangs_post", lambda path, edition, **_: answers[path]):
+        assert ask("login_thangs")["service"] == "Thangs"
+        for _i in range(50):
+            if ask()["login"] == "ok":
+                break
+            time.sleep(0.1)
+    assert premium_switch.active() and patreon_login.logged_in()
 
 
 @_with_install
@@ -116,11 +156,12 @@ def test_free_update_keeps_premium_files(ask, premium, note):
             patch.object(updater, "download_and_install", side_effect=AssertionError("downloaded")), \
             patch.object(updater, "status", "update_available"), patch.object(updater, "error_message", ""):
         assert operators.TP3D_OT_install_update.execute(Operator(), None) == {"CANCELLED"}
-        assert updater.status == "error" and "Turn Premium back on" in reports[0]
+        assert updater.status == "error" and "Log in to Premium" in reports[0]
 
 
 if __name__ == "__main__":
-    _run("log out, and turned back on", test_log_out_and_back_on)
+    _run("log out, and log in again", test_log_out_and_log_in_again)
+    _run("log in again with Thangs", test_log_in_again_with_thangs)
     _run("a new install is active right away", test_new_install_is_active)
     _run("no Premium files: nothing to log out of", test_without_premium_files)
     _run("note can't be written: still logged in", test_note_not_writable)

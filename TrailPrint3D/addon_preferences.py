@@ -467,7 +467,7 @@ def draw_patreon_login(box, premium):
     (free version) or update it (Premium version) right from Blender."""
     import time
 
-    from . import patreon_login
+    from . import patreon_login, premium_switch
 
     box.label(text=_("Premium login:"), icon='FUND')
     expiry = patreon_login.expires_at()
@@ -476,7 +476,9 @@ def draw_patreon_login(box, premium):
         until = time.strftime("%Y-%m-%d", time.localtime(expiry))
         row.label(text=_("Logged in until {date}").format(date=until), icon='CHECKMARK')
         row.operator("tp3d.patreon_logout", text=_("Log out"))
-        if not premium:
+        if not premium and premium_switch.active():
+            box.label(text=_("Premium is switched on when Blender is restarted."), icon='INFO')
+        elif not premium:
             col = box.column()
             col.scale_y = 1.3
             col.operator("tp3d.install_premium", text=_("Install Premium"), icon='IMPORT')

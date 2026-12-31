@@ -106,6 +106,15 @@ def _save(value):
     _cached = value
 
 
+def _accept(value):
+    """A login that succeeded: keep it, and turn Premium back on if it was
+    logged out. Raises OSError."""
+    from . import premium_switch
+
+    _save(value)
+    premium_switch.turn_on()
+
+
 def renew_url():
     """Where to renew the membership the latest login asked about."""
     return RENEW_URLS[service]
@@ -153,7 +162,7 @@ def _make_handler(nonce, done):
             value = query.get("token", [""])[0]
             if result == "ok" and _parse(value):
                 try:
-                    _save(value)
+                    _accept(value)
                 except OSError as e:
                     print(f"TrailPrint3D: could not save the Patreon login: {e}")
                     result = "error"
@@ -231,7 +240,7 @@ def _thangs_worker(done, edition, open_browser):
         _done = None
         if result == "ok" and _parse(value):
             try:
-                _save(value)
+                _accept(value)
             except OSError as e:
                 print(f"TrailPrint3D: could not save the Thangs login: {e}")
                 result = "error"

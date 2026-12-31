@@ -1687,12 +1687,15 @@
     "Saved. Enter a new key to replace it": "已保存。输入新密钥即可替换",
     "Your API key is saved in the add-on preferences on this computer.": "您的 API 密钥保存在此计算机的插件偏好设置中。",
     "Shell & medal handles": "外壳与奖牌挂耳",
+    "Waiting for the login in your browser...": "正在等待您在浏览器中登录...",
+    "The login did not work. Please try again.": "登录失败，请重试。",
+    "This Patreon account has no active Premium membership.": "此 Patreon 账户没有有效的高级版会员。",
+    "This Thangs account has no active Premium membership.": "此 Thangs 账户没有有效的高级版会员。",
     "Log out": "退出登录",
     "Logged out. Premium features stay available until Blender is restarted.": "已退出登录。重启 Blender 之前，高级版功能仍可使用。",
     "Premium is installed, but you are logged out.": "高级版已安装，但您已退出登录。",
     "Premium is switched on when Blender is restarted.": "重启 Blender 后将启用高级版。",
     "That did not work. Please try again.": "操作失败，请重试。",
-    "Turn Premium back on": "重新启用高级版",
     "★ Premium active": "★ 高级版已激活"
   },
   "htmlStrings": {

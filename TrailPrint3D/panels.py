@@ -161,9 +161,12 @@ def _draw_header_and_update_banner(layout, props):
         row.operator("tp3d.open_website", text=_("Patreon"), icon="URL")
         row.operator("tp3d.open_thangs", text=_("Thangs"), icon="URL")
         # Members install Premium right here (patreon_login.py).
-        from . import patreon_login
+        from . import patreon_login, premium_switch
 
-        if patreon_login.logged_in():
+        if patreon_login.logged_in() and premium_switch.active():
+            # Logged in again after a log out: the files are still there.
+            layout.label(text=_("Premium is switched on when Blender is restarted."), icon="INFO")
+        elif patreon_login.logged_in():
             layout.operator(
                 "tp3d.install_premium", text=_("Install Premium"), icon="IMPORT"
             )

@@ -2671,9 +2671,10 @@ class _Handler(BaseHTTPRequestHandler):
             self.wfile.write(body)
             return
         if self.path == '/premium_state':
-            # Log out / Turn Premium back on in the window behind the
-            # "✓ Premium" badge (picker_ui.js).
-            from . import premium_switch
+            # Log out / log in again in the window behind the "✓ Premium"
+            # badge (picker_ui.js). The page then asks GET /premium_state
+            # until the login in the browser is done.
+            from . import patreon_login, premium_switch
             length = int(self.headers.get('Content-Length', 0))
             try:
                 action = json.loads(self.rfile.read(length)).get('action')
@@ -2683,8 +2684,10 @@ class _Handler(BaseHTTPRequestHandler):
             try:
                 if action == 'logout':
                     premium_switch.log_out()
-                elif action == 'turn_on':
-                    premium_switch.turn_on()
+                elif action == 'login':
+                    patreon_login.start_login()
+                elif action == 'login_thangs':
+                    patreon_login.start_thangs_login()
             except OSError as e:
                 print(f"TrailPrint3D: could not change the Premium login: {e}")
                 error = True

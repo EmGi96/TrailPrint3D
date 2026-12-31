@@ -1074,6 +1074,7 @@ input[type=range] { min-width: 0; min-height: var(--control-height); }
 .upgrade-login-msg { margin: 0; font-size: 0.8125rem; line-height: 1.5; color: var(--text-secondary); }
 .upgrade-login-msg.ok { color: var(--accent); }
 .upgrade-login-msg.error { color: var(--danger); }
+.upgrade-login-again { display: flex; flex-direction: column; gap: 8px; }
 .upgrade-login[hidden], .upgrade-login [hidden] { display: none; }
 .upgrade-link { display: block; flex: 1 1 0; margin-top: 0; padding: 10px 12px; text-align: center; text-decoration: none; }
 .import-list { font-size: 0.8125rem; color: var(--text-secondary); line-height: 1.8; }
