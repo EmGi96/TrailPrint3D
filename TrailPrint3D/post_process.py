@@ -1826,7 +1826,11 @@ def generation_notes(map_obj):
         add("info", _rpt("Map elements came from ESA WorldCover"))
     elif elements_on and source == "OSM":
         add("info", _rpt("Map elements came from OpenStreetMap"))
-    if elements_on and source == "OSM":
+    elif elements_on and source == "OVERTURE":
+        add("info", _rpt(
+            "Map elements came from Overture Maps (© OpenStreetMap contributors, Overture Maps Foundation; all sources: docs.overturemaps.org/attribution)"
+        ))
+    if elements_on and source in ("OSM", "OVERTURE"):
         real = osm_trees.read(map_obj)
         status = get(osm_trees.TREES_STATUS_PROP)
         if any(real):

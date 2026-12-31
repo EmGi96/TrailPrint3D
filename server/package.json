@@ -6,6 +6,7 @@
     "dev": "wrangler d1 migrations apply tp3d-blender-premium-stats --local && wrangler dev --var LOCAL_DEV_UNLOCK_PREMIUM:1",
     "deploy": "wrangler d1 migrations apply tp3d-blender-premium-stats --remote && wrangler deploy",
     "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.mjs",
     "upload": "node scripts/upload.mjs",
     "stats": "node scripts/stats.mjs"
   },

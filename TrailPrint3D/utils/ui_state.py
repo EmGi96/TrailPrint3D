@@ -359,7 +359,7 @@ def apply_element_toggle(tp3d, key):
 # build_settings_row_state / apply_setting_update stay in sync by
 # construction.
 _SETTINGS_ROW_FIELDS = {
-    "elementSource": ("elementSource", str),
+    "elementSource": ("elementSourceChoice", str),  # with "OVERTURE"
     "elementMode": ("elementMode", str),
     "scaleElevation": ("scaleElevation", float),
     "elevationMode": ("elevationMode", str),
@@ -537,7 +537,24 @@ def apply_setting_update(tp3d, key, value):
             setattr(tp3d, attr, caster(value))
         except (TypeError, ValueError):
             return
+        if key == "elementSource":
+            _login_for_overture(tp3d)
     _redraw_all_areas()
+
+
+def _login_for_overture(tp3d):
+    """Open the Patreon login when Overture was just chosen without one."""
+    from .. import patreon_login
+    from .osm import overture
+
+    if not overture.is_on(tp3d) or patreon_login.overture_token():
+        return
+    if patreon_login.status == "waiting" or not bpy.app.online_access:
+        return
+    try:
+        patreon_login.start_login()
+    except OSError as e:
+        print(f"TrailPrint3D: could not start the Patreon login: {e}")
 
 
 @_saves_generator_settings

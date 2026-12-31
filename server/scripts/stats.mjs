@@ -30,5 +30,7 @@ console.table(query(`SELECT day,
   SUM(CASE WHEN event = 'login_ok' AND detail = 'free' THEN n ELSE 0 END) AS logged_in_from_free,
   SUM(CASE WHEN event = 'login_not_patron' THEN n ELSE 0 END) AS not_patron,
   SUM(CASE WHEN event = 'login_error' THEN n ELSE 0 END) AS errors,
-  SUM(CASE WHEN event = 'download' THEN n ELSE 0 END) AS downloads
+  SUM(CASE WHEN event = 'download' THEN n ELSE 0 END) AS downloads,
+  SUM(CASE WHEN event = 'overture_map' THEN n ELSE 0 END) AS overture_maps,
+  SUM(CASE WHEN event = 'overture_limit' THEN n ELSE 0 END) AS overture_limited
   FROM counts WHERE day >= ${since} GROUP BY day ORDER BY day DESC`));

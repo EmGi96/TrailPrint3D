@@ -6,10 +6,12 @@ The Worker in this repo's server/ folder (premium.trailprint3d.com) does
 the login: Blender opens /login?addon=<port>.<nonce>&edition=free|premium in
 the browser, the visitor logs in on Patreon's own page, the Worker checks
 the membership and sends the browser back to a one-shot listener here on
-http://127.0.0.1:<port>/patreon_callback with a token. The token holds only
-an expiry and a signature (7 days, like the web app's cookie). It is kept in
-a file in Blender's config folder, so it survives addon updates, and sent as
-"Authorization: Bearer" to /download (updater.py).
+http://127.0.0.1:<port>/patreon_callback with a token. The token holds an
+expiry (7 days, like the web app's cookie), a scrambled member number and a
+signature. It is kept in a file in Blender's config folder, so it survives
+addon updates, and sent as "Authorization: Bearer" to /download (updater.py)
+and /overture (utils/osm/overture.py). Tokens from before Overture (a1) have
+no member number: they still download, but Overture needs a new login.
 """
 
 import os
@@ -26,7 +28,7 @@ DOWNLOAD_URL = SITE + "/download"
 PRIVACY_URL = SITE + "/privacy"
 LOGIN_TIMEOUT = 10 * 60  # seconds the listener waits for the browser
 
-_TOKEN = re.compile(r"^a1\.(\d{1,12})\.[A-Za-z0-9_-]{20,}$")
+_TOKEN = re.compile(r"^(?:a1\.(\d{1,12})|a2\.(\d{1,12})\.[A-Za-z0-9_-]{22})\.[A-Za-z0-9_-]{20,}$")
 
 # --- Login state (read from the UI draw calls) ---
 status = "idle"   # idle | waiting | ok | not_patron | error | timeout
@@ -44,7 +46,7 @@ def _token_path():
 def _parse(token):
     """Expiry (seconds) of a well-formed token, else None."""
     m = _TOKEN.match(token or "")
-    return int(m.group(1)) if m else None
+    return int(m.group(1) or m.group(2)) if m else None
 
 
 def token():
@@ -60,6 +62,12 @@ def token():
     value = _cached
     expiry = _parse(value)
     return value if expiry and expiry > time.time() else None
+
+
+def overture_token():
+    """The saved, valid token if it is one for Overture data too, else None."""
+    value = token()
+    return value if value and value.startswith("a2.") else None
 
 
 def expires_at():
@@ -171,7 +179,7 @@ def start_login(open_browser=True):
     status = "waiting"
     from . import temp
     edition = "premium" if temp.PREMIUMVERSION else "free"  # counted, see server/
-    url = f"{SITE}/login?addon={server.server_address[1]}.{nonce}&edition={edition}"
+    url = f"{SITE}/login?addon={server.server_address[1]}.{nonce}&edition={edition}&overture=1"
     threading.Thread(target=_serve, args=(server, done), daemon=True).start()
     if open_browser:
         webbrowser.open(url)

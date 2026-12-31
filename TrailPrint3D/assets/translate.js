@@ -81,7 +81,7 @@
 
     // ── Terms that must stay as written (browser Translator fallback) ────
     var NO_TRANSLATE = ['TrailPrint3D', 'trailprint3d.com', 'Blender', 'OpenStreetMap', 'OSM', 'ESA WorldCover',
-        'WorldCover', 'ESA', 'Overpass', 'GPX', 'GeoJSON', 'STL', 'OBJ', '3MF', 'SVG'];
+        'WorldCover', 'ESA', 'Overture', 'Overture Maps', 'Overpass', 'GPX', 'GeoJSON', 'STL', 'OBJ', '3MF', 'SVG'];
     var termRe = null;
     function buildTermRe() {
         var parts = NO_TRANSLATE.slice().sort(function (a, b) { return b.length - a.length; })

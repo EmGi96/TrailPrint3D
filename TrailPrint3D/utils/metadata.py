@@ -70,6 +70,7 @@ def writeMetadata(obj, type="MAP"):
         obj["singleColorMode"] = bpy.context.scene.tp3d.singleColorMode
         obj["elementChoice"] = bpy.context.scene.tp3d.elementChoice
         obj["elementSource"] = bpy.context.scene.tp3d.elementSource
+        obj["useOverture"] = bpy.context.scene.tp3d.useOverture
         obj["show_water"] = bpy.context.scene.tp3d.show_water
         obj["selfHosted"] = bpy.context.scene.tp3d.selfHosted
         obj["exportformat"] = bpy.context.scene.tp3d.exportformat
@@ -494,11 +495,14 @@ def stamp_generation_notes(obj, elements_on=True):
     # generation download everything again.
     tp3d = getattr(bpy.context.scene, "tp3d", None)
     cache_disabled = bool(getattr(tp3d, "disableCache", False))
-    # Where the map elements came from (tp3d.elementSource, "OSM" or
-    # "WORLDCOVER"), only when any element was fetched at all -- every
+    # Where the map elements came from ("OSM", "OVERTURE" or "WORLDCOVER"), only when any element was fetched at all -- every
     # progress item but the elevation is one.
     any_elements = any(item.get("key") != "elevation" for item in fetch_items)
-    element_source = str(getattr(tp3d, "elementSource", "") or "") if any_elements else ""
+    element_source = ""
+    if any_elements and tp3d is not None:
+        from .osm import overture  # deferred to avoid circular import at load time
+
+        element_source = "OSM" if overture.fell_back and overture.is_on(tp3d) else overture.page_source(tp3d)
     # Elements switched off in the page's prefetch preview, per kind
     # ({"FOREST": [off, total]}) -- set for this run by the generator.
     from .osm import exclusions  # deferred to avoid circular import at load time

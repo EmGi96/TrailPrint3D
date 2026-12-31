@@ -391,6 +391,7 @@ def _rg_build_terrain_elements(
         writeMetadata,  # deferred to avoid circular import at load time
     )
     from ..osm import buildings as _bld_mod
+    from ..osm import overture as _overture
     from ..osm.buildings import create_buildings
     from ..osm.fetch_utils import OsmFetchSettings
     from ..osm.roads import TIER_TAGS, create_roads
@@ -585,6 +586,7 @@ def _rg_build_terrain_elements(
             water_small_rivers=bool(tp3d.show_water and tp3d.col_wMinorActive),
             water_big_rivers=bool(tp3d.show_water and tp3d.col_wMajorActive),
             exclude_alleys=True,
+            **_overture.options(tp3d, map_km, tp3d.objSize),
         )
         _active_kind_tasks = (
             [
