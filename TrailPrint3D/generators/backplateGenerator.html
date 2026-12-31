@@ -359,17 +359,20 @@ __COMMON_CSS__
         }
     }
     </script>
+    <script>
+        // The scene's own Shape Extras settings the page starts from
+        // (operators.TP3D_OT_backplate_generator.invoke), plus 'premium'.
+        // Globals, not module variables: threemf_promo.js reads both too.
+        __SETTINGS_STATE_JS__
+        var PORT = __PORT__;
+    </script>
     <script type="module">
         import * as THREE from 'three';
         import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
         import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
         import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
-        const PORT = __PORT__;
         const BASE = 'http://127.0.0.1:' + PORT;
-        // The scene's own Shape Extras settings the page starts from
-        // (operators.TP3D_OT_backplate_generator.invoke), plus 'premium'.
-        __SETTINGS_STATE_JS__
         const PREMIUM = SETTINGS_STATE.premium === true;
         const NUMBER_FIELDS = ['objSize', 'plateThickness', 'plateBorder', 'plateInsertValue',
                                'plateBevel', 'tolerance', 'textSize', 'textSizeTitle',

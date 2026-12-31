@@ -41,6 +41,19 @@ for (let index = 0; index < pages.length; index++) {
     });
 }
 
+for (const file of ['medalHolderGenerator', 'backplateGenerator', 'postProcessGenerator']) {
+    test(file + ' shares its settings with the 3MF addon button', () => {
+        // A variable of a module script is invisible to threemf_promo.js.
+        const html = fs.readFileSync(path.join(root, 'TrailPrint3D', 'generators', file + '.html'), 'utf8');
+        const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
+        for (const token of ['__SETTINGS_STATE_JS__', '__PORT__']) {
+            const script = scripts.find(match => match[2].includes(token));
+            assert.ok(script, token);
+            assert.doesNotMatch(script[1], /type="module"/, token);
+        }
+    });
+}
+
 test('theme has readable text and action contrast', () => {
     const css = fs.readFileSync(path.join(root, 'TrailPrint3D', 'assets', 'picker_common.css'), 'utf8');
     const tokens = Object.fromEntries([...css.matchAll(/--([\w-]+):\s*(#[\da-f]{6});/gi)].map(match => [match[1], match[2]]));
