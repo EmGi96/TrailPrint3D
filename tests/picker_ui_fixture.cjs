@@ -36,7 +36,7 @@ function renderPage(index, port) {
         PORT: port, OBJSIZE: 100, DEM_BOUNDS_JS: 'var DEM_BOUNDS = null;',
         ELEMENT_ICONS_JS: 'var ELEMENT_ICONS = ' + JSON.stringify(Object.fromEntries(Object.keys(elementStates).map(key => [key, icon]))) + ';',
         ELEMENT_STATES_JS: 'var ELEMENT_STATES = ' + JSON.stringify(elementStates) + ';',
-        ELEMENT_SOURCE_JS: 'var ELEMENT_SOURCE = "OSM";',
+        ELEMENT_SOURCE_JS: 'var ELEMENT_SOURCE = "OSM"; var BUILDINGS_LIMIT_KM = 30;',
         SETTINGS_STATE_JS: 'var SETTINGS_STATE = ' + JSON.stringify(settingsState) + ';',
         ADVANCED_SETTINGS_STATE_JS: 'var ADVANCED_SETTINGS_STATE = ' + JSON.stringify(advancedSettings) + ';',
         COLOR_STYLES_JS: 'var TP3D_COLOR_STYLES = ' + JSON.stringify({builtIn: [], user: [], currentStyle: '', currentColors: {}, isModified: false}) + ';'

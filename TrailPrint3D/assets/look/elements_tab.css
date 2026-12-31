@@ -17,6 +17,26 @@
 .el-segments button.active { background: var(--accent); color: #fff; }
 .el-segments .el-short { display: none; }
 
+/* Compare: the two sources side by side, one below the other on a phone */
+.tp3d-modal-box.el-compare { box-sizing: border-box; width: min(820px, calc(100vw - 24px)); max-width: none; max-height: calc(100dvh - 24px); display: flex; flex-direction: column; padding: 16px 20px; overflow: hidden; color: var(--text-secondary); font-size: 14px; line-height: 1.45; }
+.el-compare .tp3d-modal-close-btn { min-width: 44px; min-height: 44px; margin: -8px -10px -8px 0; font-size: 24px; }
+.el-compare-body { min-height: 0; margin-right: -12px; padding-right: 12px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.el-compare p { margin: 6px 0 12px; }
+.el-compare-pictures { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.el-compare figure { margin: 0; }
+.el-compare img { display: block; width: 100%; height: auto; border-radius: 8px; background: #3c4045; }
+.el-compare figcaption { padding-top: 6px; }
+.el-compare figcaption b { display: block; font-size: 15px; color: var(--text-primary); }
+.el-compare table { width: 100%; margin: 16px 0 12px; border-collapse: collapse; }
+.el-compare :is(th, td) { padding: 7px 10px 7px 0; border-bottom: 1px solid #3b3f43; text-align: left; vertical-align: top; }
+.el-compare th { font-weight: 600; color: var(--text-primary); }
+.el-compare .el-compare-credit { margin: 0; font-size: 12px; color: var(--text-muted); }
+@media (max-width: 700px) {
+  .tp3d-modal-box.el-compare { padding: 14px 16px; }
+  .el-compare-pictures { grid-template-columns: minmax(0, 1fr); }
+  .el-compare table { font-size: 13px; }
+}
+
 .el-columns { flex: 1; min-height: 0; display: flex; gap: 16px; }
 :is(.el-list, .el-detail) { overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--accent) transparent; }
 
