@@ -754,7 +754,7 @@ document.addEventListener('keydown', function(event) {
     var pickerPage = document.querySelector('meta[name="tp3d-picker-page"]');
     if (pickerPage && navigator.sendBeacon) {
         window.addEventListener('pagehide', function(event) {
-            if (!event.persisted) navigator.sendBeacon('/picker_closed', pickerPage.content);
+            if (!event.persisted) navigator.sendBeacon('http://127.0.0.1:' + pickerPage.dataset.port + '/', pickerPage.content);
         });
     }
 })();

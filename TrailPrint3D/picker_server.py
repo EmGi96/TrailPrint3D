@@ -1239,6 +1239,7 @@ _STATE_PATH = pathlib.Path(tempfile.gettempdir()) / 'trailprint_picker_state.jso
 
 _picker_proc: sp.Popen | None = None
 _picker_page_id: str | None = None
+_close_listener: HTTPServer | None = None
 _picker_lock = threading.Lock()
 
 
@@ -1249,17 +1250,53 @@ def _picker_page_meta() -> str:
         return ''
     with _picker_lock:
         _picker_page_id = uuid.uuid4().hex
-        return f'<meta name="tp3d-picker-page" content="{_picker_page_id}">'
+        if _close_listener is None:
+            return ''
+        port = _close_listener.server_address[1]
+        return f'<meta name="tp3d-picker-page" content="{_picker_page_id}" data-port="{port}">'
+
+
+class _CloseHandler(BaseHTTPRequestHandler):
+    """Takes a page's "I'm closing" note (picker_ui.js pagehide)."""
+
+    def do_POST(self):
+        if self.headers.get('Content-Length') == '32':
+            _schedule_browser_close(self.rfile.read(32).decode('ascii', errors='replace'))
+        self.send_response(204)
+        self.end_headers()
+
+    def log_message(self, *args):
+        pass
+
+
+def _start_close_listener() -> None:
+    """Listen for closing pages for as long as the browser runs. Not on the
+    page's own server: that one stops at Generate, while the window stays
+    open to show the progress."""
+    global _close_listener
+    listener = ThreadingHTTPServer(('127.0.0.1', 0), _CloseHandler)
+    threading.Thread(target=listener.serve_forever, daemon=True).start()
+    with _picker_lock:
+        _close_listener = listener
+
+
+def _stop_close_listener(listener) -> None:
+    listener.shutdown()
+    listener.server_close()
 
 
 def close_picker_browser(page_id: str | None = None) -> None:
     """Terminate only the isolated app launched by this Blender instance."""
-    global _picker_proc, _picker_page_id
+    global _picker_proc, _picker_page_id, _close_listener
     with _picker_lock:
         if page_id is not None and page_id != _picker_page_id:
             return
         proc, _picker_proc = _picker_proc, None
+        listener, _close_listener = _close_listener, None
         _picker_page_id = None
+    if listener is not None:
+        # shutdown() waits for the loop to end; don't hold up Blender for it.
+        threading.Thread(target=_stop_close_listener, args=(listener,), daemon=True).start()
     if proc is not None and proc.poll() is None:
         try:
             proc.terminate()
@@ -2399,13 +2436,6 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def _do_post(self):
-        if self.path == '/picker_closed' and sys.platform == 'darwin':
-            length = int(self.headers.get('Content-Length', 0))
-            if length == 32:
-                _schedule_browser_close(self.rfile.read(length).decode('ascii', errors='replace'))
-            self.send_response(204)
-            self.end_headers()
-            return
         if self.path in ('/pick_export_folder', '/open_export_folder'):
             length = int(self.headers.get('Content-Length', 0))
             self.rfile.read(length)
@@ -3328,6 +3358,7 @@ def start_picker(result_path: str, existing_maps: list | None = None, existing_t
     if sys.platform == 'darwin':
         if open_browser:
             close_picker_browser()
+            _start_close_listener()
         else:
             # Invalidate a pending close while switching generators.
             with _picker_lock:
