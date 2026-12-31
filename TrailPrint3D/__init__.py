@@ -29,6 +29,8 @@ from bpy.app.handlers import persistent
 from bpy.app.translations import pgettext_iface as _
 
 from . import export, operators, panels
+from .utils.element_defaults import keep_scene_values as _keep_elements
+from .utils.element_defaults import upgrade_scene as _upgrade_elements
 from .utils.min_area import upgrade_scene as _upgrade_min_area
 from .utils.own_modes import upgrade_scene as _upgrade_own_modes
 from .utils.part_width import keep_scene_value as _keep_part_width
@@ -134,6 +136,7 @@ def write_out_settings(*_args):
     """Before a file is saved: what tells it apart from an older one."""
     for scn in bpy.data.scenes:
         _keep_part_width(scn.tp3d)
+        _keep_elements(scn.tp3d)
 
 
 @persistent
@@ -143,6 +146,7 @@ def startup_function(scene, dummy=None):
 
     for scn in bpy.data.scenes:
         _upgrade_part_width(scn.tp3d, bool(bpy.data.filepath))
+        _upgrade_elements(scn.tp3d)  # after it: writes settings out
         props.repair_invalid_shape(scn)
         props.ensure_road_types(scn.tp3d)
         props.ensure_custom_osm(scn.tp3d)
@@ -252,6 +256,7 @@ def _load_collections_deferred():
         # Implicitly returns None, so the timer only runs once
         for scn in bpy.data.scenes:
             _upgrade_part_width(scn.tp3d, bool(bpy.data.filepath))
+            _upgrade_elements(scn.tp3d)  # after it: writes settings out
             props.repair_invalid_shape(scn)
             props.ensure_road_types(scn.tp3d)
             props.ensure_custom_osm(scn.tp3d)

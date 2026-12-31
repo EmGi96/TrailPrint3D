@@ -248,7 +248,7 @@ function tp3dTextureOnLockedTitle() {
 // Visible info line under each texture control, shown only while the 3MF
 // add-on is there but 3MF export is switched off (Export tab) -- the
 // tooltip alone was too easy to miss. Shown/hidden by
-// tp3dRefreshMapTabVisibility like API_SETUP_NOTES. *text* overrides the
+// tp3dRefreshMapTabVisibility like the rows with showWhen. *text* overrides the
 // wording (the Export tab's own copy, next to the switch itself).
 function tp3dBuild3mfDisabledNote(text) {
     var note = document.createElement('div');
@@ -412,8 +412,8 @@ function tp3dBuildTrailAppearanceSwitch() {
 // Elevation tab's API section -- mirrors panels.py's _draw_api_box: the API
 // select, then (only for the API they belong to, `hideWhenInactive`) its
 // dataset select or the Local DEM file/folder row (tp3dBuildDemPathRow).
-// Opentopodata's self-hosted URL and the OpenTopography key stay
-// sidebar/preferences-only; API_SETUP_NOTES points there for the key.
+// Opentopodata's self-hosted URL stays sidebar-only. The OpenTopography key
+// has its own row below (tp3dBuildOpenTopographyKeyRow).
 var SETTINGS_MODAL_API_FIELDS = [
     { key: 'api', source: 'SETTINGS_STATE', endpoint: 'update_setting',
       label: 'Elevation source', type: 'select',
@@ -489,11 +489,6 @@ var API_SUMMARIES = {
                         url: 'https://opentopography.org/' },
     'LOCAL_DEM': { text: 'Your own GeoTIFF DEM file.' }
 };
-var API_SETUP_NOTES = [
-    { text: 'ⓘ Needs an API key — set it in the TrailPrint3D addon preferences',
-      showWhen: { key: 'api', equals: 'OPENTOPOGRAPHY' } }
-];
-
 // { label, preview? } per element card -- preview is optional, add a URL
 // here to make that card's title clickable too, same as any other field.
 // ESA WorldCover's own order.
@@ -1621,19 +1616,71 @@ function tp3dAppendApiSection(wrap) {
     SETTINGS_MODAL_API_FIELDS.forEach(function(field) {
         (field.key === 'disableCache' ? cacheGroup : apiGroup).appendChild(tp3dBuildFieldRow(field));
     });
+    apiGroup.appendChild(tp3dBuildOpenTopographyKeyRow());
     apiGroup.appendChild(tp3dBuildDemPathRow());
     cacheGroup.appendChild(tp3dBuildClearCacheRow());
     wrap.appendChild(apiGroup);
     wrap.appendChild(cacheGroup);
     wrap.appendChild(tp3dBuildApiSummary(wrap.querySelector('#setting-api')));
+}
 
-    API_SETUP_NOTES.forEach(function(entry) {
-        var note = document.createElement('div');
-        note.className = 'adv-field-row warning-text api-setup-note';
-        note.textContent = entry.text;
-        MAP_TAB_ROWS.push({ field: entry, row: note });
-        wrap.appendChild(note);
+// OpenTopography's API key. Blender keeps it in the add-on preferences and only
+// tells the page whether there is one (SETTINGS_STATE.openTopographyKeySet).
+function tp3dBuildOpenTopographyKeyRow() {
+    var row = document.createElement('div');
+    row.className = 'adv-field-row opentopo-key-row';
+    var label = document.createElement('label');
+    label.htmlFor = 'openTopographyKey';
+    label.textContent = 'OpenTopography API key';
+    row.appendChild(label);
+
+    var field = document.createElement('div');
+    field.className = 'opentopo-key-field';
+    var input = document.createElement('input');
+    input.type = 'password';
+    input.id = 'openTopographyKey';
+    input.autocomplete = 'off';
+    field.appendChild(input);
+    var remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'element-mode-btn';
+    remove.textContent = 'Remove';
+    remove.title = 'Remove the saved API key';
+    field.appendChild(remove);
+    row.appendChild(field);
+
+    var link = document.createElement('a');
+    link.href = 'https://portal.opentopography.org/';
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.textContent = 'Get a free OpenTopography API key ↗';
+    row.appendChild(link);
+    var note = document.createElement('div');
+    note.className = 'api-setup-note';
+    row.appendChild(note);
+
+    function paint() {
+        var saved = !!SETTINGS_STATE.openTopographyKeySet;
+        input.placeholder = saved ? 'Saved. Enter a new key to replace it' : 'Paste your key here';
+        remove.hidden = !saved;
+        note.classList.toggle('warning-text', !saved);
+        note.textContent = saved ? 'Your API key is saved in the add-on preferences on this computer.'
+            : 'OpenTopography needs a free API key. To generate without one, choose Mapterhorn as the elevation source.';
+    }
+    function send(key) {
+        tp3dSendMapField({ key: 'openTopographyApiKey', endpoint: 'update_setting' }, key);
+        SETTINGS_STATE.openTopographyKeySet = !!key;
+        input.value = '';
+        paint();
+    }
+    input.addEventListener('change', function() {
+        var key = input.value.trim();
+        if (key) send(key);
     });
+    remove.addEventListener('click', function() { send(''); });
+    paint();
+    MAP_TAB_ROWS.push({ field: { showWhen: { key: 'api', equals: 'OPENTOPOGRAPHY' }, hideWhenInactive: true }, row: row });
+    return row;
 }
 
 // Short overview of every API (API_SUMMARIES), in the dropdown's order,

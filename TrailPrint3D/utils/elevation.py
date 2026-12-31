@@ -887,7 +887,7 @@ def get_elevation_openTopography(coords, lenv=0, pointsDone=0, progress_cb=None)
         if response.status_code == 401:
             _progress.WarningsOverlay.add_warning(
                 _rpt("OpenTopography: invalid or missing API key (401). "
-                "Get a free key at portal.opentopography.org", "error"))
+                "Get a free key at portal.opentopography.org, or choose Mapterhorn as the elevation source: it needs no key.", "error"))
             return [0.0] * len(coords)
         response.raise_for_status()
     except requests.exceptions.RequestException as e:

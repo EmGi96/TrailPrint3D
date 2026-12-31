@@ -23,7 +23,7 @@ if "TrailPrint3D" not in bpy.context.preferences.addons:
 
 from TrailPrint3D import addon_preferences, constants
 from TrailPrint3D.props import ensure_road_types, get_road_active
-from TrailPrint3D.utils import color_styles, ui_state
+from TrailPrint3D.utils import color_styles, element_defaults, part_width, presets, ui_state
 
 _passed = 0
 _failed = 0
@@ -605,6 +605,116 @@ def test_generator_menu_lists_the_registered_generators():
     assert picker_server.build_generator_menu("postProcessGenerator.html")["current"] == "post_process_generator"
 
 
+def _elements(tp3d):
+    return {a: getattr(tp3d, a) for a in element_defaults.ELEMENTS_ON}
+
+
+def _roads_on(tp3d):
+    return {item.road_id for item in tp3d.road_types if item.active}
+
+
+def _load_scene(tp3d):
+    """What opening a saved file does to its scene."""
+    part_width.upgrade_scene(tp3d, True)
+    element_defaults.upgrade_scene(tp3d)
+    ensure_road_types(tp3d)
+
+
+def test_new_users_start_with_the_elements_on():
+    tp3d = bpy.data.scenes.new("generator_settings_test").tp3d
+    _load_scene(tp3d)
+    assert all(_elements(tp3d).values()), _elements(tp3d)
+    assert _roads_on(tp3d) == element_defaults.ROAD_TYPES_ON
+    # Changing something else and opening the file again keeps them.
+    tp3d.objSize = 123
+    _load_scene(tp3d)
+    assert all(_elements(tp3d).values()), _elements(tp3d)
+    assert _roads_on(tp3d) == element_defaults.ROAD_TYPES_ON
+
+    ui_state.apply_element_toggle(tp3d, "roads")
+    ui_state.apply_advanced_setting_update(tp3d, "elSMinorActive", False)
+    tp3d.col_fActive = False
+    ui_state.reset_generator_settings(tp3d)
+    assert all(_elements(tp3d).values()), _elements(tp3d)
+    assert _roads_on(tp3d) == element_defaults.ROAD_TYPES_ON
+
+
+def test_scenes_from_before_keep_their_elements_off():
+    tp3d = bpy.data.scenes.new("generator_settings_test").tp3d
+    tp3d.objSize = 123
+    tp3d.col_fActive = True
+    _load_scene(tp3d)
+    assert {a for a, on in _elements(tp3d).items() if on} == {"col_fActive"}
+    assert _roads_on(tp3d) == set()
+
+
+def test_settings_from_before_keep_their_elements_off():
+    tp3d = _open_map_generator()
+    ui_state.apply_setting_update(tp3d, "scaleElevation", 3.5)
+    with open(MAP_FILE, encoding="utf-8") as fh:
+        saved = json.load(fh)
+    saved["elements"] = {"col_fActive": True}
+    for field in ui_state._ADVANCED_SETTINGS_FIELDS:
+        if field.get("attr") in element_defaults.ELEMENTS_ON or "road_id" in field:
+            saved["advanced"].pop(field["key"], None)
+    with open(MAP_FILE, "w", encoding="utf-8") as fh:
+        json.dump(saved, fh)
+
+    ui_state._active_generator = None
+    restored = _open_map_generator()
+    assert abs(restored.scaleElevation - 3.5) < 1e-6
+    assert {a for a, on in _elements(restored).items() if on} == {"col_fActive"}
+    assert _roads_on(restored) == set()
+
+
+def test_presets_from_before_keep_their_elements_off():
+    tp3d = bpy.context.scene.tp3d
+    before = _elements(tp3d)
+    with patch.object(constants, "preset_dir", os.path.join(_TEMP_DIR.name, "presets")):
+        try:
+            presets.save_myproperties_to_csv("old")
+            path = os.path.join(constants.preset_dir, "old.csv")
+            with open(path, encoding="utf-8", newline="") as fh:
+                lines = fh.readlines()
+            gone = (*element_defaults.ELEMENTS_ON, "road_types.")
+            kept = [line for line in lines if not line.lstrip('"').startswith(gone)]
+            assert len(kept) < len(lines)
+            with open(path, "w", encoding="utf-8", newline="") as fh:
+                fh.writelines(kept)
+            for attr in element_defaults.ELEMENTS_ON:
+                setattr(tp3d, attr, True)
+            presets.load_myproperties_from_csv("old")
+            assert not any(_elements(tp3d).values()), _elements(tp3d)
+            assert not _roads_on(tp3d) & element_defaults.ROAD_TYPES_ON
+        finally:
+            for attr, on in before.items():
+                setattr(tp3d, attr, on)
+
+
+def test_opentopography_key_goes_to_the_preferences_only():
+    prefs = addon_preferences.get_prefs()
+    before = prefs.openTopographyApiKey
+    try:
+        tp3d = _open_map_generator()
+        ui_state.apply_setting_update(tp3d, "openTopographyApiKey", "  secret-key ")
+        assert prefs.openTopographyApiKey == "secret-key"
+        state = ui_state.build_settings_row_state(tp3d)
+        assert state["openTopographyKeySet"] is True
+        assert "secret-key" not in json.dumps(state)
+        ui_state.apply_setting_update(tp3d, "scaleElevation", 3.5)
+        with open(MAP_FILE, encoding="utf-8") as fh:
+            assert "secret-key" not in fh.read()
+        ui_state.apply_setting_update(tp3d, "openTopographyApiKey", "")
+        assert ui_state.build_settings_row_state(tp3d)["openTopographyKeySet"] is False
+    finally:
+        prefs.openTopographyApiKey = before
+
+
+_run("new users start with the elements on", test_new_users_start_with_the_elements_on)
+_run("scenes from before keep their elements off", test_scenes_from_before_keep_their_elements_off)
+_run("settings from before keep their elements off", test_settings_from_before_keep_their_elements_off)
+_run("presets from before keep their elements off", test_presets_from_before_keep_their_elements_off)
+_run("the OpenTopography key goes to the preferences only", test_opentopography_key_goes_to_the_preferences_only)
 _run("page edits survive into a new session", test_page_edits_survive_into_a_new_session)
 _run("reset restores every default", test_reset_restores_every_default)
 _run("changed defaults replace old saved ones once", test_changed_defaults_replace_old_saved_ones_once)

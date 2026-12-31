@@ -22,6 +22,7 @@ from bpy.props import (
 from . import constants as const
 from . import temp, utils
 from .utils import color_styles
+from .utils.element_defaults import ROAD_TYPES_ON
 from .utils.shape_capabilities import (
     LAYOUTS_REQUIRING_PLATE,
     PLATE_MODES_BY_SHAPE,
@@ -388,7 +389,7 @@ def ensure_custom_osm(tp3d):
         tp3d.custom_osm.remove(len(tp3d.custom_osm) - 1)
 
 
-def ensure_road_types(tp3d):
+def ensure_road_types(tp3d, defaults=ROAD_TYPES_ON):
     """Populate/repair `tp3d.road_types` from ROAD_TYPE_DEFS.
 
     CollectionProperty starts empty on every new file/scene -- unlike an
@@ -396,7 +397,8 @@ def ensure_road_types(tp3d):
     this has to be called before the Roads UIList is drawn (and again after
     file load, in case an older file predates a tier being added/removed).
     Existing values are preserved by road_id; only missing ids are added and
-    stale ids (from a future addon downgrade) are dropped.
+    stale ids (from a future addon downgrade) are dropped. A new scene starts
+    with *defaults* on.
     """
     existing = {item.road_id: item.active for item in tp3d.road_types}
     if existing.keys() == _ROAD_TYPE_IDS:
@@ -407,7 +409,7 @@ def ensure_road_types(tp3d):
         item.road_id = road_id
         item.name = label
         item.description = desc
-        item.active = existing.get(road_id, False)
+        item.active = existing.get(road_id, not existing and road_id in defaults)
 
 
 def get_road_active(tp3d, road_id: str) -> bool:
@@ -1623,7 +1625,7 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
     )  # type: ignore
     col_wBodiesActive: BoolProperty(
         name=_("Water Bodies"),
-        default=False,
+        default=True,
         description=_tip("Lakes, ponds, reservoirs, and wide river areas"),
     )  # type: ignore
     col_wMinorActive: BoolProperty(
@@ -1640,7 +1642,7 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
     )  # type: ignore
     col_fActive: BoolProperty(
         name=_("Include Forests"),
-        default=False,
+        default=True,
         description=_tip(
             "Skipped automatically on large maps (size limit set in the Add-on Preferences)"
         ),
@@ -1660,7 +1662,7 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
     )  # type: ignore
     col_scrActive: BoolProperty(
         name=_("Include Scree"),
-        default=False,
+        default=True,
         description=_tip(
             "Rocky/stony terrain. Skipped automatically on large maps (size limit set in the Add-on Preferences)"
         ),
@@ -1673,7 +1675,7 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
     )  # type: ignore
     col_cActive: BoolProperty(
         name=_("Include City Boundaries"),
-        default=False,
+        default=True,
         description=_tip(
             "Skipped automatically on large maps (size limit set in the Add-on Preferences)"
         ),
@@ -1686,7 +1688,7 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
     )  # type: ignore
     col_grActive: BoolProperty(
         name=_("Include Greenspaces"),
-        default=False,
+        default=True,
         description=_tip(
             "Parks, gardens, grass and other urban green areas. Skipped automatically on large maps (size limit set in the Add-on Preferences)"
         ),
@@ -1787,7 +1789,7 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
     )  # type: ignore
     el_bActive: BoolProperty(
         name=_("Include Buildings"),
-        default=False,
+        default=True,
         description=_tip(
             "Skipped automatically on large maps (size limit set in the Add-on Preferences)"
         ),
@@ -1834,7 +1836,7 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
         name=_("Flush with Terrain"),
         default=False,
         description=_tip(
-            "The roads are level with the ground instead of standing on it. They sit in a matching cutout in the map, as deep as Height says (at least 0.2 mm). Contour Lines, Snow and Color by Height are not available on such maps"
+            "The roads are level with the ground instead of standing on it. They sit in a matching cutout in the map, as deep as Height says (at least 0.2 mm). Contour Lines and Color by Height are not available on such maps"
         ),
     )  # type: ignore
     el_sCutTolerance: FloatProperty(
@@ -1854,13 +1856,13 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
         ),
     )  # type: ignore
 
-    show_water: BoolProperty(name=_("Water & Ocean"), default=False)  # type: ignore
-    show_roads: BoolProperty(name=_("Roads"), default=False)  # type: ignore
+    show_water: BoolProperty(name=_("Water & Ocean"), default=True)  # type: ignore
+    show_roads: BoolProperty(name=_("Roads"), default=True)  # type: ignore
     # Railways: a Roads sub-category, but built like the line Extras (own
     # color), as wide and high as the roads -- see utils/osm/extras.py.
     el_sRailwayActive: BoolProperty(
         name=_("Railways"),
-        default=False,
+        default=True,
         description=_tip(
             "Railways, narrow-gauge and light rail lines and funiculars, in their own color, as wide and high as the roads. Tunnels and yard tracks are left out"
         ),
@@ -2004,7 +2006,7 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
     road_types_index: IntProperty(default=0)  # type: ignore
     el_oActive: BoolProperty(
         name=_("Include Ocean"),
-        default=False,
+        default=True,
         description=_tip("Generate ocean surface cut along the coastline. Experimental"),
     )  # type: ignore
     el_oMinIslandArea: FloatProperty(

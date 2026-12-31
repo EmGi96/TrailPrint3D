@@ -244,6 +244,8 @@ def test_old_settings_keep_it_off():
 
 def test_scene_from_before():
     old, new = bpy.data.scenes.new("old"), bpy.data.scenes.new("new")
+    untouched = bpy.data.scenes.new("untouched")
+    old.tp3d.objSize = 123
     part_width.upgrade_scene(old.tp3d, saved=True)
     assert old.tp3d.el_minPartWidth == 0
     part_width.upgrade_scene(new.tp3d, saved=False)
@@ -251,7 +253,9 @@ def test_scene_from_before():
     part_width.keep_scene_value(new.tp3d)
     part_width.upgrade_scene(new.tp3d, saved=True)
     own._near(new.tp3d.el_minPartWidth, 1.2, "saved with it")
-    for scene in (old, new):
+    part_width.upgrade_scene(untouched.tp3d, saved=True)
+    own._near(untouched.tp3d.el_minPartWidth, 1.2, "saved without the add-on")
+    for scene in (old, new, untouched):
         bpy.data.scenes.remove(scene)
 
 

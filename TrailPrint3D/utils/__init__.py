@@ -33,4 +33,5 @@ from .primitives import *
 from .scene import *
 from .terrain import *
 from .text_objects import *
+from .trail_outside import file_lines, map_outline_world, warn_trail_outside
 from .ui_state import *
