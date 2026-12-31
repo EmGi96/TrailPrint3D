@@ -381,7 +381,7 @@ function tp3dPieceIcons(names) {
 var TP3D_UPGRADE_IMAGE_BASE = 'https://trailprint3d.com/images/howto/';
 var TP3D_UPGRADE_ROWS = [
     ['GPX trails per map', '1', 'Multiple', 'PR_MultipleGPX.webp'],
-    ['Shell, text icons & medal handles', false, true, 'PR_Plate.webp'],
+    ['Shell & medal handles', false, true, 'PR_Plate.webp'],
     ['Jigsaw Puzzle Generator', tp3dPieceIcons(['square']), tp3dPieceIcons(['square', 'hex', 'radial']), 'PR_Jigzaw.webp'],
     ['Multi Tile Generator', false, true, 'PR_Multitile.webp'],
     ['Sliding Puzzle Generator', false, true, 'PR_Sliding.webp']

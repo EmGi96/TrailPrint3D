@@ -365,14 +365,19 @@ def part_regions(elements, width, outline, edge=0.0, patch=SMALLEST_PATCH):
 # ---------------------------------------------------------------------------
 
 
+def has_stored_settings(tp3d):
+    """Whether any setting was ever changed in this scene. Not with
+    is_property_set(): that is always true for settings with a getter."""
+    stored = tp3d.bl_system_properties_get()
+    return stored is not None and bool(stored.keys())
+
+
 def upgrade_scene(tp3d, saved):
     """Turn the setting off in a scene of a *saved* file made before it.
     Blender only stores what was changed, so keep_scene_value() writes it out
     when a file is saved: without it, and with any other setting, the scene is
     from before it. Before anything else is set in the scene."""
-    if saved and not tp3d.is_property_set("el_minPartWidth") and any(
-        tp3d.is_property_set(key) for key in tp3d.bl_rna.properties.keys()
-    ):
+    if saved and not tp3d.is_property_set("el_minPartWidth") and has_stored_settings(tp3d):
         tp3d.el_minPartWidth = 0.0
 
 

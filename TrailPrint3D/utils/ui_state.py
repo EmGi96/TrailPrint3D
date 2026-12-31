@@ -15,6 +15,7 @@ import bpy  # type: ignore
 
 from .. import constants as const
 from . import own_modes as _own_modes
+from .element_defaults import ROAD_TYPES_ON, turn_off_missing
 from .min_area import keep_old_areas
 from .plate_settings import keep_old_border
 from .osm import extras as _extras
@@ -453,6 +454,8 @@ def build_settings_row_state(tp3d=None):
         key: getattr(tp3d, attr) for key, (attr, _) in _SETTINGS_ROW_FIELDS.items()
     }
     state["has3mf"] = temp.has3mf
+    # Only whether there is one: this state also goes into the history.
+    state["openTopographyKeySet"] = bool(_openTopography_key())
     state.update(build_online_access_state())
     return state
 
@@ -492,6 +495,24 @@ def _apply_export_folder(value):
     return True
 
 
+def _openTopography_key():
+    from ..addon_preferences import get_prefs  # deferred to avoid circular import at load time
+
+    try:
+        return get_prefs().openTopographyApiKey
+    except (KeyError, AttributeError):
+        return ""
+
+
+def _apply_openTopography_key(value):
+    """The key typed into a generator page's Settings goes to the Add-on
+    Preferences, never into the scene or the page's saved settings."""
+    from ..addon_preferences import get_prefs  # deferred to avoid circular import at load time
+
+    get_prefs().openTopographyApiKey = str(value or "").strip()
+    bpy.context.preferences.is_dirty = True  # saved with Blender's own on exit
+
+
 def _redraw_all_areas():
     """Property changes made from a modal timer don't redraw the sidebar on
     their own -- without this it keeps showing the old value (e.g. ESA
@@ -515,12 +536,15 @@ def apply_setting_update(tp3d, key, value):
     *key* is checked against the _SETTINGS_ROW_FIELDS whitelist -- silently
     ignored if unrecognized -- rather than setattr'ing whatever name the
     page sent, since the request body is client-controlled. The extra keys
-    are 'exportFolder' (see _apply_export_folder) and 'clearCache' (the
+    are 'exportFolder' (see _apply_export_folder), 'openTopographyApiKey'
+    (see _apply_openTopography_key) and 'clearCache' (the
     Other tab's Clear Cache button, *value* ignored).
     """
     if key == "exportFolder":
         if not _apply_export_folder(value):
             return
+    elif key == "openTopographyApiKey":
+        _apply_openTopography_key(value)
     elif key == "clearCache":
         from .elevation import (
             clear_api_cache,
@@ -1116,6 +1140,13 @@ def apply_generator_settings_snapshot(tp3d, data):
     for attr, value in data.get("elements", {}).items():
         if attr in _GENERATOR_ELEMENT_ATTRS:
             assign(attr, value)
+    if data.get("elements"):
+        saved = [f for f in _ADVANCED_SETTINGS_FIELDS if f["key"] in data.get("advanced", {})]
+        turn_off_missing(
+            tp3d,
+            {*data["elements"], *(f["attr"] for f in saved if "attr" in f)},
+            {f["road_id"] for f in saved if "road_id" in f},
+        )
     for key, values in data.get("remembered", {}).items():
         if key in _COMPOSITE_MASTER_FLAGS:
             tp3d[f"_toggle_remember_{key}"] = [bool(v) for v in values]
@@ -1208,7 +1239,7 @@ def reset_generator_settings(tp3d):
         _reset_property(tp3d, attr)
     for field in _ADVANCED_SETTINGS_FIELDS:
         if "road_id" in field:
-            _write_advanced_field(tp3d, field, False)  # new tiers start unticked (props.ensure_road_types)
+            _write_advanced_field(tp3d, field, field["road_id"] in ROAD_TYPES_ON)
         else:
             _reset_property(tp3d, field["attr"])
     for attr in _GENERATOR_ELEMENT_ATTRS:

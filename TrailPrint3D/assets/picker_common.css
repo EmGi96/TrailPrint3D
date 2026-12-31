@@ -410,8 +410,13 @@ body { font-family: 'Segoe UI', system-ui, sans-serif; font-size: 0.875rem; line
     background: var(--set-accent-tint); border-color: var(--accent); color: #fff; }
 .settings-modal-box .element-mode-switch .element-mode-btn:disabled { background: none; border-color: transparent; }
 
-/* Elevation tab's API setup hint -- a sentence, not a label/control pair. */
+/* A hint in the Settings popup -- a sentence, not a label/control pair. */
 .api-setup-note { grid-column: 1 / -1; font-size: var(--fs-small); }
+/* OpenTopography's API key (tp3dBuildOpenTopographyKeyRow). */
+.opentopo-key-field { display: flex; gap: 6px; }
+.opentopo-key-field input { flex: 1; min-width: 0; padding: 6px 8px; background: var(--surface-field); color: var(--text-primary);
+    border: 1px solid var(--border); border-radius: 4px; }
+.opentopo-key-row > a { font-size: var(--fs-small); }
 /* A Settings popup row whose `showWhen` doesn't match (tp3dRefreshMapTabVisibility). */
 .adv-field-row.locked { color: #666; cursor: not-allowed; }
 .adv-field-row.locked.no-3mf {

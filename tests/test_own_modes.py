@@ -634,6 +634,58 @@ def test_old_scene():
     bpy.data.scenes.remove(scene)
 
 
+def test_message_for_a_trail_outside_the_map():
+    from TrailPrint3D.utils import file_lines, map_outline_world, warn_trail_outside
+
+    def told():
+        return any("outside the map" in m for m, _icon in WarningsOverlay._messages)
+
+    parts = _generate(PAINT, [_FOREST])
+    assert not told(), WarningsOverlay._messages
+    outline = map_outline_world(parts["MAP"])
+    center = parts["MAP"].matrix_world.translation
+    _near(outline.centroid.x, center.x, "x")
+    _near(outline.area, 100 * 100, "area", 1)
+    lines = file_lines([_trail_file()])
+    assert lines
+    warn_trail_outside(lines, outline, 1.0)
+    assert not told()
+    away = [[(center.x + 60 + x, center.y, 0) for x in range(5)]]
+    warn_trail_outside([*away, *lines], outline, 1.0)  # one of two is on it
+    warn_trail_outside([], outline, 1.0)
+    warn_trail_outside([[(float("nan"), 0.0), (float("inf"), 1.0)]], outline, 1.0)
+    assert not told()
+    warn_trail_outside(away, outline, 1.0)
+    assert told()
+
+
+def test_map_generator_tells_when_the_trail_is_outside():
+    from types import SimpleNamespace
+
+    from TrailPrint3D import operators
+
+    class Stop(Exception):
+        pass
+
+    op = operators.TP3D_OT_map_generator
+    proxy = SimpleNamespace(_TYPE_MAP=op._TYPE_MAP, report=lambda *_: None)
+    told = {}
+    for turn in (0, 30):
+        for name, lat in (("on it", _LAT), ("next to it", _LAT + 0.1)):
+            WarningsOverlay._messages.clear()
+            data = {"type": "square", "objSize": 100, "resolution": 3, "shapeRotation": turn,
+                    "gpx_paths": [_trail_file()],
+                    "bounds": {"south": lat - 0.02, "north": lat + 0.02, "west": _LON - 0.03, "east": _LON + 0.03}}
+            with patch.object(operators.utils, "runTileGeneration", side_effect=Stop):
+                try:
+                    op._apply_result_body(proxy, bpy.context, data)
+                except Stop:
+                    pass
+            told[turn, name] = any("outside the map" in m for m, _icon in WarningsOverlay._messages)
+    assert told == {(0, "on it"): False, (0, "next to it"): True, (30, "on it"): False, (30, "next to it"): True}, told
+    _tp3d().shapeRotation = 0
+
+
 # test_part_width_maps.py uses the maps of this file.
 if __name__ == "__main__":
     # Only some: set TP3D_TESTS to a part of their names.

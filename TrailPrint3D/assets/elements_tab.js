@@ -61,7 +61,7 @@ var TP3D_ELEMENTS = {
             tp3dElNum('elSMultiplier', 'Width', '×', 0.1, 0.2, 'Makes all roads wider or narrower than normal.'),
             tp3dElSwitch('elSEnforceMinWidth', 'Widen thin roads', 'Brings roads that are too thin to print up to a printable width.', 'RoadWidening.webp'),
             tp3dElSwitch('elSFlush', 'Level with the ground',
-                'Roads sit in the map instead of standing on it. Contour Lines, Snow and Color by Height are not available on such maps.', null,
+                'Roads sit in the map instead of standing on it. Contour Lines and Color by Height are not available on such maps.', null,
                 function(mode) { return mode !== 'PAINT'; }),
             tp3dElNum('elSHeight', function() { return tp3dElState('elSFlush') ? 'Depth' : 'Height'; }, 'mm', 0.05, 0.2,
                 'How far roads stand out of the map, or how deep they sit when level with the ground.', 'RoadHeight.webp', function(mode) { return mode !== 'PAINT'; })

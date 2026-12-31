@@ -4877,6 +4877,14 @@ class TP3D_OT_puzzle_configurator(bpy.types.Operator):
         # and the trail is cut out of the elements, roads and buildings.
         # Snapped onto the terrain inside runTileGeneration (snap_trails),
         # since the blank is still flat here.
+        if gpx_paths:
+            from shapely.geometry import box as _box
+
+            utils.warn_trail_outside(
+                utils.file_lines(gpx_paths),
+                _box(puzzle_min_x, puzzle_min_y, puzzle_max_x, puzzle_max_y),
+                props.pathThickness,
+            )
         early_trails = []
         if gpx_paths and single_extruder:
             early_trails = _generate_trails(
@@ -5850,6 +5858,12 @@ class TP3D_OT_map_generator(bpy.types.Operator):
             from shapely.affinity import translate as _shp_translate
 
             final_outline = _shp_translate(rotated_poly, xoff=center_x, yoff=center_y)
+        if gpx_paths:
+            utils.warn_trail_outside(
+                utils.file_lines(gpx_paths),
+                final_outline if final_outline is not None else utils.map_outline_world(blank),
+                props.pathThickness,
+            )
         try:
             tile_gen = utils.runTileGeneration(
                 manage_overlay=False,
