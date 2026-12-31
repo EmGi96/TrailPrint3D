@@ -61,8 +61,16 @@ __COMMON_CSS__
         .tool-head svg { flex-shrink: 0; color: var(--text-secondary); }
         .tool.open .tool-head svg { color: var(--focus); }
         .tool-head .tool-title { flex: 1; }
-        /* A tool these maps can't take (Contour Lines / Trees / Snow on Single or Multi Extruder maps). */
-        .tool.unavailable .tool-head { opacity: 0.45; cursor: not-allowed; }
+        /* A tool these maps can't take: greyed out, but not the "!" with the reason (updateToolNotes). */
+        .tool.unavailable .tool-head { cursor: not-allowed; }
+        .tool.unavailable .tool-head > :not(.tool-note) { opacity: 0.45; }
+        .tool-note { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 16px; height: 16px;
+            box-sizing: border-box; border: 1.5px solid currentColor; border-radius: 50%; color: var(--warning);
+            font-size: 10px; font-weight: 700; line-height: 1; cursor: help; }
+        .tool-note-tip { position: fixed; z-index: 10000; max-width: 260px; padding: 6px 9px; border-radius: 6px; background: #111317;
+            border: 1px solid var(--border); color: var(--text-primary); font-size: 12px; line-height: 1.4; white-space: pre-line;
+            pointer-events: none; box-shadow: 0 4px 14px rgba(0,0,0,0.45); }
+        .tool-note-tip[hidden] { display: none; }
         .tool.unavailable .tool-head:hover { background: none; }
         .tool-badge { font-size: 10px; font-weight: 600; padding: 1px 7px; border-radius: 9px; background: var(--surface-raised);
             color: var(--text-secondary); white-space: nowrap; }
@@ -236,6 +244,7 @@ __COMMON_CSS__
         .tool-tiles .tool-head .tool-title { flex: none; }
         /* On the picture's corners, on a solid ground so they stay readable. */
         .tool-tiles .tool-badge { position: absolute; top: 5px; right: 5px; }
+        .tool-tiles .tool-note { position: absolute; top: 6px; left: 6px; background: var(--surface-panel); }
         .tool-tiles .tool-badge.done { background: #26382c; }
         .tool-tiles .tool-badge.locked { background: #3b3425; }
         .palette-open-btn { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 3px 8px 3px 4px; text-align: left;
@@ -784,8 +793,8 @@ __COMMON_CSS__
 
             <!-- Holder: a click on the card adds it right away (no settings),
                  the stand from assets/holder.blend that fits the map's shape
-                 and size, beside the map. Greyed out with the reason as
-                 tooltip when no map can take one (updateHolderUI). -->
+                 and size, beside the map. Greyed out when no map can
+                 take one (updateToolNotes). -->
             <section class="tool" data-tool="holder">
                 <button class="tool-head" type="button">
                     <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M6 15 9 3h6l-2.5 12"/><path d="M2 17.5h16M4 15h12"/></svg>
@@ -1675,6 +1684,7 @@ __COMMON_CSS__
             updateHolderUI();
             if (openTool === 'dovetails') autoSelectDovetailSides();
             updateBackplateTextUI();
+            updateToolNotes();
             refreshPreviews();
         }
 
@@ -2526,7 +2536,6 @@ __COMMON_CSS__
                     || (b.dataset.apply === 'heightmap' && !heightmapAvailable);
             });
             updateBadges();
-            updateRecessGate();
             updateColorHeightUI();
             updateContourUI();
             updateBottomMarkUI();
@@ -2536,6 +2545,7 @@ __COMMON_CSS__
             updateHolderUI();
             updateBackplateUI();
             updateBackplateTextUI();
+            updateToolNotes();
             renderPalette();
             updateCompare();
         }
@@ -2600,7 +2610,10 @@ __COMMON_CSS__
             if (tool.dataset.tool === 'backplate') {
                 head.setAttribute('aria-controls', 'backplateModal');
                 head.setAttribute('aria-haspopup', 'dialog');
-                head.addEventListener('click', openBackplate);
+                head.addEventListener('click', function() {
+                    if (tool.classList.contains('unavailable')) { showToolNote(head); return; }
+                    openBackplate();
+                });
                 return;
             }
             // Holder: the card is the button -- one click adds it.
@@ -2608,13 +2621,14 @@ __COMMON_CSS__
                 head.removeAttribute('aria-controls');
                 head.addEventListener('click', function() {
                     const btn = document.querySelector('[data-apply="holder"]');
-                    if (tool.classList.contains('unavailable') || btn.disabled) return;
+                    if (tool.classList.contains('unavailable')) { showToolNote(head); return; }
+                    if (btn.disabled) return;
                     btn.click();
                 });
                 return;
             }
             head.addEventListener('click', function() {
-                if (tool.classList.contains('unavailable')) return;
+                if (tool.classList.contains('unavailable')) { showToolNote(head); return; }
                 setOpenTool(openTool === tool.dataset.tool ? null : tool.dataset.tool);
             });
         });
@@ -3164,29 +3178,97 @@ __COMMON_CSS__
             };
         }
 
-        // ── Single / Multi Extruder maps ───────────────────────────────
-        // Their elements sit as pieces in recesses cut into the map, so
-        // Contour Lines doesn't fit them: greyed out when every map
-        // shown was generated that way (post_process.recess_elements_reason).
-        // Snow is greyed out only on Single Extruder maps: on Multi Extruder ones it paints
-        // the terrain and the shells' tops (post_process.snow_reason).
-        // Trees still go on them, standing on the forest pieces.
-        const RECESS_GATED_TOOLS = {contour_lines: 'recessReason', snow: 'snowReason'};
-        function updateRecessGate() {
-            const maps = info.maps;
-            Object.keys(RECESS_GATED_TOOLS).forEach(function(name) {
-                const key = RECESS_GATED_TOOLS[name];
-                const blocked = maps.length > 0 && maps.every(function(m) { return m[key]; });
-                const reason = blocked ? maps[0][key] : '';
-                const tool = document.querySelector('.tool[data-tool="' + name + '"]');
-                tool.classList.toggle('unavailable', blocked);
-                const head = tool.querySelector('.tool-head');
-                head.title = reason;
-                head.setAttribute('aria-disabled', blocked ? 'true' : 'false');
-                if (blocked) document.querySelector('[data-apply="' + name + '"]').disabled = true;
-                if (blocked && openTool === name) setOpenTool(null);
-            });
+        // ── Unavailable tools ──────────────────────────────────────────
+        // A tool none of the switched-on maps can take is greyed out, with a
+        // "!" that shows why. The reasons come with each map (post_process.
+        // map_info): the elements of Single / Multi Extruder maps sit in
+        // recesses cut into the map, so Contour Lines doesn't fit them, and
+        // Snow only fits the Multi Extruder ones; Trees go on both.
+        const NOTE_REASONS = {
+            contour_lines: function(m) { return m.recessReason; },
+            trees: function(m) { return m.treesReason; },
+            snow: function(m) { return m.snowReason; },
+            backplate_text: function(m) { return m.edgeTextReason; },
+            // Has them already: that's the "Added" badge, not a missing option.
+            dovetails: function(m) { return m.dovetail ? null : m.dovetailReason; },
+            bottom_mark: function(m) {
+                return m.bottomMark === null ? 'This map can\'t be marked. Generate it again to add a bottom mark.' : null;
+            },
+            holder: function(m) { return m.holderReason; },
+        };
+        function toolNote(name, maps) {
+            if (!info.maps.length) return '';
+            if (name === 'heightmap') return info.premium ? '' : 'The 2D Heightmap is part of TrailPrint3D Premium.';
+            // Holder has no settings that could say it.
+            if (!maps.length) return name === 'holder' ? 'Every tile is switched off. Click a tile in the 3D view to switch it back on.' : '';
+            if (name === 'backplate') {
+                // One map that can't take it is enough (backplateMaps).
+                if (backplateMaps()) return '';
+                const bad = maps.find(function(m) { return m.backplateReason || !m.outlineSize; });
+                // On lines of their own, so the reason is found by the translation.
+                return (bad.backplateReason || 'This map can\'t take a backplate.') + (maps.length > 1 ? '\n(' + bad.name + ')' : '');
+            }
+            const reasonOf = NOTE_REASONS[name];
+            if (!reasonOf) return '';
+            const reasons = maps.map(reasonOf);
+            if (!reasons.every(Boolean)) return '';
+            return Array.from(new Set(reasons)).join('\n');
         }
+        function updateToolNotes() {
+            const maps = enabledMaps();
+            hideToolNote();
+            document.querySelectorAll('.tool').forEach(function(tool) {
+                const name = tool.dataset.tool;
+                const reason = toolNote(name, maps);
+                // The 2D Heightmap still opens: its settings can be looked at.
+                const blocked = !!reason && name !== 'heightmap';
+                const head = tool.querySelector('.tool-head');
+                tool.classList.toggle('unavailable', blocked);
+                head.setAttribute('aria-disabled', blocked ? 'true' : 'false');
+                if (blocked && openTool === name) setOpenTool(null);
+                let note = head.querySelector('.tool-note');
+                if (!reason) { if (note) note.remove(); return; }
+                if (!note) {
+                    note = document.createElement('span');
+                    note.className = 'tool-note';
+                    note.setAttribute('role', 'img');
+                    note.textContent = '!';
+                    head.querySelector('.tool-title').after(note);
+                }
+                note.setAttribute('aria-label', reason);
+            });
+            document.querySelector('[data-apply="contour_lines"]').disabled = !maps.some(function(m) { return !m.recessReason; });
+        }
+        // The reason, beside the "!": on hover, on keyboard focus, and on a
+        // click on the greyed-out tool.
+        const toolNoteTip = document.createElement('div');
+        toolNoteTip.className = 'tool-note-tip';
+        toolNoteTip.hidden = true;
+        // Filled from the aria-label, which is translated already.
+        toolNoteTip.setAttribute('translate', 'no');
+        toolNoteTip.setAttribute('aria-hidden', 'true');
+        document.body.appendChild(toolNoteTip);
+        function hideToolNote() { toolNoteTip.hidden = true; }
+        function showToolNote(head) {
+            const note = head.querySelector('.tool-note');
+            if (!note) return;
+            toolNoteTip.textContent = note.getAttribute('aria-label');
+            toolNoteTip.hidden = false;
+            const at = note.getBoundingClientRect();
+            const tip = toolNoteTip.getBoundingClientRect();
+            // Right of the "!", or left of it where there's no room.
+            let left = at.right + 8;
+            if (left + tip.width > window.innerWidth - 8) left = Math.max(8, at.left - 8 - tip.width);
+            toolNoteTip.style.left = left + 'px';
+            toolNoteTip.style.top = Math.max(8, Math.min(at.top + at.height / 2 - tip.height / 2, window.innerHeight - tip.height - 8)) + 'px';
+        }
+        document.querySelectorAll('.tool-head').forEach(function(head) {
+            head.addEventListener('mouseenter', function() { showToolNote(head); });
+            head.addEventListener('mouseleave', hideToolNote);
+            head.addEventListener('focus', function() { if (head.matches(':focus-visible')) showToolNote(head); });
+            head.addEventListener('blur', hideToolNote);
+        });
+        document.addEventListener('scroll', hideToolNote, true);
 
         // ── Contour Lines ──────────────────────────────────────────────
         let clUnits = 'm';
@@ -3595,27 +3677,16 @@ __COMMON_CSS__
 
         // ── Holder ─────────────────────────────────────────────────────
         // Greyed out when none of the switched-on maps can take a holder
-        // (post_process.holder_ineligible_reason): wrong shape or rotation,
-        // Multi Tile tiles, or every one has its holder already.
+        // (updateToolNotes, post_process.holder_ineligible_reason): wrong
+        // shape or rotation, Multi Tile tiles, or it has its holder already.
         function updateHolderUI() {
-            const maps = enabledMaps();
-            const able = maps.filter(function(m) { return !m.holderReason; });
-            const blocked = !able.length;
-            const tool = document.querySelector('.tool[data-tool="holder"]');
-            tool.classList.toggle('unavailable', blocked);
-            const head = tool.querySelector('.tool-head');
-            head.setAttribute('aria-disabled', blocked ? 'true' : 'false');
+            const able = enabledMaps().filter(function(m) { return !m.holderReason; });
             // Requests queue up (send), so re-enabling it here while another
             // Apply runs is safe.
-            document.querySelector('[data-apply="holder"]').disabled = blocked;
-            if (blocked) {
-                const reasons = [];
-                maps.forEach(function(m) { if (reasons.indexOf(m.holderReason) < 0) reasons.push(m.holderReason); });
-                head.title = reasons.join('\n');
-            } else {
-                head.title = 'Add the stand that fits ' + (able.length === 1 ? 'the map' : able.length + ' maps')
+            document.querySelector('[data-apply="holder"]').disabled = !able.length;
+            document.querySelector('.tool[data-tool="holder"] .tool-head').title = !able.length ? ''
+                : 'Add the stand that fits ' + (able.length === 1 ? 'the map' : able.length + ' maps')
                     + ', beside it in the 3D view';
-            }
         }
 
         // ══ Backplate (assets/shape_extras.js) ════════════════════════════

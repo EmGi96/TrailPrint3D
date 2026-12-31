@@ -204,7 +204,7 @@ body { font-variant-numeric: tabular-nums; }
 .element-mode-btn:disabled, .trail-option.disabled .trail-option-btn, .settings-section.section-locked { opacity: .65; }
 .element-mode-btn.premium-locked:hover { opacity: .65; }
 :is(#undoBtn, .small-btn, .prefetch-bar-btn, .ch-icon, .ch-add, .palette-icon-btn, .tp3d-library-pager button):disabled { opacity: .6; }
-.tool.unavailable .tool-head { opacity: .65; }
+.tool.unavailable .tool-head > :not(.tool-note) { opacity: .65; }
 
 /* Small headings in normal letters */
 :is(.icon-picker-group, .bp-view-label, .palette-group-head, .palette-mine-head, .size-cell > span:first-child, .tool-body *, .tool-panel *, #palettePanel *) { text-transform: none; letter-spacing: 0; }
