@@ -51,6 +51,8 @@ BLENDER_LOCALE_MAP = {
 HAS_LETTER_RE = re.compile(r'[A-Za-z]')
 URL_RE = re.compile(r'^(?:https?://|mailto:|data:|/|#|\./|\.\./)')
 HEX_COLOR_RE = re.compile(r'^#[0-9a-fA-F]{3,8}$')
+SVG_PATH_RE = re.compile(r'^[Mm]\s*-?[\d.][MmLlHhVvCcSsQqTtAaZz\d\s.,\-]*$')
+GLSL_RE = re.compile(r'^(?:uniform|varying|precision|attribute)\s+\w+\s+\w+')
 CSS_OR_IDENT_RE = re.compile(r'^[a-z0-9_.:/\-]+$')
 CAMEL_IDENT_RE = re.compile(r'^[a-z]+[A-Z][A-Za-z0-9_]*$')
 UPPER_CONST_RE = re.compile(r'^[A-Z][A-Z0-9_]{2,}$')
@@ -122,6 +124,8 @@ def is_translatable_plain(s: str) -> bool:
     if s in PURE_NO_TRANSLATE:
         return False
     if URL_RE.match(s) or HEX_COLOR_RE.match(s):
+        return False
+    if SVG_PATH_RE.match(s) or GLSL_RE.match(s):
         return False
     if ONLY_UNITS_RE.match(s):
         return False

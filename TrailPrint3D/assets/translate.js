@@ -670,12 +670,7 @@
     }
 
     function mount(control) {
-        var tools = document.querySelector('.tp3d-header-tools');
-        if (tools) {
-            tools.prepend(control);
-            return;
-        }
-        var host = document.querySelector('#sidebar .sidebar-title-row, .sidebar-heading');
+        var host = document.querySelector('#sidebar .sidebar-title-row, #sidebar .sidebar-heading');
         if (host) {
             host.classList.add('tp3d-translate-host');
             host.appendChild(control);
@@ -714,16 +709,23 @@
                 ? manifest.savedLang
                 : storageGet();
 
+            // The bundled languages don't wait for the browser's translator: its
+            // availability() can stay unanswered, which would leave the page
+            // without the menu.
+            if (jsonLangs.length) {
+                mount(buildControl());
+                if (saved && jsonLangMap[saved]) {
+                    apply(saved).catch(function (e) { console.warn('[TP3D i18n] restore failed:', e); });
+                }
+            }
             return probeBrowserLangs().then(function (okBrowser) {
                 browserLangs = okBrowser;
-                if (!jsonLangs.length && !browserLangs.length) return;
-                mount(buildControl());
+                if (!browserLangs.length) return;
+                if (jsonLangs.length) refreshControl();
+                else mount(buildControl());
 
-                if (!saved) return;
-                if (jsonLangMap[saved]) {
-                    apply(saved).catch(function (e) { console.warn('[TP3D i18n] restore failed:', e); });
-                    return;
-                }
+                // Unless a language was picked meanwhile.
+                if (!saved || jsonLangMap[saved] || currentLang) return;
                 var hit = browserLangs.filter(function (r) { return r.code === saved && r.avail === 'available'; })[0];
                 if (hit) apply(hit.code).catch(function (e) { console.warn('[TP3D translate] restore failed:', e); });
             });
