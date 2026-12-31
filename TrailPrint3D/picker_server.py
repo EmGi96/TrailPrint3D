@@ -1236,6 +1236,85 @@ _active_url: str | None = None
 _embedded_progress_port: int | None = None
 _STATE_PATH = pathlib.Path(tempfile.gettempdir()) / 'trailprint_picker_state.json'
 
+
+_picker_proc: sp.Popen | None = None
+_picker_page_id: str | None = None
+_close_listener: HTTPServer | None = None
+_picker_lock = threading.Lock()
+
+
+def _picker_page_meta() -> str:
+    """Give each macOS document its own close token, including on reload."""
+    global _picker_page_id
+    if sys.platform != 'darwin':
+        return ''
+    with _picker_lock:
+        _picker_page_id = uuid.uuid4().hex
+        if _close_listener is None:
+            return ''
+        port = _close_listener.server_address[1]
+        return f'<meta name="tp3d-picker-page" content="{_picker_page_id}" data-port="{port}">'
+
+
+class _CloseHandler(BaseHTTPRequestHandler):
+    """Takes a page's "I'm closing" note (picker_ui.js pagehide)."""
+
+    def do_POST(self):
+        if self.headers.get('Content-Length') == '32':
+            _schedule_browser_close(self.rfile.read(32).decode('ascii', errors='replace'))
+        self.send_response(204)
+        self.end_headers()
+
+    def log_message(self, *args):
+        pass
+
+
+def _start_close_listener() -> None:
+    """Listen for closing pages for as long as the browser runs. Not on the
+    page's own server: that one stops at Generate, while the window stays
+    open to show the progress."""
+    global _close_listener
+    listener = ThreadingHTTPServer(('127.0.0.1', 0), _CloseHandler)
+    threading.Thread(target=listener.serve_forever, daemon=True).start()
+    with _picker_lock:
+        _close_listener = listener
+
+
+def _stop_close_listener(listener) -> None:
+    listener.shutdown()
+    listener.server_close()
+
+
+def close_picker_browser(page_id: str | None = None) -> None:
+    """Terminate only the isolated app launched by this Blender instance."""
+    global _picker_proc, _picker_page_id, _close_listener
+    with _picker_lock:
+        if page_id is not None and page_id != _picker_page_id:
+            return
+        proc, _picker_proc = _picker_proc, None
+        listener, _close_listener = _close_listener, None
+        _picker_page_id = None
+    if listener is not None:
+        # shutdown() waits for the loop to end; don't hold up Blender for it.
+        threading.Thread(target=_stop_close_listener, args=(listener,), daemon=True).start()
+    if proc is not None and proc.poll() is None:
+        try:
+            proc.terminate()
+        except OSError as exc:
+            print(f"[TP3D picker] Could not close the browser: {exc}")
+
+
+def _schedule_browser_close(page_id: str) -> None:
+    # On reload pagehide may arrive before OR after the replacement GET.
+    # A new document invalidates the old token either way.
+    with _picker_lock:
+        if not page_id or page_id != _picker_page_id:
+            return
+    timer = threading.Timer(1.0, close_picker_browser, args=(page_id,))
+    timer.daemon = True
+    timer.start()
+
+
 # Per-generator generation history (assets/history_panel.js's right-hand
 # drawer) -- one JSON file per picker page, keyed by html_path.stem the same
 # way _STATE_PATH is keyed for the multi-page-aware state_path below (see
@@ -1718,6 +1797,28 @@ def _free_port() -> int:
         except OSError:
             s.bind(('', 0))
             return s.getsockname()[1]
+
+
+_PICKER_PROFILE_PREFIX = 'trailprint_picker_profile_'
+_STALE_PROFILE_SECONDS = 24 * 60 * 60
+
+
+def _sweep_stale_profiles() -> None:
+    """Delete browser profiles whose own cleanup never finished (Blender was
+    closed first, or the window outlived the cleanup's retries). Only those
+    untouched for a day: a newer one may belong to a picker that is still
+    open, in this Blender or another one."""
+    limit = time.time() - _STALE_PROFILE_SECONDS
+    for profile in pathlib.Path(tempfile.gettempdir()).glob(f'{_PICKER_PROFILE_PREFIX}*'):
+        try:
+            # A running browser keeps rewriting files at the profile's top
+            # level and in Default, which the folder's own date doesn't show.
+            newest = max(p.stat().st_mtime for p in
+                         (profile, *profile.iterdir(), *profile.glob('Default/*')))
+        except OSError:  # locked, or being removed by its own cleanup
+            continue
+        if newest < limit:
+            shutil.rmtree(profile, ignore_errors=True)
 
 
 # Opera (and Opera GX, same exe name) is Chromium-based but ignores --app and
@@ -2285,6 +2386,7 @@ class _Handler(BaseHTTPRequestHandler):
             return
         body = (
             self.html_path.read_text(encoding='utf-8')
+            .replace('<head>', '<head>' + _picker_page_meta(), 1)
             # Addon version in the browser tab/window title of every generator
             # page. Done first, before any token is filled in, so only the
             # page's own <head> <title> is touched, never an injected one.
@@ -3144,7 +3246,7 @@ def start_picker(result_path: str, existing_maps: list | None = None, existing_t
     """
     global _active_server, _pending_toggles, _pending_settings, _pending_advanced_settings, _pending_prefetch
     global _pending_model_previews, _pending_3mf_install, _pending_color_styles, _pending_slicer_profiles
-    global _pending_post_process
+    global _pending_post_process, _picker_page_id, _picker_proc
     if _active_server is not None:
         try:
             _active_server.shutdown()
@@ -3253,6 +3355,14 @@ def start_picker(result_path: str, existing_maps: list | None = None, existing_t
     url = f'http://127.0.0.1:{port}/'
     global _active_url
     _active_url = url
+    if sys.platform == 'darwin':
+        if open_browser:
+            close_picker_browser()
+            _start_close_listener()
+        else:
+            # Invalidate a pending close while switching generators.
+            with _picker_lock:
+                _picker_page_id = None
     if not open_browser:
         # The open window navigates here, and Chromium swaps in a taskbar
         # icon made from the new page's favicon -- put the crisp one back.
@@ -3266,12 +3376,10 @@ def start_picker(result_path: str, existing_maps: list | None = None, existing_t
         # Popen just forwards the URL to that existing process via IPC, and
         # window-size/window-position (along with most other switches) are
         # silently dropped since they only apply to a process's initial launch.
-        # Sweep leftover profile dirs from prior launches whose cleanup thread
-        # never got to run (e.g. Blender was closed before the browser was).
-        for stale in pathlib.Path(tempfile.gettempdir()).glob('trailprint_picker_profile_*'):
-            shutil.rmtree(stale, ignore_errors=True)
-
-        profile_dir = pathlib.Path(tempfile.gettempdir()) / f'trailprint_picker_profile_{port}'
+        # Windows may still lock the previous profile when the port is reused.
+        # Recent profiles are left to their own cleanup threads.
+        _sweep_stale_profiles()
+        profile_dir = pathlib.Path(tempfile.mkdtemp(prefix=f'{_PICKER_PROFILE_PREFIX}{port}_'))
         # --disable-features=Translate doesn't reliably suppress Edge's own
         # "translate this page?" prompt, so seed the fresh profile's own
         # Preferences file: disabling the translate feature outright, and
@@ -3310,6 +3418,10 @@ def start_picker(result_path: str, existing_maps: list | None = None, existing_t
             stdout=sp.DEVNULL, stderr=sp.DEVNULL,
         )
 
+        if sys.platform == 'darwin':
+            with _picker_lock:
+                _picker_proc = proc
+
         def _cleanup_profile():
             import time
             proc.wait()
@@ -3318,8 +3430,7 @@ def start_picker(result_path: str, existing_maps: list | None = None, existing_t
             # immediately, well before the actual window (and its lock on
             # profile_dir) is gone. Retry for a while so the directory still
             # gets removed promptly in the common case; if the window stays
-            # open longer than that, the stale-dir sweep on the next launch
-            # will catch it instead.
+            # open longer than that, _sweep_stale_profiles gets it later.
             for _ in range(30):
                 shutil.rmtree(profile_dir, ignore_errors=True)
                 if not profile_dir.exists():
