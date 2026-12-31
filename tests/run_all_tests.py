@@ -79,6 +79,7 @@ _TEST_FILES = [
     "test_accessory_materials.py",
     "test_backplate_ribbon_slots.py",
     "test_backplate_side_shift.py",
+    "test_building_roofs.py",
     "test_color_by_height.py",
     "test_date_line.py",
     "test_element_colors.py",
