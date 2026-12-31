@@ -691,6 +691,12 @@ function tp3dApplyHistorySettings(entry) {
         .then(function(entry) { if (entry && entry.id) tp3dApplyHistorySettings(entry); })
         .catch(function() {});
 
+    // A page state from an opened map file can bring a GeoJSON boundary or an
+    // SVG shape along, which the page's own state never keeps (map_file.js).
+    if (typeof TP3D_IS_MAP_GENERATOR !== 'undefined' && typeof tp3dApplyStateSnapshot === 'function') {
+        tp3dApplyStateSnapshot = window.tp3dWithMapFileShape(tp3dApplyStateSnapshot);
+    }
+
     // Never blocks the actual Send-to-Blender request chained after it (see
     // each page's onclick) -- resolves to null on any failure instead of
     // rejecting, same as the old fire-and-forget behavior, just with a
