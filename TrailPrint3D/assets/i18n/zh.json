@@ -1440,6 +1440,7 @@
     "This can take a moment. The elements appear on the map once they are loaded.": "这可能需要一点时间，加载完成后元素会显示在地图上。",
     "This file has no track or route in it. Export it again as a GPX track.": "此文件中没有轨迹或路线。请重新导出为 GPX 轨迹。",
     "This is your map in 3D. Every change the tools make shows up here.": "这是你的 3D 地图视图，所有工具操作的效果都会实时显示在此处。",
+    "This map can't be marked. Generate it again to add a bottom mark.": "此地图无法添加标记。请重新生成地图后再添加底部标记。",
     "This map can't take a backplate.": "此地图无法添加底板。",
     "This map has a backplate: Apply replaces it with these settings.": "此地图已有底板：点击“应用”将按当前设置替换它。",
     "This map has no elevation scale — use mm.": "此地图没有高程比例——请使用 mm 为单位。",

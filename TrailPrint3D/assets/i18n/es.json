@@ -1440,6 +1440,7 @@
     "This can take a moment. The elements appear on the map once they are loaded.": "Esto puede tardar un momento. Los elementos aparecerán en el mapa en cuanto se carguen.",
     "This file has no track or route in it. Export it again as a GPX track.": "Este archivo no contiene ningún track ni ruta. Vuelve a exportarlo como track GPX.",
     "This is your map in 3D. Every change the tools make shows up here.": "Este es tu mapa en 3D. Cada cambio que hagan las herramientas aparece aquí.",
+    "This map can't be marked. Generate it again to add a bottom mark.": "Este mapa no se puede marcar. Genéralo de nuevo para añadir una marca inferior.",
     "This map can't take a backplate.": "Este mapa no admite una base.",
     "This map has a backplate: Apply replaces it with these settings.": "Este mapa tiene una base: Aplicar la reemplaza con estos ajustes.",
     "This map has no elevation scale — use mm.": "Este mapa no tiene escala de elevación; usa mm.",
