@@ -2951,14 +2951,15 @@ class PostProcessSession:
         return "FINISHED" in result
 
     def _apply_dovetails(self, context, maps, companions, params, messages):
-        from .operators import CONNECTOR_MIN_OBJ_SIZE, add_map_connectors, dovetail_cutout
+        from .operators import add_map_connectors, dovetail_cutout, dovetail_obj_size
+        from .utils.accessories.medal_holder import dovetail_size
 
         sides_by_map = params.get("sides") or {}
         cut = 0
-        # (map, number of connectors) for every map that got its cut: one
-        # connector per cut edge, so the map can be joined to another one.
+        # (map, number of connectors, their dovetail size) for every map that
+        # got its cut: one connector per cut edge, so the map can be joined
+        # to another one.
         connector_owners = []
-        too_small = False
         for obj in maps:
             base = base_object(obj, companions)
             if base.get("Dovetail") or (base.get("Shape") or obj.get("Shape")) not in DOVETAIL_SHAPES:
@@ -2966,40 +2967,32 @@ class PostProcessSession:
             sides = {int(i) for i in sides_by_map.get(obj.name, [])}
             if not sides:
                 continue
-            obj_size = base.get("objSize")
-            if obj_size is None:
-                obj_size = max(base.dimensions.x, base.dimensions.y)
+            obj_size = dovetail_obj_size(base)
             _select_only(context, [base])
-            if dovetail_cutout(base, sides=sides):
+            if dovetail_cutout(base, sides=sides, obj_size=obj_size):
                 cut += 1
-                if obj_size > CONNECTOR_MIN_OBJ_SIZE:
-                    connector_owners.append((obj, len(sides)))
-                else:
-                    too_small = True
+                connector_owners.append((obj, len(sides), dovetail_size(obj_size)))
             else:
                 messages.append({"level": "WARNING", "text": _rpt(
                     "{name}: the dovetail cut failed.").format(name=base.name)})
         if not cut:
             messages.append({"level": "WARNING", "text": _rpt("No dovetail cutouts were added")})
             return False
-        if too_small:
-            messages.append({"level": "WARNING", "text": _rpt(
-                "Dovetail connectors only fit maps larger than 75 mm; smaller maps got none.")})
         self._add_dovetail_connectors(context, maps, companions, connector_owners, add_map_connectors)
         return True
 
     @staticmethod
     def _add_dovetail_connectors(context, maps, companions, owners, add_map_connectors):
-        """Lay the connectors for *owners* ((map, count) pairs) out in one
+        """Lay the connectors for *owners* ((map, count, dovetail size)) out in one
         block beside the page's maps and their parts, for pieces placed edge
         to edge (0 mm apart). Each is tied to its map by PARENT (and the
         map's MultitileIndex, if any), so it stays on the page with it."""
-        total = sum(count for _obj, count in owners)
-        if not total:
+        sizes = [size for _obj, count, size in owners for _i in range(count)]
+        if not sizes:
             return
         beside = [o for o in (*maps, *companions) if o.type == "MESH"]
-        connectors = iter(add_map_connectors(beside, total, 0))
-        for obj, count in owners:
+        connectors = iter(add_map_connectors(beside, len(sizes), 0, sizes=sizes))
+        for obj, count, _size in owners:
             for _i in range(count):
                 connector = next(connectors, None)
                 if connector is None:
