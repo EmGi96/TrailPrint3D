@@ -239,6 +239,7 @@ def plan_landcover_prefetch(tp3d, payload):
             "boxes": boxes,
             "kinds": active_landcover_kinds(tp3d),
             "min_feature_area": float(tp3d.el_wcMinFeatureArea),
+            "min_island_area": float(tp3d.el_oMinIslandArea),
             "disable_cache": bool(tp3d.disableCache),
         },
         "skipped": {},
@@ -460,6 +461,7 @@ def landcover_features(lc_plan, progress_callback):
     or (None, False) if no box could be fetched at all.
     """
     from ..satellite import (
+        SatelliteFetchError,
         get_cached_landcover_image,
         landcover_preview_areas,
         min_feature_area_to_px,
@@ -478,12 +480,16 @@ def landcover_features(lc_plan, progress_callback):
             progress_callback(f"Fetching land cover{label}… {round(frac * 100)}%")
 
         report(0.0)
-        tiled = get_cached_landcover_image(
-            min_lat, max_lat, min_lon, max_lon,
-            disable_cache=lc_plan["disable_cache"],
-            progress_cb=report,
-            cache_only=lc_plan.get("cache_only", False),
-        )
+        try:
+            tiled = get_cached_landcover_image(
+                min_lat, max_lat, min_lon, max_lon,
+                disable_cache=lc_plan["disable_cache"],
+                progress_cb=report,
+                cache_only=lc_plan.get("cache_only", False),
+            )
+        except (SatelliteFetchError, OSError) as e:
+            print(f"WorldCover preview: {e}")
+            continue
         progress_callback(f"Building preview{label}…")
         pixels = stitch_landcover_pixels(tiled)
         if pixels is None:
@@ -493,8 +499,12 @@ def landcover_features(lc_plan, progress_callback):
         min_area_px = min_feature_area_to_px(
             lc_plan["min_feature_area"], *box["map_units"], img_w, img_h
         )
+        min_island_px = min_feature_area_to_px(
+            lc_plan.get("min_island_area", 0.0), *box["map_units"], img_w, img_h
+        )
         areas = landcover_preview_areas(
-            pixels, min_lat, max_lat, min_lon, max_lon, lc_plan["kinds"], min_area_px
+            pixels, min_lat, max_lat, min_lon, max_lon, lc_plan["kinds"], min_area_px,
+            min_island_px,
         )
         tolerance = max(max_lat - min_lat, max_lon - min_lon) / 4000.0
         for area_id, kind, polygon in areas:

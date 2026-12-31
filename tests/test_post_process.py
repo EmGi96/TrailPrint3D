@@ -2947,6 +2947,57 @@ def test_trees_placed_by_hand():
     assert any(x > 15.0 for x in xs) and max(xs) < 25.0, max(xs)
 
 
+def _hand_trees(m, points):
+    """(placed, rejected) world points of trees placed by hand on *m*."""
+    session = _session([m])
+    preview = session.handle(bpy.context, {"kind": "preview", "action": "trees", "params": {
+        "size": 4, "spacing": 8, "shape": "pine", "add": {m.name: points}}})["preview"]
+    entry, stride = preview["trees"][0], preview["stride"]
+    flat = entry["trees"]
+    trees = [flat[i:i + stride] for i in range(0, len(flat), stride)]
+    session.dispose()
+    return trees, entry.get("rejected") or []
+
+
+def test_trees_keep_off_painted_roads_and_trails():
+    m = _tree_map("LineTrees")
+    mesh = m.data
+    mesh.materials.append(_material("ROADS", (0.1, 0.1, 0.1)))
+    mesh.materials.append(_material("TRAIL", (1.0, 0.0, 0.0)))
+    for poly in mesh.polygons:
+        if poly.normal.z > 0.5 and poly.center.x > 0:
+            poly.material_index = 2 if poly.center.y > 0 else 3
+    xs = [mesh.vertices[v].co.x for p in mesh.polygons if p.material_index in (2, 3) for v in p.vertices]
+    left = min(xs)
+    trees, rejected = _hand_trees(m, [[left + 15.0, 15.0], [left + 15.0, -15.0], [-20.0, 10.0]])
+    assert len(rejected) == 2, rejected
+    assert sum(t[9] == post_process.TREE_HAND for t in trees) == 1
+    assert all(t[0] < left for t in trees)
+
+
+def test_trees_keep_off_lines_painted_in_a_texture():
+    from TrailPrint3D.utils.color_styles import COLOR_ROLES_PROP
+
+    m = _terrain_map("TexLineTrees")
+    m["Horizontal Scale"], m["latitude"] = 1000.0, 0.0
+    mesh = m.data
+    uv = mesh.uv_layers.new(name="UVMap")
+    for loop in mesh.loops:
+        co = mesh.vertices[loop.vertex_index].co
+        uv.data[loop.index].uv = ((co.x + 50) / 100, (co.y + 50) / 100)
+    image = bpy.data.images.new(f"{mesh.name}_MMU_Paint", width=4, height=1)
+    colors = {"BASE": (200, 200, 200), "ROADS": (20, 20, 20), "TRAIL": (250, 0, 0), "FOREST": (30, 90, 30)}
+    image.pixels.foreach_set([v for r in ("BASE", "ROADS", "TRAIL", "BASE")
+                              for v in (*(c / 255 for c in colors[r]), 1.0)])
+    mesh["3mf_is_paint_texture"] = True
+    mesh[COLOR_ROLES_PROP] = json.dumps({r: "#%02x%02x%02x" % c for r, c in colors.items()})
+    # No forest pixels at all: only trees placed by hand. The columns are
+    # 25 mm wide each: base, road, trail, base.
+    trees, rejected = _hand_trees(m, [[-37.0, 5.0], [-12.0, 5.0], [12.0, 5.0], [37.0, 5.0]])
+    assert sorted(round(t[0]) for t in trees) == [-37, 37], trees
+    assert sorted(round(p[0]) for p in rejected) == [-12, 12], rejected
+
+
 def _geo_tree_map(name="TreeMap", offset=(0.0, 0.0)):
     """_tree_map with a geo position: its center at 0 N, 10 E."""
     m = _tree_map(name)

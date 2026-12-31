@@ -113,6 +113,7 @@ _SNAPSHOT_SECTIONS = (
             "el_xSportsActive",
             "el_xCityWallActive",
             "el_xLineWidth",
+            "el_xWallMultiplier",
             "el_xLineHeight",
             "el_xArea",
             "col_lcForestActive",

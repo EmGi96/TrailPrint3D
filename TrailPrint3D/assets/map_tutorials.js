@@ -740,6 +740,56 @@ function tp3dResetPrefetch() {
     prefetchPersist();
 }
 
+// "Prefetch and edit Elements" switches every element off and has you turn on
+// a few, with only some of their boxes ticked. All of it goes back to what it
+// was when the tutorial ends (finished or left early) or the page closes, else
+// later maps have no sea, no forest or only some of the roads.
+var tp3dElementsBefore = null; // null: this tutorial isn't running
+
+function tp3dElementBoxes() {
+    return Object.keys(TP3D_COMPOSITE_FLAGS).reduce(function(all, key) {
+        return all.concat(TP3D_COMPOSITE_FLAGS[key].subflags);
+    }, []);
+}
+
+function tp3dPutElementsBack() {
+    var before = tp3dElementsBefore;
+    if (!before) return;
+    function boxesBack() {
+        Object.keys(before.boxes).forEach(function(flag) {
+            if (!!ADVANCED_SETTINGS_STATE[flag] === before.boxes[flag]) return;
+            ADVANCED_SETTINGS_STATE[flag] = before.boxes[flag];
+            tp3dSendAdvancedUpdate(flag, before.boxes[flag]);
+        });
+    }
+    // Before the switches, which remember the ticked boxes, and after them:
+    // they tick some where none are.
+    boxesBack();
+    Object.keys(before.on).forEach(function(key) {
+        if (!!TP3D_ELEMENT_STATE[key] !== before.on[key]) tp3dToggleElement(key);
+    });
+    boxesBack();
+    // The boxes shown while an element is off.
+    ADVANCED_SETTINGS_STATE._compositeRemembered = JSON.parse(before.remembered);
+    Object.keys(TP3D_COMPOSITE_FLAGS).forEach(tp3dRepaintCompositeCheckboxes);
+}
+
+function tp3dStartPrefetchTutorial() {
+    tp3dTutorial.stop(); // one that is still open puts its own changes back first
+    if (typeof TP3D_ELEMENT_STATE === 'undefined') return;
+    var before = { on: {}, boxes: {}, remembered: JSON.stringify(ADVANCED_SETTINGS_STATE._compositeRemembered || {}) };
+    Object.keys(TP3D_ELEMENT_STATE).forEach(function(key) { before.on[key] = !!TP3D_ELEMENT_STATE[key]; });
+    tp3dElementBoxes().forEach(function(flag) { before.boxes[flag] = !!ADVANCED_SETTINGS_STATE[flag]; });
+    tp3dElementsBefore = before;
+    window.addEventListener('pagehide', tp3dPutElementsBack);
+}
+
+function tp3dEndPrefetchTutorial() {
+    tp3dPutElementsBack();
+    tp3dElementsBefore = null;
+    window.removeEventListener('pagehide', tp3dPutElementsBack);
+}
+
 function tp3dHasPrefetch() {
     return typeof prefetchFeatures !== 'undefined' && Object.keys(prefetchFeatures).length > 0;
 }
@@ -1889,8 +1939,10 @@ var TP3D_MAP_TUTORIAL_MENU = {
                 if (m) m.classList.remove('open');
                 tp3dResetMapGenerator();
                 tp3dResetPrefetch();
+                tp3dStartPrefetchTutorial();
                 tp3dAllElementsOff(true);
             },
+            onEnd: tp3dEndPrefetchTutorial,
             steps: tp3dMapTutorialPrefetch
         },
         {

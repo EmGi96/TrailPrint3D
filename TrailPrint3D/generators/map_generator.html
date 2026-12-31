@@ -773,7 +773,7 @@
                         .then(function(r) { return r.json(); })
                         .then(function(res) {
                             gpxPaths.push(res.path);
-                            gpxNames.push(file.name);
+                            gpxNames.push(tp3dTrailName(file.name, res.path, gpxNames, gpxPaths));
                             updateGpxList();
                             updateSendState();
                             updateStatus();
@@ -840,7 +840,7 @@
             var reader = new FileReader();
             reader.onload = function(event) {
                 try {
-                    var parsed = JSON.parse(event.target.result);
+                    var parsed = tp3dUnbrokenGeojson(JSON.parse(event.target.result));
                     if (!extractGeojsonRings(parsed).length) {
                         tp3dAlert(file.name + ' has no closed polygon boundary -- GeoJSON import needs a Polygon/MultiPolygon shape, not a line or point.', 'Import Error');
                         return;

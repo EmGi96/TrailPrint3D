@@ -255,15 +255,14 @@ def _build_flying(follow, igc=False):
     return map_obj, result
 
 
-def test_unsnapped_trail_rises_to_its_own_elevation():
+def test_unsnapped_trail_stands_on_its_own_elevation():
     map_obj, (strip, _r) = _build_flying(True)
     for y in (-2.0, 0.0, 3.0):
         top = _ray_down(strip, 3.0, y)
         ground = max(_ray_down(map_obj, 3.0 + dx, y) for dx in (-0.45, 0.0, 0.45))
         # Smoothing along the trail rounds the plateau a little.
-        assert abs(top - (_terrain_z(3.0, y) + 5.0)) < 0.5, (y, top, ground)
-    # Where the trail's own elevation is below the terrain, Trail Height is
-    # still the minimum.
+        assert abs(top - (_terrain_z(3.0, y) + 5.0 + 0.6)) < 0.5, (y, top, ground)
+    # Where the trail's own elevation is below the terrain, it stands on that.
     for y in (-15.0, 14.0):
         top = _ray_down(strip, 3.0, y)
         ground = max(_ray_down(map_obj, 3.0 + dx, y) for dx in (-0.45, 0.0, 0.45))
@@ -282,7 +281,7 @@ def test_snapped_trail_ignores_its_own_elevation():
 def test_igc_trail_follows_own_elevation_even_when_snapping():
     map_obj, (strip, _r) = _build_flying(False, igc=True)
     top = _ray_down(strip, 3.0, 0.0)
-    assert abs(top - (_terrain_z(3.0, 0.0) + 5.0)) < 0.5, top
+    assert abs(top - (_terrain_z(3.0, 0.0) + 5.0 + 0.6)) < 0.5, top
 
 
 def test_igc_trail_is_never_snapped():

@@ -145,6 +145,7 @@ def writeMetadata(obj, type="MAP"):
         obj["el_xSportsActive"] = bpy.context.scene.tp3d.el_xSportsActive
         obj["el_xCityWallActive"] = bpy.context.scene.tp3d.el_xCityWallActive
         obj["el_xLineWidth"] = bpy.context.scene.tp3d.el_xLineWidth
+        obj["el_xWallMultiplier"] = bpy.context.scene.tp3d.el_xWallMultiplier
         obj["el_xLineHeight"] = bpy.context.scene.tp3d.el_xLineHeight
         obj["el_xArea"] = bpy.context.scene.tp3d.el_xArea
         obj["el_xCustomActive"] = bpy.context.scene.tp3d.el_xCustomActive

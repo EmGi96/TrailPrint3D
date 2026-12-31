@@ -367,7 +367,11 @@ def _rg_start_satellite_prefetch(gen: GenerationContext):
 
     from ...progress import ProgressOverlay
     from ..osm import bbox_snap
-    from ..satellite import get_cached_landcover_image, get_cached_photo_image
+    from ..satellite import (
+        SatelliteFetchError,
+        get_cached_landcover_image,
+        get_cached_photo_image,
+    )
 
     # The crop cache is keyed on the exact bbox (and the chunk grid derives
     # from it), so snap to a picker-prefetched one like the Overpass cache
@@ -393,23 +397,26 @@ def _rg_start_satellite_prefetch(gen: GenerationContext):
     result: dict = {}
 
     def _run():
-        landcover = get_cached_landcover_image(
-            min_lat,
-            max_lat,
-            min_lon,
-            max_lon,
-            disable_cache=disable_cache,
-            progress_cb=lambda frac: overlay.set_fetch_progress("landcover", frac),
-        )
-        photo = (
-            get_cached_photo_image(
-                min_lat, max_lat, min_lon, max_lon, disable_cache=disable_cache
+        try:
+            result["landcover"] = get_cached_landcover_image(
+                min_lat,
+                max_lat,
+                min_lon,
+                max_lon,
+                disable_cache=disable_cache,
+                progress_cb=lambda frac: overlay.set_fetch_progress("landcover", frac),
             )
-            if debug
-            else None
-        )
-        result["landcover"] = landcover
-        result["photo"] = photo
+        except (SatelliteFetchError, OSError) as e:
+            print(f"WorldCover fetch failed: {e}")
+            result["error"] = str(e)
+            return
+        if debug and result["landcover"] is not None:
+            try:
+                result["photo"] = get_cached_photo_image(
+                    min_lat, max_lat, min_lon, max_lon, disable_cache=disable_cache
+                )
+            except (SatelliteFetchError, OSError) as e:
+                print(f"Satellite debug photo fetch failed: {e}")
 
     t = threading.Thread(target=_run, daemon=True, name="satellite-prefetch")
     t.start()
@@ -433,8 +440,12 @@ def _rg_create_satellite_plane(gen: GenerationContext):
         remove_stale_satellite_debug()
         return
 
-    from ...progress import ProgressOverlay
-    from ..satellite import create_satellite_plane, remove_stale_satellite_debug
+    from ...progress import ProgressOverlay, WarningsOverlay
+    from ..satellite import (
+        create_satellite_plane,
+        failed_chunks,
+        remove_stale_satellite_debug,
+    )
 
     gen.fetch.satelliteThread.join()
     result = gen.fetch.satelliteResult or {}
@@ -445,7 +456,23 @@ def _rg_create_satellite_plane(gen: GenerationContext):
         # An earlier run's image would otherwise be vectorized/sampled as if
         # it covered this area.
         remove_stale_satellite_debug()
+        if result.get("error"):
+            WarningsOverlay.add_warning(
+                _rpt("WorldCover could not be downloaded: {error}").format(
+                    error=result["error"]
+                ),
+                "error",
+            )
         return
+
+    missing = failed_chunks(landcover)
+    if missing:
+        WarningsOverlay.add_warning(
+            _rpt(
+                "WorldCover: {missing} of {total} part(s) could not be downloaded and stay in the base color. Generate again to retry."
+            ).format(missing=missing, total=len(landcover.tiles)),
+            "warn",
+        )
 
     min_lat, max_lat = gen.runtime.tbMinLat, gen.runtime.tbMaxLat
     min_lon, max_lon = gen.runtime.tbMinLon, gen.runtime.tbMaxLon
@@ -766,7 +793,7 @@ def _rg_build_trail_curves(gen: GenerationContext):
         raise GenerationError(_rpt("Failed to split curveObj"))
 
     # Tag IGC trails so they keep their own elevation (never snapped).
-    from ..io_gpx import mark_trail_source  # deferred to avoid circular import at load time
+    from ..io_gpx import TRAIL_INDEX_KEY, mark_trail_source  # deferred to avoid circular import at load time
 
     if by_file:
         for crv, src in zip(curveObjs, gen.runtime.pathSourcesByFile or []):
@@ -774,6 +801,10 @@ def _rg_build_trail_curves(gen: GenerationContext):
     elif "gpx_file" in flags:
         for crv in curveObjs:
             mark_trail_source(crv, bpy.context.scene.tp3d.file_path)
+
+    # One color per file, whatever becomes of the other trails later.
+    for i, crv in enumerate(curveObjs):
+        crv[TRAIL_INDEX_KEY] = i if by_file else 0
 
     gen.runtime.curveObjs = curveObjs
     print(f"Curve objects created: {len(curveObjs) or 'unknown'}")

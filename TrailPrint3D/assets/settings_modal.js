@@ -117,7 +117,7 @@ var SETTINGS_MODAL_TRAIL_FIELDS = [
         { key: 'trailHeight', source: 'SETTINGS_STATE', endpoint: 'update_setting',
           label: 'Trail Height', type: 'number', step: 0.05, min: 0.05, max: 10, decimals: 2,
           title: 'How far the extruded trail rises above the highest terrain point across its width (mm). '
-              + 'With Snap Trail to Terrain off, this is the minimum: where the trail\'s own elevation is higher, it rises to that',
+              + 'With Snap Trail to Terrain off, it is added to the elevation in the GPX file instead; where that is below the terrain, the trail stays this far above the terrain',
           preview: 'https://trailprint3d.com/images/howto/TrailHeight.webp',
           previewCaption: 'How far the extruded trail rises above the terrain (mm).',
           enabledWhen: function() {
@@ -557,6 +557,12 @@ var WORLDCOVER_MIN_AREA_FIELD = {
     preview: 'https://trailprint3d.com/images/howto/ESA_MinFeatureSize.webp'
 };
 
+var WORLDCOVER_MIN_ISLAND_FIELD = {
+    key: 'elOMinIslandArea', source: 'ADVANCED_SETTINGS_STATE', endpoint: 'update_advanced_setting',
+    label: 'Min Island Area (in mm²)', type: 'number', step: 0.5, min: 0,
+    title: 'Islands smaller than this on the print get the color of the sea'
+};
+
 var COMPOSITE_ELEMENT_ORDER = ['water', 'roads'];
 var COMPOSITE_ELEMENTS = {
     water: {
@@ -590,8 +596,8 @@ var COMPOSITE_ELEMENTS = {
             { key: 'elSRailwayActive', label: 'Railways' }
         ],
         numberFields: [
-            { key: 'elSMultiplier', label: 'Width Multiplier', step: 0.1, min: 0 },
-            { key: 'elSHeight', label: 'Height', step: 0.05, min: 0,
+            { key: 'elSMultiplier', label: 'Width Multiplier', step: 0.1, min: 0.2 },
+            { key: 'elSHeight', label: 'Height', step: 0.05, min: 0.2,
               preview: 'https://trailprint3d.com/images/howto/RoadHeight.webp',
               previewCaption: 'How high the roads stick out of the map.' },
             { key: 'elSCutTolerance', label: 'Cut Tolerance', step: 0.05, min: 0, singleExtruderOnly: true,
@@ -621,7 +627,9 @@ var COMPOSITE_ELEMENTS = {
         ],
         numberFields: [
             { key: 'elXLineWidth', label: 'Line Width (mm)', step: 0.1, min: 0.1, max: 10,
-              title: 'Printed width of ski slopes, ski lifts, cross-country trails and city walls. Runways use their real width, but never less than this' },
+              title: 'Printed width of ski slopes, ski lifts and cross-country trails. Runways use their real width, but never less than this' },
+            { key: 'elXWallMultiplier', label: 'Wall Width Multiplier', step: 0.5, min: 0.1,
+              title: 'Width of city walls: 1 is their real width, 2 is twice as wide. Real walls are thin, so on maps of large areas they need a higher value to be printable' },
             { key: 'elXLineHeight', label: 'Line Height (mm)', step: 0.05, min: 0,
               title: 'Height of ski slopes, ski lifts, cross-country trails, runways, city walls and custom lines above the terrain, independent of the road height' },
             { key: 'elXArea', label: 'Area Threshold', step: 0.5, min: 0, preview: ELEMENT_THRESHOLD_PREVIEW, previewCaption: ELEMENT_THRESHOLD_CAPTION }
@@ -1139,13 +1147,13 @@ function tp3dBuildWaterFlattenFields() {
     });
     var insertInput = insert.querySelector('input');
     // Mirrors panels.py's INFO label: generation caps Insert to Extra Map
-    // Height - TP3D_WATER_INSERT_MARGIN (terrain.effective_water_insert).
+    // Height - tp3dWaterInsertMargin() (terrain.effective_water_insert).
     var note = document.createElement('div');
     note.className = 'card-field warning-text';
     function refresh() {
         var minT = parseFloat(MAP_TAB_CONTROL_VALUES.minThickness != null
             ? MAP_TAB_CONTROL_VALUES.minThickness : SETTINGS_STATE.minThickness);
-        var cap = Math.max(0, minT - TP3D_WATER_INSERT_MARGIN);
+        var cap = Math.max(0, minT - tp3dWaterInsertMargin());
         var over = !isNaN(cap) && parseFloat(insertInput.value) > cap;
         note.textContent = over
             ? 'ⓘ Deeper than Extra Map Height allows — capped to ' + tp3dRoundForDisplay(cap, 2) + ' mm'
@@ -1167,7 +1175,10 @@ function tp3dBuildWaterFlattenFields() {
     refresh();
     return wrap;
 }
-var TP3D_WATER_INSERT_MARGIN = 0.5; // constants.WATER_INSERT_MARGIN
+// terrain.water_insert_margin: more with Single Extruder elements or trail.
+function tp3dWaterInsertMargin() {
+    return tp3dTrailIsSingleExtruder() ? 1 : 0.5;
+}
 
 // Roads card's "Paint Roads" (props.tex_include_roads) -- the Map tab's
 // "Paint Trail" counterpart, greyed out via MAP_TAB_ROWS whenever there's
@@ -2618,7 +2629,10 @@ function tp3dBuildElementsTab() {
     if (typeof ELEMENT_SOURCE !== 'undefined') {
         sourceSection.grid.appendChild(tp3dBuildElementSourceSwitch());
     }
-    if (tp3dIsWorldCover()) sourceSection.grid.appendChild(tp3dBuildFieldRow(WORLDCOVER_MIN_AREA_FIELD));
+    if (tp3dIsWorldCover()) {
+        sourceSection.grid.appendChild(tp3dBuildFieldRow(WORLDCOVER_MIN_AREA_FIELD));
+        sourceSection.grid.appendChild(tp3dBuildFieldRow(WORLDCOVER_MIN_ISLAND_FIELD));
+    }
     sourceSection.grid.appendChild(tp3dBuildOsmSmoothingToggle());
     wrap.appendChild(sourceSection.card);
 

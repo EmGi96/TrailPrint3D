@@ -900,7 +900,7 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
         max=10.0,
         description=_tip(
             "How far the extruded trail rises above the highest terrain point across its width (mm). "
-            "With Snap Trail to Terrain off, this is the minimum: where the trail's own elevation is higher, it rises to that"
+            "With Snap Trail to Terrain off, it is added to the elevation in the GPX file instead; where that is below the terrain, the trail stays this far above the terrain"
         ),
     )  # type: ignore
     shapeRotation: IntProperty(
@@ -1583,7 +1583,7 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
         name=_("Greenspace"),
         default=False,
         description=_tip(
-            "Shrubland and grassland keep their greenspace color; disable to fall back to the base color"
+            "Shrubland, grassland and herbaceous wetland keep their greenspace color; disable to fall back to the base color"
         ),
     )  # type: ignore
     col_lcFarmlandActive: BoolProperty(
@@ -1618,7 +1618,7 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
         name=_("Water"),
         default=True,
         description=_tip(
-            "Permanent water bodies and herbaceous wetland keep their water color; disable to fall back to the base color"
+            "Permanent water bodies keep their water color; disable to fall back to the base color"
         ),
     )  # type: ignore
     el_bActive: BoolProperty(
@@ -1649,7 +1649,7 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
     el_sMultiplier: FloatProperty(
         name=_("Width Multiplier"),
         default=1,
-        min=0.01,
+        min=0.2,
         soft_max=100.0,
         description=_tip("To make Roads thicker or thinner"),
     )  # type: ignore
@@ -1663,7 +1663,7 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
     el_sHeight: FloatProperty(
         name=_("Height"),
         default=0.4,
-        min=0.0,
+        min=0.2,
         description=_tip("Height of road geometry above terrain"),
     )  # type: ignore
     el_sCutTolerance: FloatProperty(
@@ -1766,7 +1766,17 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
         min=0.1,
         max=10.0,
         description=_tip(
-            "Printed width (mm) of the line extras: ski slopes, ski lifts, cross-country trails and city walls. Runways use their real width, but never less than this"
+            "Printed width (mm) of the line extras: ski slopes, ski lifts and cross-country trails. Runways use their real width, but never less than this"
+        ),
+    )  # type: ignore
+    el_xWallMultiplier: FloatProperty(
+        name=_("Wall Width Multiplier"),
+        default=1.0,
+        min=0.1,
+        soft_max=100.0,
+        step=50,
+        description=_tip(
+            "Width of city walls: 1 is their real width, 2 is twice as wide. Real walls are thin, so on maps of large areas they need a higher value to be printable"
         ),
     )  # type: ignore
     el_xLineHeight: FloatProperty(

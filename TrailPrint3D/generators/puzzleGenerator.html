@@ -1159,7 +1159,7 @@
                         .then(function(r) { return r.json(); })
                         .then(function(res) {
                             gpxPaths.push(res.path);
-                            gpxNames.push(file.name);
+                            gpxNames.push(tp3dTrailName(file.name, res.path, gpxNames, gpxPaths));
                             updateGpxList();
                             updateSendState();
                             updateStatus();

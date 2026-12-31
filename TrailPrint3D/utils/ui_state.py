@@ -752,6 +752,7 @@ _ADVANCED_SETTINGS_FIELDS = [
     {"key": "elXCityWallActive", "attr": "el_xCityWallActive", "type": bool, "group": "Extras"},
     {"key": "elXCustomActive", "attr": "el_xCustomActive", "type": bool, "group": "Extras"},
     {"key": "elXLineWidth", "attr": "el_xLineWidth", "type": float, "group": "Extras"},
+    {"key": "elXWallMultiplier", "attr": "el_xWallMultiplier", "type": float, "group": "Extras"},
     {"key": "elXLineHeight", "attr": "el_xLineHeight", "type": float, "group": "Extras"},
     {"key": "elXArea", "attr": "el_xArea", "type": float, "group": "Extras"},
 ]

@@ -467,6 +467,7 @@ def coloring_main(
     _extra_line_width = (
         _extras.line_width(bpy.context.scene.tp3d, kind) if _is_extra else 0.0
     )
+    _wall_multiplier = bpy.context.scene.tp3d.el_xWallMultiplier
 
     cntr = 0
     _t_tiles_start = time.time()
@@ -661,7 +662,9 @@ def coloring_main(
                 # lines_out, see below.
                 xy = [(x, y) for x, y, _ in coords]
                 _hw = (
-                    _extras.ribbon_half_width(kind, _tags, scaleHor, _extra_line_width)
+                    _extras.ribbon_half_width(
+                        kind, _tags, scaleHor, _extra_line_width, _wall_multiplier
+                    )
                     if _is_extra
                     else half_width
                 )
@@ -1763,19 +1766,27 @@ def cut_water_pocket(
     return True
 
 
+def water_insert_margin(tp3d):
+    """How much of Extra Map Height (mm) Water Insert must leave."""
+    from .. import constants as _const  # deferred to avoid circular import at load time
+
+    if tp3d.elementMode == "SINGLECOLORMODE_REMESH" or tp3d.singleColorMode:
+        return _const.WATER_INSERT_MARGIN_SINGLE
+    return _const.WATER_INSERT_MARGIN
+
+
 def effective_water_insert(tp3d):
-    """col_wInsert capped to minThickness - WATER_INSERT_MARGIN (never
+    """col_wInsert capped to minThickness - water_insert_margin (never
     negative) -- deeper would sink the water through the bottom of the map.
     Independent of Flatten Water Surface: without flattening the water keeps
     following the terrain, just sunk by this amount."""
-    from .. import constants as _const  # deferred to avoid circular import at load time
-
-    cap = max(0.0, tp3d.minThickness - _const.WATER_INSERT_MARGIN)
+    margin = water_insert_margin(tp3d)
+    cap = max(0.0, tp3d.minThickness - margin)
     if tp3d.col_wInsert > cap:
         print(f"  [water insert] {tp3d.col_wInsert}mm capped to {cap}mm (Extra Map Height {tp3d.minThickness}mm)")
         # add_warning collapses duplicates, so calling this per water body/tile is fine
         water_insert = tp3d.col_wInsert
-        extra_map_height = _const.WATER_INSERT_MARGIN
+        extra_map_height = margin
         _progress.WarningsOverlay.add_warning(
             _rpt("Water Insert {water_insert:g}mm is deeper than Extra Map Height allows -- capped to {cap:g}mm (Extra Map Height -{extra_map_height:g}mm)").format(
                 water_insert=water_insert,

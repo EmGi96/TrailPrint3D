@@ -6,6 +6,8 @@ import bpy  # type: ignore
 from bpy.app.translations import pgettext_iface as _  # type: ignore
 from mathutils import Matrix, Vector  # type: ignore
 
+from .. import constants as const
+
 
 class TP3D_MeshSelectionError(Exception):
     """Raised when a mesh operation receives an invalid object selection."""
@@ -2626,6 +2628,14 @@ def single_color_mode_curve(
         bpy.data.objects.remove(crv, do_unlink=True)
         return None
 
+    if lowest_z is not None:
+        # On water sunk by Water Insert the groove could open the map's
+        # bottom: keep some of the map under it. Never reached without an
+        # insert.
+        map_bottom = min((map.matrix_world @ Vector(c)).z for c in map.bound_box)
+        floor = map_bottom + min(const.INSERT_FLOOR, minThickness / 2)
+        lowest_z = max(lowest_z, floor + trailCutDepth)
+
     if ribbon is None or ribbon.is_empty or lowest_z is None:
         bpy.data.objects.remove(crv, do_unlink=True)
         return None
@@ -3028,9 +3038,9 @@ def extruded_trail_strip(
     and follows the terrain along the trail. No groove is cut into TARGET.
 
     FOLLOW_CURVE_Z (default: Snap Trail to Terrain off; always for an IGC
-    trail, see io_gpx.OWN_ELEVATION_KEY): HEIGHT is only the minimum -- where
-    the curve's own elevation (e.g. a flight's GPS altitude) is higher, the
-    top rises to it.
+    trail, see io_gpx.OWN_ELEVATION_KEY): where the curve's own elevation
+    (e.g. a flight's GPS altitude) is above the terrain, the top sits HEIGHT
+    mm above that instead.
 
     EXCLUDE: optional world-space Shapely geometry left out of the ribbon
     (earlier trails, so crossing trails don't overlap).
@@ -3151,7 +3161,7 @@ def extruded_trail_strip(
     z_probe = max(v.co.z for v in sheet.verts) + 10.0
     bvh = BVHTree.FromBMesh(sheet)
     step = max(0.2, half_width)
-    # The curve's own elevation, so the top can rise above terrain + HEIGHT
+    # The curve's own elevation, the base of the top where it's above the terrain
     # (read before CRV is turned into the strip below).
     curve_z = (
         _trail_curve_z_lookup(crv, ox, oy, oz, half_width + step, step * 0.5)
@@ -3162,12 +3172,11 @@ def extruded_trail_strip(
     for line in lines:
         stations, heights = _trail_section_profile(line, half_width, step, bvh, z_probe)
         if curve_z is not None:
-            # Heights are the base the top sits HEIGHT above: lift each to
-            # curve Z - HEIGHT, so the top lands on the curve where it's higher.
+            # Heights are the base the top sits HEIGHT above.
             for i, (x, y) in enumerate(stations):
                 cz = curve_z(x, y) if heights[i] is not None else None
                 if cz is not None:
-                    heights[i] = max(heights[i], cz - height)
+                    heights[i] = max(heights[i], cz)
         heights = _fill_and_smooth(heights, _EXTRUDED_TRAIL_SMOOTH_PASSES)
         if heights is not None:
             profiles.append((stations, heights))
@@ -3645,17 +3654,19 @@ def single_color_mode_mesh_remesh(
     boolean.solver = "MANIFOLD"
     applyModifier(map, boolean)
 
-    # Pull the element's bottom vertices down to match the shared recess depth.
+    # Move the element's bottom to the shared recess depth: its lowest
+    # vertices down to it, or (sunk water, kept off the map's bottom) all
+    # those below it up.
     if shared_bottom_z is not None:
         mw = original.matrix_world
         elem_bottom_z = min((mw @ v.co).z for v in original.data.vertices)
-        if shared_bottom_z < elem_bottom_z - 1e-4:
+        if abs(shared_bottom_z - elem_bottom_z) > 1e-4:
             # Scale z only: world_z = mw[2][0]*x + mw[2][1]*y + mw[2][2]*z + mw[2][3]
             # For bottom verts x/y don't change, so solve: shared_bottom_z = mw[2][2]*v.co.z + offset
             mw_inv = mw.inverted()
             bm = bmesh.new()
             bm.from_mesh(original.data)
-            threshold = elem_bottom_z + 1e-4
+            threshold = max(elem_bottom_z, shared_bottom_z) + 1e-4
             for v in bm.verts:
                 if (mw @ v.co).z <= threshold:
                     world_co = mw @ v.co

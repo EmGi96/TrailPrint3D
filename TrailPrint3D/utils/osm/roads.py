@@ -1,3 +1,4 @@
+import copy
 import time
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -97,7 +98,8 @@ class RoadConfig:
             min_lon=tp3d.minLon,
             max_lat=tp3d.maxLat,
             max_lon=tp3d.maxLon,
-            street_width_multiplier=tp3d.el_sMultiplier,
+            # Older .blend files can still hold less than the property's minimum.
+            street_width_multiplier=max(0.2, tp3d.el_sMultiplier),
             enforce_min_width=tp3d.el_sEnforceMinWidth,
             exclude_alleys=True,
             tier_active=tier_active,
@@ -417,6 +419,112 @@ def _triangulated_terrain_faces(map_obj: bpy.types.Object) -> list:
     return tris
 
 
+# A strip standing in sunk water reaches this far (mm) into its bed.
+_BRIDGE_EMBED = 0.1
+# Ground less than this (mm) below its old height isn't sunk, only rounding.
+_SUNK_EPS = 0.01
+
+
+class GroundSampler:
+    """Height of a terrain given as triangles (_triangulated_terrain_faces)."""
+
+    def __init__(self, terrain_tris: list):
+        from mathutils.bvhtree import BVHTree
+
+        pts = np.asarray(terrain_tris, dtype=np.float64).reshape(-1, 3)
+        # Relative to one of its points: maps sit hundreds of km out, and
+        # mathutils computes in float32.
+        self._ox, self._oy = float(pts[0, 0]), float(pts[0, 1])
+        self._dz = 0.0
+        self._top = float(pts[:, 2].max()) + 10.0
+        local = pts - (self._ox, self._oy, 0.0)
+        faces = np.arange(len(pts)).reshape(-1, 3)
+        self._bvh = BVHTree.FromPolygons(local.tolist(), faces.tolist())
+
+    def shift(self, dz: float) -> None:
+        self._dz += dz
+
+    def z(self, x: float, y: float) -> float | None:
+        hit = self._bvh.ray_cast(
+            (x - self._ox, y - self._oy, self._top), (0.0, 0.0, -1.0)
+        )[0]
+        return None if hit is None else float(hit.z) + self._dz
+
+
+class BridgedTerrain(list):
+    """Terrain triangles from before Water Insert sank the water, with the
+    terrain after it in *lowered*: strips keep their height over the water
+    and stand in it like a solid bridge."""
+
+    def __init__(self, tris: list, lowered: GroundSampler):
+        super().__init__(tris)
+        self.lowered = lowered
+
+    def shifted(self, dz: float) -> "BridgedTerrain":
+        """This terrain moved up by *dz* (with a sampler of its own)."""
+        lowered = copy.copy(self.lowered)
+        lowered.shift(dz)
+        return BridgedTerrain(
+            [tuple((x, y, z + dz) for x, y, z in tri) for tri in self], lowered
+        )
+
+
+def _ground_down_to_water(ground: list, tris: list, terrain_tris: list):
+    """Where a strip on *ground* (its clipped terrain, *tris* the triangles)
+    stands in sunk water: (ground, bottom Z per vertex, whether each triangle
+    does). The ground is unchanged, except where Flatten Water Surface
+    raised it. A triangle with any sunk water under it reaches down to it
+    with all its corners -- those on the bank then end inside the map --
+    so no gap is left under the strip along the shore."""
+    bottoms = [z for _x, _y, z in ground]
+    lowered = getattr(terrain_tris, "lowered", None)
+    if lowered is None:
+        return ground, bottoms, [False] * len(tris)
+    now = [lowered.z(x, y) for x, y, _z in ground]
+    wet = []
+    for tri in tris:
+        a, b, c = (ground[i] for i in tri)
+        low = None
+        for wa, wb, wc in ((.5, .5, 0.), (0., .5, .5), (.5, 0., .5), (1 / 3, 1 / 3, 1 / 3)):
+            x, y, z = (wa * p + wb * q + wc * r for p, q, r in zip(a, b, c))
+            under = lowered.z(x, y)
+            if under is not None and z - under > _SUNK_EPS:
+                low = under if low is None else min(low, under)
+        for i in tri:
+            if now[i] is not None and ground[i][2] - now[i] > _SUNK_EPS:
+                low = now[i] if low is None else min(low, now[i])
+        wet.append(low is not None)
+        if low is not None:
+            for i in tri:
+                bottoms[i] = min(bottoms[i], low - _BRIDGE_EMBED)
+    out = [
+        (x, y, max(z, under) if under is not None else z)
+        for (x, y, z), under in zip(ground, now)
+    ]
+    return out, bottoms, wet
+
+
+def bridge_geometry(terrain_tris: list, polygon):
+    """(verts, faces) of the solid between the sunk water within *polygon*
+    and the terrain's old height there, or (None, None) without any."""
+    if getattr(terrain_tris, "lowered", None) is None:
+        return None, None
+    ground, tris = g2d.clip_triangles_to_polygon(terrain_tris, polygon, 0.0)
+    if not tris:
+        return None, None
+    ground, bottoms, wet = _ground_down_to_water(ground, tris, terrain_tris)
+    tris = [t for t, w in zip(tris, wet) if w]
+    if not tris:
+        return None, None
+    used = sorted({i for t in tris for i in t})
+    index = {v: i for i, v in enumerate(used)}
+    return _build_variable_extruded_mesh(
+        [ground[v] for v in used],
+        [tuple(index[i] for i in t) for t in tris],
+        [bottoms[v] for v in used],
+    )
+
+
 def terrain_surface_min_z(terrain_tris: list) -> float:
     """Lowest Z among a terrain's upward-facing surface triangles (see
     ``_triangulated_terrain_faces``) -- the actual relief's lowest point,
@@ -665,6 +773,52 @@ def level_road_tops(
 # ---------------------------------------------------------------------------
 
 
+# Parts of a separate strip cut at the buildings that are too small (mm^2) or
+# too thin (mm; or this share of the strip's width) to print are left out.
+_LOOSE_BIT = 2.0
+_THIN_BIT = 0.4
+_THIN_BIT_SHARE = 0.75
+# A hair more than the tolerance, so the slot's side never lies in a wall.
+_BUILDING_CLEARANCE = 0.02
+
+
+def building_keepout(footprints: list, tolerance: float):
+    """What a separate strip's footprint must stay out of so that no building
+    stands over its slot (the strip grown by *tolerance*), or None."""
+    gap = max(0.025, float(tolerance)) + _BUILDING_CLEARANCE
+    return g2d.union([p.buffer(gap, join_style="mitre") for p in footprints])
+
+
+def strip_beside_buildings(strip, keepout, width: float):
+    """*strip* (a separate road or line, *width* mm wide) without what lies
+    in *keepout*, and without the bits too thin or small to print the cut
+    leaves. Returns (polygon or None, whether it lost over a quarter)."""
+    if strip is None or strip.is_empty or keepout is None or keepout.is_empty:
+        return strip, False
+    cut = strip.difference(keepout)
+    if strip.area - cut.area < 1e-6:
+        return strip, False
+    thin = min(_THIN_BIT, _THIN_BIT_SHARE * width) / 2.0
+    wide = (
+        cut.buffer(-thin, join_style="mitre").buffer(thin, join_style="mitre")
+        .intersection(cut)
+        # No hairlines along shared edges.
+        .buffer(-0.004, join_style="mitre").buffer(0.004, join_style="mitre")
+    )
+    # A bit that was small from the start and lost nothing stays.
+    small = [p for p in g2d.iter_polygons(strip) if p.area < _LOOSE_BIT]
+    kept = [
+        p
+        for p in g2d.iter_polygons(wide)
+        if p.area >= _LOOSE_BIT
+        or any(p.area > 0.95 * s.area and s.buffer(0.01).contains(p) for s in small)
+    ]
+    result = g2d.validate(g2d.union(kept)) if kept else None
+    if result is not None and result.is_empty:
+        result = None
+    return result, (result.area if result is not None else 0.0) < 0.75 * strip.area
+
+
 def compute_full_depth_bottom_z(
     terrain_tris: list,
     road_polygon,
@@ -701,6 +855,7 @@ def finalize_roads(
     map_polygon=None,
     cut_depth: float = 0.05,
     level_radius: float = 0.0,
+    under_trail=None,
 ) -> None:
     """Rebuild the road mesh's top surface from the terrain's own triangulated
     grid, clipped to the road footprint, so it shares the exact same
@@ -724,7 +879,10 @@ def finalize_roads(
     full_depth=False (PAINT, MULTI_EXTRUDER): the bottom cap is the terrain
     surface and the top sits el_sHeight above it -- level across the road
     when *level_radius* (the road's width, road_level_radius) is given, see
-    level_road_tops.
+    level_road_tops. Over sunk water (BridgedTerrain) it stands in the water.
+    *under_trail*: the part of the road left out of *road_polygon* because a
+    trail lies on the map there: over sunk water it is filled up to the
+    ground's old height, so the trail has something to lie on.
     """
     _t0 = 0
     _t1 = 0
@@ -761,7 +919,10 @@ def finalize_roads(
         bottom_zs = [bottom_z] * len(top_verts)
     else:
         # top = terrain_z + el_sHeight; bottom = terrain_z (slab sits on surface, not inside it)
-        bottom_zs = [z - el_sHeight for _x, _y, z in top_verts]
+        ground, bottom_zs, _wet = _ground_down_to_water(
+            [(x, y, z - el_sHeight) for x, y, z in top_verts], top_tris, terrain_tris
+        )
+        top_verts = [(x, y, z + el_sHeight) for x, y, z in ground]
         # Level across the road (level_road_tops); the bottom stays on
         # the terrain.
         top_verts = level_road_tops(
@@ -771,6 +932,14 @@ def finalize_roads(
     if dbg:
         _t1 = time.time()
     all_verts, faces = _build_variable_extruded_mesh(top_verts, top_tris, bottom_zs)
+    if under_trail is not None and not under_trail.is_empty and not full_depth:
+        if map_polygon is not None and not map_polygon.is_empty:
+            under_trail = under_trail.intersection(map_polygon)
+        verts, more = bridge_geometry(terrain_tris, under_trail)
+        if verts:
+            base = len(all_verts)
+            all_verts = list(all_verts) + verts
+            faces = list(faces) + [tuple(i + base for i in f) for f in more]
 
     if dbg:
         _t2 = time.time()
@@ -860,7 +1029,10 @@ def roads_geometry_for_polygon(
     )
     if not top_verts or not top_tris:
         return None, None
-    bottom_zs = [z - el_sHeight for _x, _y, z in top_verts]
+    ground, bottom_zs, _wet = _ground_down_to_water(
+        [(x, y, z - el_sHeight) for x, y, z in top_verts], top_tris, terrain_tris
+    )
+    top_verts = [(x, y, z + el_sHeight) for x, y, z in ground]
     top_verts = level_road_tops(top_verts, terrain_tris, el_sHeight, level_radius, whole_road)
     all_verts, faces = _build_variable_extruded_mesh(top_verts, top_tris, bottom_zs)
     return all_verts, faces

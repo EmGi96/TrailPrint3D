@@ -92,6 +92,7 @@ def _rg_apply_texture(gen: GenerationContext):
 
 def _rg_assign_materials(gen: GenerationContext):
     """Write metadata and assign materials to all generated objects."""
+    from ..io_gpx import TRAIL_INDEX_KEY, trail_material_name  # deferred, see below
     from ..metadata import (
         writeMetadata,  # deferred to avoid circular import at load time
     )
@@ -111,14 +112,17 @@ def _rg_assign_materials(gen: GenerationContext):
                 pass
 
     if curveObjs:
-        mats = "TRAIL"
-        for tcrv in curveObjs:
+        for i, tcrv in enumerate(curveObjs):
             try:
                 if tcrv and tcrv.name in bpy.data.objects:
-                    mat = bpy.data.materials.get(mats)
+                    # The file's place among the imported trails, not among
+                    # the ones left on this map: its color stays the same
+                    # when an earlier trail lies outside.
+                    mat = bpy.data.materials.get(
+                        trail_material_name(tcrv.get(TRAIL_INDEX_KEY, i))
+                    )
                     tcrv.data.materials.clear()
                     tcrv.data.materials.append(mat)
-                    mats = "YELLOW" if mats == "TRAIL" else "TRAIL"
             except ReferenceError:
                 pass
 

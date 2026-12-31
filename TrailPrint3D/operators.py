@@ -470,6 +470,67 @@ class TP3D_OT_clear_cache(bpy.types.Operator):
         return {"FINISHED"}
 
 
+# Material (mm) that stays between a magnet hole and a recess beside it.
+_RECESS_WALL = 0.4
+
+
+def _clip_to_convex(ring, polygon):
+    """What of *polygon* (3D points) lies inside *ring* (counter-clockwise
+    2D points of a convex shape), seen from above."""
+    for (ax, ay), (bx, by) in zip(ring[-1:] + ring[:-1], ring):
+        if not polygon:
+            break
+        sides = [(bx - ax) * (p[1] - ay) - (by - ay) * (p[0] - ax) for p in polygon]
+        clipped = []
+        for i, p in enumerate(polygon):
+            j = (i + 1) % len(polygon)
+            a, b = sides[i], sides[j]
+            if a >= 0:
+                clipped.append(p)
+            if (a >= 0) != (b >= 0):
+                t = a / (a - b)
+                clipped.append(tuple(v + (w - v) * t for v, w in zip(p, polygon[j])))
+        polygon = clipped
+    return polygon
+
+
+def _lowest_top(obj, centers, radius, bottom_z):
+    """Lowest spot (local Z) of *obj*'s top within *radius* of the *centers*,
+    however narrow the recess, slot or groove it lies in; inf if none."""
+    mesh = obj.data
+    mesh.calc_loop_triangles()
+    n = len(mesh.loop_triangles)
+    if not n:
+        return math.inf
+    co = np.empty(len(mesh.vertices) * 3, dtype=np.float32)
+    mesh.vertices.foreach_get("co", co)
+    index = np.empty(n * 3, dtype=np.int32)
+    mesh.loop_triangles.foreach_get("vertices", index)
+    tris = co.reshape(-1, 3)[index].reshape(-1, 3, 3).astype(np.float64)
+    e1, e2 = tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0]
+    tris = tris[e1[:, 0] * e2[:, 1] - e1[:, 1] * e2[:, 0] > 1e-9]  # facing up
+    low_xy, high_xy = tris[:, :, :2].min(axis=1), tris[:, :, :2].max(axis=1)
+
+    sides = 64
+    wide = radius / math.cos(math.pi / sides)  # around the circle, not in it
+    lowest = math.inf
+    for cx, cy in centers:
+        center = np.array((cx, cy))
+        near = tris[((low_xy <= center + wide) & (high_xy >= center - wide)).all(axis=1)]
+        ring = [
+            (cx + math.cos(a) * wide, cy + math.sin(a) * wide)
+            for a in (2.0 * math.pi * k / sides for k in range(sides))
+        ]
+        tri_low = near[:, :, 2].min(axis=1)
+        for i in np.argsort(tri_low):
+            if tri_low[i] >= lowest:
+                break  # none of the rest can lower it
+            for _x, _y, z in _clip_to_convex(ring, [tuple(p) for p in near[i].tolist()]):
+                if z > bottom_z + 0.01:
+                    lowest = min(lowest, z)
+    return lowest
+
+
 class TP3D_OT_magnet_holes(bpy.types.Operator):
     bl_idname = "tp3d.magnet_holes"
     bl_label = _("Magnet Holes")
@@ -648,31 +709,16 @@ class TP3D_OT_magnet_holes(bpy.types.Operator):
 
     def _material_above(self, obj, centers, radius, bottom_z):
         """Thinnest material (mm, local Z) above *bottom_z* over the holes'
-        footprints, measured by casting rays up through the object. Falls
-        back to the object's own thickness metadata when no ray hits."""
-        up = Vector((0.0, 0.0, 1.0))
-        best = None
-        for cx, cy in centers:
-            samples = [(cx, cy)] + [
-                (
-                    cx + math.cos(a) * radius * 0.9,
-                    cy + math.sin(a) * radius * 0.9,
-                )
-                for a in (k * math.pi / 4 for k in range(8))
-            ]
-            for x, y in samples:
-                # First hit is the bottom surface, second the top of the
-                # material above it (terrain, shell floor or insert floor).
-                hit, loc, _n, _i = obj.ray_cast(Vector((x, y, bottom_z - 1.0)), up)
-                if not hit:
-                    continue
-                hit, loc, _n, _i = obj.ray_cast(loc + up * 1e-3, up)
-                if not hit:
-                    continue
-                thickness = loc.z - bottom_z
-                best = thickness if best is None else min(best, thickness)
-        if best is not None:
-            return best
+        footprints. Beside a hole, a recess (text, a groove) needs only
+        _RECESS_WALL between them, not the whole ceiling. Falls back to the
+        object's own thickness metadata when nothing lies above the holes."""
+        # As plain functions: also called without an instance (the
+        # Post-processing page's preview).
+        over = _lowest_top(obj, centers, radius, bottom_z)
+        beside = _lowest_top(obj, centers, radius + _RECESS_WALL, bottom_z)
+        lowest = min(over, beside - _RECESS_WALL + TP3D_OT_magnet_holes._MIN_CEILING)
+        if math.isfinite(lowest):
+            return lowest - bottom_z
 
         tp3d = bpy.context.scene.tp3d
         obj_type = obj.get("Object type")
@@ -4227,6 +4273,8 @@ def _generate_trails(
     doesn't use `self` -- shared by TP3D_OT_map_picker and
     TP3D_OT_puzzle_configurator.
     """
+    from .utils.io_gpx import trail_material_name
+
     props = context.scene.tp3d
     n_trails = len(gpx_paths)
     overlay.update(
@@ -4235,13 +4283,12 @@ def _generate_trails(
     initial_gpx = props.file_path
     props.file_path = gpx_paths[0]
 
-    materials = ["TRAIL", "YELLOW"]
     trails = []
     for i, paths in enumerate(gpx_paths):
         trail_pct = progress_start + (i / n_trails) * (progress_end - progress_start)
         overlay.update(trail_pct, "Generating trails…", f"Trail {i + 1}/{n_trails}…")
         bpy.context.scene.tp3d.file_path = paths
-        trail_obj = utils.generateJustTrail(material=materials[i % 2], raycast=raycast)
+        trail_obj = utils.generateJustTrail(material=trail_material_name(i), raycast=raycast)
         if trail_obj is not None:
             trails.append(trail_obj)
         overlay.add_completed_step(f"Trail {i + 1}/{n_trails} — done")
