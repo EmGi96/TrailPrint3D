@@ -4160,12 +4160,19 @@ def _install_when_logged_in():
 class TP3D_OT_patreon_logout(bpy.types.Operator):
     bl_idname = "tp3d.patreon_logout"
     bl_label = _("Log out")
-    bl_description = _tip("Forget the Premium login on this computer")
+    bl_description = _tip(
+        "Log out of Premium on this computer. After the next start of Blender the addon is the free version, "
+        "until you log in again"
+    )
 
     def execute(self, context):
-        from . import patreon_login
+        from . import premium_switch
 
-        patreon_login.logout()
+        try:
+            premium_switch.log_out()
+        except OSError as e:
+            self.report({"ERROR"}, _rpt("Could not log out: {err}").format(err=e))
+            return {"CANCELLED"}
         _redraw_all_areas()
         return {"FINISHED"}
 

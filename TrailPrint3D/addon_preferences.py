@@ -494,6 +494,9 @@ def draw_patreon_login(box, premium):
             service=patreon_login.SERVICE_NAMES[patreon_login.service]), icon='ERROR')
     elif state in ("error", "timeout"):
         box.label(text=_("The login did not work. Please try again."), icon='CANCEL')
+    elif premium_switch.logged_out():
+        box.label(text=_("Logged out. Premium features stay available until Blender is restarted.") if premium
+                  else _("Premium is installed, but you are logged out."), icon='INFO')
     elif not premium:
         box.label(text=_("Members on Patreon or Thangs can install Premium right here."), icon='INFO')
     else:

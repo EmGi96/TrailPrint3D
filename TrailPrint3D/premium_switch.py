@@ -1,7 +1,8 @@
 #  Copyright (C) 2026  EmGi
 
 """Log out of Premium: the "Log out" button behind the pages' "✓ Premium"
-badge (assets/picker_ui.js), and logging in again.
+badge (assets/picker_ui.js) and in the add-on preferences, and logging in
+again.
 
 Logging out forgets the Patreon or Thangs login (patreon_login.py) and leaves a note in
 Blender's config folder, so the addon starts as the free version from the

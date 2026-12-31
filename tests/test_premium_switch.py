@@ -18,7 +18,7 @@ from urllib.parse import parse_qs, urlencode, urlparse
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
-from TrailPrint3D import operators, patreon_login, picker_server, premium_switch, temp, updater
+from TrailPrint3D import addon_preferences, operators, patreon_login, picker_server, premium_switch, temp, updater
 
 _passed = _failed = 0
 
@@ -120,6 +120,41 @@ def test_log_in_again_with_thangs(ask, premium, note):
 
 
 @_with_install
+def test_log_out_in_the_preferences(ask, premium, note):
+    class Operator:
+        def report(self, kind, text):
+            raise AssertionError(text)
+
+    class Layout:
+        """Collects what draw_patreon_login shows."""
+        def __init__(self):
+            self.shown = []
+
+        def label(self, text="", **_):
+            self.shown.append(text)
+
+        def operator(self, idname, **_):
+            self.shown.append(idname)
+            return self
+
+        def row(self, **_):
+            return self
+        column = row
+
+    def shown():
+        layout = Layout()
+        addon_preferences.draw_patreon_login(layout, True)
+        return layout.shown
+
+    assert "tp3d.patreon_logout" in shown()
+    assert operators.TP3D_OT_patreon_logout.execute(Operator(), None) == {"FINISHED"}
+    assert not premium_switch.active() and not patreon_login.logged_in()
+    after = shown()
+    assert any(t.startswith("Logged out.") for t in after), after
+    assert "tp3d.patreon_login" in after and "tp3d.thangs_login" in after, after
+
+
+@_with_install
 def test_new_install_is_active(ask, premium, note):
     ask("logout")
     os.utime(premium, (1, 1))
@@ -162,6 +197,7 @@ def test_free_update_keeps_premium_files(ask, premium, note):
 if __name__ == "__main__":
     _run("log out, and log in again", test_log_out_and_log_in_again)
     _run("log in again with Thangs", test_log_in_again_with_thangs)
+    _run("log out in the add-on preferences", test_log_out_in_the_preferences)
     _run("a new install is active right away", test_new_install_is_active)
     _run("no Premium files: nothing to log out of", test_without_premium_files)
     _run("note can't be written: still logged in", test_note_not_writable)
