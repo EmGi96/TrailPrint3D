@@ -44,7 +44,7 @@ The data comes from the web app's Worker (`trailprint3d-app`) through the servic
 it, and it asks for a valid Premium login first.
 
 - **Deploy order:** first the web app (`npm run deploy` in TrailPrint3D_WebApp), then this Worker.
-- **Limits:** `ADDON_DAILY_*` in the web app's `wrangler.jsonc`: 200 maps per member and 3,000 for
+- **Limits:** `ADDON_DAILY_*` in the web app's `wrangler.jsonc`: 200 maps per member and 10,000 for
   all members a day, apart from the web app's own. Past them the addon uses OpenStreetMap.
 - **Off switch:** `OVERTURE_ENABLED` `"0"` in `wrangler.jsonc` here, then `npm run deploy`. The web
   app is not affected.
