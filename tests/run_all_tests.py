@@ -100,6 +100,7 @@ _TEST_FILES = [
     "test_osm_extras.py",
     "test_osm_pipeline.py",
     "test_post_process.py",
+    "test_premium_switch.py",
     "test_prefetch.py",
     "test_projection_origin.py",
     "test_satellite.py",

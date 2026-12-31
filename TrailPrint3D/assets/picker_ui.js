@@ -421,7 +421,13 @@ function tp3dShowUpgradePanel(mapsGenerated, owned) {
             + TP3D_UPGRADE_LINKS.map(function(link) {
                 return '<a class="btn-send upgrade-link" href="' + link.url + '" target="_blank" rel="noopener">' + link.label + '</a>';
             }).join('')
-            + '</div></div></div>';
+            + '</div></div>'
+            + '<div class="upgrade-login" hidden><div class="upgrade-login-row"><span class="upgrade-login-msg ok">★ Premium active</span>'
+            + '<button type="button" class="btn-import">Log out</button></div>'
+            + '<p class="upgrade-login-msg upgrade-login-note" role="status" hidden></p></div></div>';
+        modal.querySelector('.upgrade-login .btn-import').addEventListener('click', function() {
+            tp3dPremiumLogin(modal, this.dataset.action);
+        });
         modal.querySelector('.tp3d-modal-close-btn').addEventListener('click', function() { modal.classList.remove('open'); });
         modal.addEventListener('click', function(event) {
             if (event.target === modal) modal.classList.remove('open');
@@ -433,6 +439,7 @@ function tp3dShowUpgradePanel(mapsGenerated, owned) {
         ? 'Premium is active: every generator and tool in TrailPrint3D is unlocked. Thank you for supporting its development!'
         : 'Premium unlocks every generator and tool in TrailPrint3D, and supports its development.';
     modal.querySelector('.upgrade-get').hidden = !!owned;
+    tp3dPremiumLogin(modal);
     var thanks = modal.querySelector('.upgrade-thanks');
     thanks.hidden = !mapsGenerated;
     if (mapsGenerated) {
@@ -441,6 +448,44 @@ function tp3dShowUpgradePanel(mapsGenerated, owned) {
             + 'If you\'d like to support its development, getting Premium is the best way to do it.';
     }
     modal.classList.add('open');
+}
+// Log out in the window behind "✓ Premium", as in the web app -- and, once
+// logged out, the way back (premium_switch.py). Blender picks the version when
+// it starts, so both count from its next start on. *action*: 'logout' |
+// 'turn_on', or nothing to only show the current state.
+function tp3dPremiumLogin(modal, action) {
+    if (typeof PORT === 'undefined') return;
+    var box = modal.querySelector('.upgrade-login');
+    var active = box.querySelector('.upgrade-login-msg.ok');
+    var button = box.querySelector('.btn-import');
+    var note = box.querySelector('.upgrade-login-note');
+    function show(text, isError) {
+        note.textContent = text;
+        note.hidden = !text;
+        note.classList.toggle('error', !!isError);
+    }
+    button.disabled = true;
+    fetch('http://127.0.0.1:' + PORT + '/premium_state', action
+        ? { method: 'POST', body: JSON.stringify({ action: action }) }
+        : { cache: 'no-store' })
+        .then(function(r) { return r.json(); })
+        .then(function(state) {
+            box.hidden = !state.installed;
+            button.disabled = false;
+            active.hidden = !(state.running && !state.loggedOut);
+            button.hidden = !state.running && !state.loggedOut;
+            button.dataset.action = state.loggedOut ? 'turn_on' : 'logout';
+            button.textContent = state.loggedOut ? 'Turn Premium back on' : 'Log out';
+            if (state.error) show('That did not work. Please try again.', true);
+            else if (state.running && state.loggedOut) show('Logged out. Premium features stay available until Blender is restarted.');
+            else if (state.loggedOut) show('Premium is installed, but you are logged out.');
+            else if (!state.running) show('Premium is switched on when Blender is restarted.');
+            else show('');
+        })
+        .catch(function() {
+            button.disabled = false;
+            if (action) show('That did not work. Please try again.', true);
+        });
 }
 document.addEventListener('click', function(event) {
     if (!event.target.closest) return;

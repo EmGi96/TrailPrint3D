@@ -1679,7 +1679,14 @@
     "Remove the saved API key": "Eliminar la clave API guardada",
     "Saved. Enter a new key to replace it": "Guardada. Introduce otra clave para reemplazarla",
     "Your API key is saved in the add-on preferences on this computer.": "Tu clave API se guarda en las preferencias del complemento en este ordenador.",
-    "Shell & medal handles": "Carcasa y asas de medalla"
+    "Shell & medal handles": "Carcasa y asas de medalla",
+    "Log out": "Cerrar sesión",
+    "Logged out. Premium features stay available until Blender is restarted.": "Sesión cerrada. Las funciones Premium siguen disponibles hasta que reinicies Blender.",
+    "Premium is installed, but you are logged out.": "Premium está instalado, pero has cerrado la sesión.",
+    "Premium is switched on when Blender is restarted.": "Premium se activará cuando reinicies Blender.",
+    "That did not work. Please try again.": "No ha funcionado. Inténtalo de nuevo.",
+    "Turn Premium back on": "Volver a activar Premium",
+    "★ Premium active": "★ Premium activo"
   },
   "htmlStrings": {
     "&copy; <a href=\"https://www.openstreetmap.org/copyright\" target=\"_blank\">OpenStreetMap</a> contributors": "&copy; Colaboradores de <a href=\"https://www.openstreetmap.org/copyright\" target=\"_blank\">OpenStreetMap</a>",
