@@ -282,6 +282,11 @@ ROAD_TYPE_DEFS = [
 _ROAD_TYPE_IDS = {d[0] for d in ROAD_TYPE_DEFS}
 
 
+def _shared_min_area_edited(self, context):
+    if self.el_minAreaOwn:
+        self.el_minAreaOwn = False
+
+
 class TP3D_RoadTypeItem(bpy.types.PropertyGroup):
     """One row of the Roads UIList. `name` (inherited) holds the translated
     display label; `road_id` is the stable, untranslated lookup key."""
@@ -289,6 +294,34 @@ class TP3D_RoadTypeItem(bpy.types.PropertyGroup):
     road_id: StringProperty()  # type: ignore
     active: BoolProperty(default=False)  # type: ignore
     description: StringProperty()  # type: ignore
+
+
+_AREA_PRINT_MODES = ("PAINT", "SINGLECOLORMODE_REMESH", "MULTI_EXTRUDER")
+_PRINT_MODE_ITEMS = {
+    "SHARED": (_("Same as all elements"), _("Built in the Element Mode all elements share")),
+    "RAISED": (_("Raised"), _("Stands on the map")),
+    "PAINT": (_("Paint"), _("Flat color on the map")),
+    "SINGLECOLORMODE_REMESH": (_("Single Extruder"), _("Separate pieces, printed apart and inserted")),
+    "MULTI_EXTRUDER": (_("Multi Extruder"), _("Thin layer in the map")),
+}
+
+
+def _own_mode_items(*modes):
+    return [(mode, *_PRINT_MODE_ITEMS[mode]) for mode in ("SHARED", *modes)]
+
+
+def _own_gap_property():
+    return FloatProperty(
+        name=_("Tolerance"), default=0.12, min=0.0,
+        description=_tip("Clearance around this element's pieces in Single Extruder Mode (mm)"),
+    )
+
+
+def _own_thickness_property():
+    return FloatProperty(
+        name=_("Thickness"), default=1.0, min=0.2, soft_max=5.0,
+        description=_tip("Thickness of this element in Multi Extruder Mode (mm)"),
+    )
 
 
 class TP3D_CustomOsmItem(bpy.types.PropertyGroup):
@@ -326,6 +359,20 @@ class TP3D_CustomOsmItem(bpy.types.PropertyGroup):
         default=1,
         min=0,
         description=_tip("Areas smaller than the threshold won't be included"),
+    )  # type: ignore
+    # Its own print mode (utils/own_modes.py): the lines can only be Raised or
+    # Single Extruder, the areas all but Raised.
+    mode: EnumProperty(
+        name=_("Print Mode"), items=_own_mode_items("RAISED", *_AREA_PRINT_MODES), default="SHARED"
+    )  # type: ignore
+    gap: FloatProperty(
+        name=_("Tolerance"), default=0.12, min=0.0, description=_tip("Clearance around the piece in Single Extruder Mode (mm)")
+    )  # type: ignore
+    thick: FloatProperty(
+        name=_("Thickness"), default=1.0, min=0.2, soft_max=5.0, description=_tip("Thickness in Multi Extruder Mode (mm)")
+    )  # type: ignore
+    height: FloatProperty(
+        name=_("Height"), default=0.2, min=0.0, description=_tip("Height (mm) of the lines above the terrain")
     )  # type: ignore
 
 
@@ -449,7 +496,7 @@ def get_effective_footprint_size(tp3d):
     applies), so anything scaled to fit the map (e.g. an imported holder)
     needs this instead of the bare objSize."""
     if tp3d.plateMode == "SOLID_PLATE":
-        return tp3d.objSize * (1 + tp3d.outerBorderSize / 100)
+        return tp3d.objSize + 2 * tp3d.plateBorder
     if tp3d.plateMode == "SHELL":
         return tp3d.objSize + 2 * (tp3d.tolerance + tp3d.shellWallThickness)
     return tp3d.objSize
@@ -467,9 +514,11 @@ def _color_height_mem_update(self, context):
 
 
 def single_extruder_active(tp3d):
-    """Single Extruder Mode is on, either via the Trail checkbox or the
-    SINGLECOLORMODE_REMESH element mode."""
-    return tp3d.singleColorMode or tp3d.elementMode == "SINGLECOLORMODE_REMESH"
+    """The trail is a separate piece: through its own checkbox, or because
+    the elements are (own_modes.forces_separate_trail)."""
+    from .utils.own_modes import forces_separate_trail  # deferred to avoid circular import at load time
+
+    return tp3d.singleColorMode or forces_separate_trail(tp3d)
 
 
 # True while a generation whose trail input includes an IGC flight log runs
@@ -890,7 +939,7 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
                 _("The trail is a strip standing on the terrain with a level top across its width"),
             ),
         ],
-        default="ROUND",
+        default="EXTRUDED",
         description=_tip("Shape of the trail. Single Extruder Mode and Trail in texture build their own trail and ignore this"),
     )  # type: ignore
     trailHeight: FloatProperty(
@@ -900,7 +949,7 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
         max=10.0,
         description=_tip(
             "How far the extruded trail rises above the highest terrain point across its width (mm). "
-            "With Snap Trail to Terrain off, this is the minimum: where the trail's own elevation is higher, it rises to that"
+            "With Snap Trail to Terrain off, it is added to the elevation in the GPX file instead; where that is below the terrain, the trail stays this far above the terrain"
         ),
     )  # type: ignore
     shapeRotation: IntProperty(
@@ -1120,15 +1169,17 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
     # overwriteHeight: StringProperty(name= _("text2"), default = "")
     # overwriteTime: StringProperty(name= _("text3"), default = "")
 
-    outerBorderSize: IntProperty(
-        name=_("Border Thickness (%)"),
-        default=20,
-        subtype="PERCENTAGE",
-        min=0,
-        soft_max=100,
-        max=1000,
-        description=_tip("How thick the border is, as a percentage of the plate size"),
+    plateBorder: FloatProperty(
+        name=_("Border Thickness (mm)"),
+        default=10.0,
+        min=0.0,
+        max=500.0,
+        step=100,
+        description=_tip("How far the plate reaches past the map on each side"),
     )  # type: ignore
+    # Only read from files and presets older than plateBorder
+    # (utils.plate_settings): the border as a percentage of the map's size.
+    outerBorderSize: IntProperty(default=20, min=0, max=1000, options={"HIDDEN"})  # type: ignore
     text_angle_preset: IntProperty(
         name=_("Text Angle"),
         description=_tip("Rotate Text on Shape"),
@@ -1141,14 +1192,20 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
         default=5,
         description=_tip("How tall the plate is"),
     )  # type: ignore
+    shellExtraHeight: FloatProperty(
+        name=_("Shell Extra Height (mm)"),
+        default=2.0,
+        min=0.0,
+        description=_tip("How thick the Shell's floor under the map is"),
+    )  # type: ignore
     plateInsertValue: FloatProperty(
         name=_("Map Inset Depth (mm)"),
-        default=0,
+        default=1.0,
         description=_tip("How far down the map object should be in the plate"),
     )  # type: ignore
     plateBevel: FloatProperty(
         name=_("Plate Bevel"),
-        default=0.0,
+        default=1.0,
         min=0.0,
         max=50.0,
         description=_tip("Bevel the top and bottom edges of the plate (0 to disable)"),
@@ -1194,8 +1251,8 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
         description=_tip("Height of each ribbon slot (mm), lowered if the border is too narrow"),
     )  # type: ignore
     shellWallThickness: FloatProperty(
-        name=_("Shell Width"),
-        default=2.0,
+        name=_("Shell Width (mm)"),
+        default=1.0,
         min=0.1,
         description=_tip("Width of the Shell extra's side walls"),
     )  # type: ignore
@@ -1289,7 +1346,7 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
         min=0.0,
         max=10.0,
         description=_tip(
-            "How far the Single Extruder Mode trail strip rises above the terrain surface (mm). 0 = flush with terrain."
+            "How far the Single Extruder Mode trail strip rises above the terrain surface (mm). 0 = flush with terrain. With Snap Trail to Terrain off, it is added to the elevation in the GPX file instead, where that is above the terrain"
         ),
     )  # type: ignore
     tolerance: FloatProperty(
@@ -1307,6 +1364,37 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
             "Controls the clearance around the Elements (Water, Forest) for the Single Extruder Mode"
         ),
         min=0,
+    )  # type: ignore
+    el_minArea: FloatProperty(
+        name=_("Smallest area"),
+        default=10.0,
+        min=0.0,
+        step=50,
+        description=_tip(
+            "Patches of an element smaller than this on the print (mm²) are left out. With Minimum part width, it counts for the finished pieces, and holes smaller than this are closed. Shared by all elements"
+        ),
+        update=_shared_min_area_edited,
+    )  # type: ignore
+    # A scene from before el_minArea: every element keeps its own old threshold
+    # until el_minArea is edited (utils/min_area.py).
+    el_minAreaOwn: BoolProperty(default=False, options={"HIDDEN"})  # type: ignore
+    el_minPartWidth: FloatProperty(
+        name=_("Minimum part width"),
+        default=1.2,
+        min=0.0,
+        max=10.0,
+        step=10,
+        precision=2,
+        description=_tip(
+            "Single Extruder Mode (mm): dense patches merge into one smooth piece. Thin lines and islands under the Smallest area become part of the map. Narrow rivers are widened, narrow gaps filled, also tiny ones between ski slopes. 0 is off. Shared by all areas in Single Extruder Mode. Maps from the Map Generator only"
+        ),
+    )  # type: ignore
+    el_keepEdge: BoolProperty(
+        name=_("Keep outer edge"),
+        default=True,
+        description=_tip(
+            "Leaves the outer 1 mm of the map whole: separate pieces and their cutouts end before it. Off: they reach the edge. Shared by everything in Single Extruder Mode, the trail included. Maps from the Map Generator only"
+        ),
     )  # type: ignore
     disableCache: BoolProperty(
         name=_("disableCache"),
@@ -1356,6 +1444,75 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
         description=_tip(
             "Vertical thickness (mm) of each element in Multi Extruder Mode. The element's bottom follows the terrain this far below its top surface"
         ),
+    )  # type: ignore
+    # A print mode per element (utils/own_modes.py), used instead of elementMode.
+    own_modes_expanded: BoolProperty(name=_("Print Mode per Element"), default=False)  # type: ignore
+    ownWaterMode: EnumProperty(
+        name=_("Print Mode"), items=_own_mode_items(*_AREA_PRINT_MODES), default="SHARED"
+    )  # type: ignore
+    ownWaterGap: _own_gap_property()  # type: ignore
+    ownWaterThick: _own_thickness_property()  # type: ignore
+    ownForestMode: EnumProperty(
+        name=_("Print Mode"), items=_own_mode_items(*_AREA_PRINT_MODES), default="SHARED"
+    )  # type: ignore
+    ownForestGap: _own_gap_property()  # type: ignore
+    ownForestThick: _own_thickness_property()  # type: ignore
+    ownScreeMode: EnumProperty(
+        name=_("Print Mode"), items=_own_mode_items(*_AREA_PRINT_MODES), default="SHARED"
+    )  # type: ignore
+    ownScreeGap: _own_gap_property()  # type: ignore
+    ownScreeThick: _own_thickness_property()  # type: ignore
+    ownCityMode: EnumProperty(
+        name=_("Print Mode"), items=_own_mode_items(*_AREA_PRINT_MODES), default="SHARED"
+    )  # type: ignore
+    ownCityGap: _own_gap_property()  # type: ignore
+    ownCityThick: _own_thickness_property()  # type: ignore
+    ownGreenspaceMode: EnumProperty(
+        name=_("Print Mode"), items=_own_mode_items(*_AREA_PRINT_MODES), default="SHARED"
+    )  # type: ignore
+    ownGreenspaceGap: _own_gap_property()  # type: ignore
+    ownGreenspaceThick: _own_thickness_property()  # type: ignore
+    ownFarmlandMode: EnumProperty(
+        name=_("Print Mode"), items=_own_mode_items(*_AREA_PRINT_MODES), default="SHARED"
+    )  # type: ignore
+    ownFarmlandGap: _own_gap_property()  # type: ignore
+    ownFarmlandThick: _own_thickness_property()  # type: ignore
+    ownGlacierMode: EnumProperty(
+        name=_("Print Mode"), items=_own_mode_items(*_AREA_PRINT_MODES), default="SHARED"
+    )  # type: ignore
+    ownGlacierGap: _own_gap_property()  # type: ignore
+    ownGlacierThick: _own_thickness_property()  # type: ignore
+    ownPlazaMode: EnumProperty(
+        name=_("Print Mode"), items=_own_mode_items(*_AREA_PRINT_MODES), default="SHARED"
+    )  # type: ignore
+    ownPlazaGap: _own_gap_property()  # type: ignore
+    ownPlazaThick: _own_thickness_property()  # type: ignore
+    ownBeachMode: EnumProperty(
+        name=_("Print Mode"), items=_own_mode_items(*_AREA_PRINT_MODES), default="SHARED"
+    )  # type: ignore
+    ownBeachGap: _own_gap_property()  # type: ignore
+    ownBeachThick: _own_thickness_property()  # type: ignore
+    ownGolfMode: EnumProperty(
+        name=_("Print Mode"), items=_own_mode_items(*_AREA_PRINT_MODES), default="SHARED"
+    )  # type: ignore
+    ownGolfGap: _own_gap_property()  # type: ignore
+    ownGolfThick: _own_thickness_property()  # type: ignore
+    ownSportsMode: EnumProperty(
+        name=_("Print Mode"), items=_own_mode_items(*_AREA_PRINT_MODES), default="SHARED"
+    )  # type: ignore
+    ownSportsGap: _own_gap_property()  # type: ignore
+    ownSportsThick: _own_thickness_property()  # type: ignore
+    ownRoadsMode: EnumProperty(
+        name=_("Print Mode"), items=_own_mode_items("RAISED", "PAINT", "SINGLECOLORMODE_REMESH"), default="SHARED"
+    )  # type: ignore
+    ownSkiMode: EnumProperty(
+        name=_("Print Mode"), items=_own_mode_items("RAISED", "SINGLECOLORMODE_REMESH"), default="SHARED"
+    )  # type: ignore
+    ownRunwayMode: EnumProperty(
+        name=_("Print Mode"), items=_own_mode_items("RAISED", "SINGLECOLORMODE_REMESH"), default="SHARED"
+    )  # type: ignore
+    ownWallMode: EnumProperty(
+        name=_("Print Mode"), items=_own_mode_items("RAISED", "SINGLECOLORMODE_REMESH"), default="SHARED"
     )  # type: ignore
     tex_use_texture: BoolProperty(
         name=_("Create a texture"),
@@ -1451,7 +1608,7 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
     )  # type: ignore
     col_wFlattenTop: BoolProperty(
         name=_("Flatten Water Surface"),
-        default=True,
+        default=False,
         description=_tip(
             "Flatten each water body's surface to its own median height instead of following every terrain bump. In Paint on Map mode (faces or texture) the terrain itself is flattened under the water"
         ),
@@ -1493,6 +1650,13 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
         default=10,
         description=_tip("Forests smaller than the threshold won't be included"),
         min=0,
+    )  # type: ignore
+    el_tActive: BoolProperty(
+        name=_("Real Trees"),
+        default=True,
+        description=_tip(
+            "Also downloads the trees and tree rows mapped in OpenStreetMap (maps up to 6 km). Nothing changes on the map itself: the Trees tool in Post-processing plants them where they stand"
+        ),
     )  # type: ignore
     col_scrActive: BoolProperty(
         name=_("Include Scree"),
@@ -1583,7 +1747,7 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
         name=_("Greenspace"),
         default=False,
         description=_tip(
-            "Shrubland and grassland keep their greenspace color; disable to fall back to the base color"
+            "Shrubland, grassland and herbaceous wetland keep their greenspace color; disable to fall back to the base color"
         ),
     )  # type: ignore
     col_lcFarmlandActive: BoolProperty(
@@ -1618,7 +1782,7 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
         name=_("Water"),
         default=True,
         description=_tip(
-            "Permanent water bodies and herbaceous wetland keep their water color; disable to fall back to the base color"
+            "Permanent water bodies keep their water color; disable to fall back to the base color"
         ),
     )  # type: ignore
     el_bActive: BoolProperty(
@@ -1649,7 +1813,7 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
     el_sMultiplier: FloatProperty(
         name=_("Width Multiplier"),
         default=1,
-        min=0.01,
+        min=0.2,
         soft_max=100.0,
         description=_tip("To make Roads thicker or thinner"),
     )  # type: ignore
@@ -1663,8 +1827,15 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
     el_sHeight: FloatProperty(
         name=_("Height"),
         default=0.4,
-        min=0.0,
-        description=_tip("Height of road geometry above terrain"),
+        min=0.2,
+        description=_tip("Height of road geometry above terrain. With Flush with Terrain on: how deep they go into it"),
+    )  # type: ignore
+    el_sFlush: BoolProperty(
+        name=_("Flush with Terrain"),
+        default=False,
+        description=_tip(
+            "The roads are level with the ground instead of standing on it. They sit in a matching cutout in the map, as deep as Height says (at least 0.2 mm). Contour Lines, Snow and Color by Height are not available on such maps"
+        ),
     )  # type: ignore
     el_sCutTolerance: FloatProperty(
         name=_("Tolerance"),
@@ -1686,26 +1857,13 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
     show_water: BoolProperty(name=_("Water & Ocean"), default=False)  # type: ignore
     show_roads: BoolProperty(name=_("Roads"), default=False)  # type: ignore
     # Railways: a Roads sub-category, but built like the line Extras (own
-    # color, fixed printed width) -- see utils/osm/extras.py.
+    # color), as wide and high as the roads -- see utils/osm/extras.py.
     el_sRailwayActive: BoolProperty(
         name=_("Railways"),
         default=False,
         description=_tip(
-            "Railways, narrow-gauge and light rail lines and funiculars, in their own color. Tunnels and yard tracks are left out"
+            "Railways, narrow-gauge and light rail lines and funiculars, in their own color, as wide and high as the roads. Tunnels and yard tracks are left out"
         ),
-    )  # type: ignore
-    el_sRailwayWidth: FloatProperty(
-        name=_("Railway Width"),
-        default=0.6,
-        min=0.1,
-        max=10.0,
-        description=_tip("Printed width (mm) of the railways"),
-    )  # type: ignore
-    el_sRailwayHeight: FloatProperty(
-        name=_("Railway Height"),
-        default=0.2,
-        min=0.0,
-        description=_tip("Height (mm) of the railways above the terrain, independent of the road height"),
     )  # type: ignore
     # "Extras" composite (utils/osm/extras.py): master + one sub-flag per entry.
     show_extras: BoolProperty(name=_("Extras"), default=False)  # type: ignore
@@ -1718,9 +1876,23 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
     )  # type: ignore
     el_xSkiDifficulty: BoolProperty(
         name=_("Color by Difficulty"),
+        default=True,
+        description=_tip(
+            "Green, blue, red, black and orange slope lines. Off prints them all blue. Slopes mapped as areas come with Ski Areas and are always gray"
+        ),
+    )  # type: ignore
+    el_xSkiUnion: BoolProperty(
+        name=_("Combine Ski Parts into One Object"),
         default=False,
         description=_tip(
-            "Give downhill ski slopes a color per difficulty: green novice, blue easy, red intermediate, black advanced/expert, orange freeride/extreme. Slopes without a difficulty stay blue"
+            "Single Extruder Mode: slopes, lifts and ski areas are one piece that keeps their colors, with a gap only to the map. Needs a multi-color printer"
+        ),
+    )  # type: ignore
+    el_xSkiGaps: BoolProperty(
+        name=_("Fill Tiny Gaps Between Slopes"),
+        default=True,
+        description=_tip(
+            "Single Extruder Mode: gaps between slopes and lifts too small to print take the color of the slope beside them. Off keeps every gap. Minimum part width sets how small"
         ),
     )  # type: ignore
     el_xSingleExtruder: BoolProperty(
@@ -1733,7 +1905,12 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
     el_xSkiAreaActive: BoolProperty(
         name=_("Ski Areas"),
         default=False,
-        description=_tip("Ski resort areas (landuse=winter_sports)"),
+        description=_tip("Ski resort areas, and slopes mapped as areas in gray"),
+    )  # type: ignore
+    el_xPlazaActive: BoolProperty(
+        name=_("Squares / Pedestrian Areas"),
+        default=False,
+        description=_tip("Paved squares and other pedestrian areas"),
     )  # type: ignore
     el_xBeachActive: BoolProperty(
         name=_("Beach / Sand"),
@@ -1760,13 +1937,46 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
         default=False,
         description=_tip("City walls, historic walls and other walls, including retaining walls"),
     )  # type: ignore
+    # el_xSingleExtruder, el_xLineWidth, el_xLineHeight and tex_include_roads
+    # only remain to read files from before every element had its own print
+    # mode and sizes (own_modes.upgrade).
     el_xLineWidth: FloatProperty(
         name=_("Line Width"),
         default=0.6,
         min=0.1,
         max=10.0,
         description=_tip(
-            "Printed width (mm) of the line extras: ski slopes, ski lifts, cross-country trails and city walls. Runways use their real width, but never less than this"
+            "Printed width (mm) of the line extras: ski slopes, ski lifts and cross-country trails. Runways use their real width, but never less than this"
+        ),
+    )  # type: ignore
+    ownSkiWidth: FloatProperty(
+        name=_("Line Width"), default=0.6, min=0.1, max=10.0,
+        description=_tip("Printed width (mm) of ski slopes, ski lifts and cross-country trails"),
+    )  # type: ignore
+    ownSkiHeight: FloatProperty(
+        name=_("Line Height"), default=0.2, min=0.0,
+        description=_tip("Height (mm) of ski slopes, ski lifts and cross-country trails above the terrain"),
+    )  # type: ignore
+    ownRunwayWidth: FloatProperty(
+        name=_("Min Width"), default=0.6, min=0.1, max=10.0,
+        description=_tip("Runways use their real width, but never less than this (mm)"),
+    )  # type: ignore
+    ownRunwayHeight: FloatProperty(
+        name=_("Height"), default=0.2, min=0.0,
+        description=_tip("Height (mm) of the runways above the terrain"),
+    )  # type: ignore
+    ownWallHeight: FloatProperty(
+        name=_("Height"), default=0.2, min=0.0,
+        description=_tip("Height (mm) of the city walls above the terrain"),
+    )  # type: ignore
+    el_xWallMultiplier: FloatProperty(
+        name=_("Wall Width Multiplier"),
+        default=1.0,
+        min=0.1,
+        soft_max=100.0,
+        step=50,
+        description=_tip(
+            "Width of city walls: 1 is their real width, 2 is twice as wide. Real walls are thin, so on maps of large areas they need a higher value to be printable"
         ),
     )  # type: ignore
     el_xLineHeight: FloatProperty(
@@ -1995,6 +2205,8 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
     element_color_skilift: _element_color_prop("SKILIFT")  # type: ignore
     element_color_skinordic: _element_color_prop("SKINORDIC")  # type: ignore
     element_color_skiarea: _element_color_prop("SKIAREA")  # type: ignore
+    element_color_skislopearea: _element_color_prop("SKISLOPEAREA")  # type: ignore
+    element_color_plaza: _element_color_prop("PLAZA")  # type: ignore
     element_color_railway: _element_color_prop("RAILWAY")  # type: ignore
     element_color_runway: _element_color_prop("RUNWAY")  # type: ignore
     element_color_citywall: _element_color_prop("CITYWALL")  # type: ignore

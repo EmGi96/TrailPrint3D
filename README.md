@@ -12,6 +12,9 @@ A Blender addon that turns GPS trails and geographic data into 3D-printable mini
 
 ### Generator Pages
 Most of the work happens in browser-based Generator pages that open from the **Quick Access** buttons in Blender's top bar. You draw the map area on a 2D map, adjust the settings and click **Generate**.
+
+Use the language selector above the generator menu to switch between English, Simplified Chinese and Spanish. The picker remembers your selection across sessions. Browsers with built-in translation may offer additional languages.
+
 - **Map Generator** — a single map around one GPX/IGC trail, or around several trails <sup>_Premium_</sup>
 - **Multi Tile Generator** <sup>_Premium_</sup> — arrange several map tiles side by side; import a GeoJSON border to build multi-tile maps with custom outlines, such as a country
 - **Puzzle Configurator** — turn a map into an interlocking jigsaw puzzle with configurable rows and columns; hexagonal and concentric-ring pieces <sup>_Premium_</sup>
@@ -107,8 +110,7 @@ TrailPrint3D downloads data from the following services. Please credit them when
 | --- | --- | --- |
 | [OpenStreetMap](https://www.openstreetmap.org/copyright) tiles | "OpenStreetMap" background | © OpenStreetMap contributors |
 | [OpenTopoMap](https://opentopomap.org) | "Topographic" background | Map data © OpenStreetMap contributors, SRTM · Style © OpenTopoMap, [CC BY-SA](https://creativecommons.org/licenses/by-sa/3.0/) |
-| [Esri World Imagery](https://www.arcgis.com/home/item.html?id=10df2279f9684e4a9f6a7f08febac2a9) | "Satellite" background | Tiles © Esri — Source: Esri, Maxar, Earthstar Geographics, and the GIS User Community |
-| [Esri World Topo Map](https://www.arcgis.com/home/item.html?id=30e5fe3149c34df1ba922e6f5bbf808f) | "Esri Topo" background | Tiles © Esri — Esri and the GIS User Community |
+| [Mapterhorn](https://mapterhorn.com/) | "Satellite" background | [© Mapterhorn](https://mapterhorn.com/attribution) · Contains modified Copernicus Sentinel data · © swisstopo · NASA Blue Marble |
 | [Nominatim](https://nominatim.org/) | Location search | © OpenStreetMap contributors, [usage policy](https://operations.osmfoundation.org/policies/nominatim/) |
 
 ### Libraries & Assets

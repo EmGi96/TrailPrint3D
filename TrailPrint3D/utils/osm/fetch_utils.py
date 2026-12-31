@@ -32,6 +32,10 @@ class OsmFetchSettings(NamedTuple):
 # old query (which lack the new features) are not reused for up to 30 days.
 _CACHE_KIND_VERSIONS = {
     "GREENSPACE": 3,  # 2: + landuse=vineyard/orchard; 3: + landuse/natural=grass relations
+    # 2: without the slopes mapped as areas (SKISLOPEAREA)
+    **dict.fromkeys(
+        ("SKISLOPE", "SKINORDIC", "SKINOVICE", "SKIINTERMEDIATE", "SKIADVANCED", "SKIFREERIDE"), 2
+    ),
 }
 
 

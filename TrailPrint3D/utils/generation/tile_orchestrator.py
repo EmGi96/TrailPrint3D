@@ -266,6 +266,7 @@ def _rtg_handle_trail(zobj, duplicate, singleColorMode):
 
     Returns curveObjs list (may be empty).
     """
+    from ..io_gpx import TRAIL_INDEX_KEY  # deferred to avoid circular import at load time
     from ..mesh_ops import (
         intersect_trail_with_existing_box,  # deferred to avoid circular import at load time
     )
@@ -334,6 +335,9 @@ def _rtg_handle_trail(zobj, duplicate, singleColorMode):
             bpy.ops.transform.translate(value=(0, 0, 1))
             bpy.ops.object.mode_set(mode="OBJECT")
             dup.name = f"{zobj.name}_TRAIL_{i}"
+            # *dup* is a copy of the tile, so it has none of the trail's tags.
+            if TRAIL_INDEX_KEY in trail:
+                dup[TRAIL_INDEX_KEY] = trail[TRAIL_INDEX_KEY]
             dup_name = dup.name
             intersect_trail_with_existing_box(dup, trail)
             if dup_name in bpy.data.objects:
@@ -708,6 +712,7 @@ def runTileGeneration(
     progress_end=1.0,
     snap_trails=False,
     multitile_start_index=None,
+    keep_edge=False,
 ):
     """Run the generation pipeline's back half on already-placed tile objects.
 
@@ -750,6 +755,10 @@ def runTileGeneration(
     gets its own MultitileIndex counting up from here, stamped on the tile
     and on every object generated for it (metadata.set_multitile_index).
 
+    keep_edge: the Map Generator's tile keeps its outer edge whole in Single
+    Extruder Mode (keep_edge.py). True, or the world-space outline it is
+    going to be cut to afterwards.
+
     Does NOT export -- unlike runGeneration's own Phase 18, a single call
     here doesn't necessarily mean the caller's final deliverable is ready
     (the puzzle generator's blank, for instance, is a single tile here but
@@ -779,6 +788,7 @@ def runTileGeneration(
     # overlay never gets stuck open under manage_overlay=False callers either.
     try:
         gen = _rtg_build_gen()
+        gen.runtime.keepEdge = keep_edge
 
         start_time = time.time()
 
@@ -1019,9 +1029,13 @@ def generateJustTrail(material="TRAIL", raycast=True):
     before the terrain exists (see runTileGeneration's snap_trails)."""
     from ..geo import (  # deferred to avoid circular import at load time
         convert_to_blender_coordinates,
+        projection_origin_lon,
+        segments_near_lon,
         separate_duplicate_xy,
+        unbroken_segments,
     )
     from ..io_gpx import (  # deferred to avoid circular import at load time
+        TRAIL_INDEX_KEY,
         mark_trail_source,
         read_gpx_file,
         trail_snaps_to_terrain,
@@ -1053,7 +1067,14 @@ def generateJustTrail(material="TRAIL", raycast=True):
     bpy.ops.object.select_all(action="DESELECT")
 
     try:
-        separate_paths = read_gpx_file()
+        # A trail across the 180 degree meridian in one piece, on the same
+        # turn of the world as the map.
+        origin_lon = projection_origin_lon()
+        separate_paths = (
+            unbroken_segments(read_gpx_file())
+            if origin_lon is None
+            else segments_near_lon(read_gpx_file(), origin_lon)
+        )
     except Exception:  # noqa: BLE001 — GPX/IGC parsing can raise many unpredictable types
         show_message_box(f"Something went Wrong reading the GPX. Type {type}")
     coordinates = [item for sublist in separate_paths for item in sublist]
@@ -1129,6 +1150,8 @@ def generateJustTrail(material="TRAIL", raycast=True):
 
     # IGC trails keep their own elevation: tag them so no later snap moves them.
     mark_trail_source(curveObj, props.file_path)
+    if curveObj:
+        curveObj[TRAIL_INDEX_KEY] = 1 if material == "YELLOW" else 0
 
     # Raycast the curve points onto the Mesh surface
     if curveObj and trail_snaps_to_terrain(curveObj, overwritePathElevation) and raycast:

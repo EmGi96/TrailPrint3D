@@ -14,9 +14,14 @@ from shapely import clip_by_rect
 from shapely.geometry import LineString, MultiLineString, Point, Polygon, box
 
 from .. import progress as _progress
+from . import min_area as _min_area
+from . import own_modes
 from .dataclasses import GenerationContext
 from .geometry2d import polygonize, union_all
 from .osm import extras as _extras
+
+# Squares closer together than this (mm) are joined.
+_SQUARE_GAP = 0.6
 
 _COLORING_EMPTY = object()
 _COLORING_PAINTED = object()
@@ -324,6 +329,25 @@ def _fetch_all_kinds_parallel(
     return results
 
 
+_OLD_AREA_ATTRS = {
+    "WATER": "col_wArea",
+    "FOREST": "col_fArea",
+    "SCREE": "col_scrArea",
+    "CITY": "col_cArea",
+    "GREENSPACE": "col_grArea",
+    "FARMLAND": "col_faArea",
+    "GLACIER": "col_glArea",
+}
+
+
+def _is_river_area(tags):
+    """A river, stream or canal mapped as an area."""
+    tags = tags or {}
+    return tags.get("waterway") == "riverbank" or tags.get("water") in (
+        "river", "stream", "canal", "rapids", "oxbow", "ditch", "drain",
+    )
+
+
 def coloring_main(
     gen: GenerationContext,
     kind="WATER",
@@ -332,6 +356,8 @@ def coloring_main(
     prebuilt_geom=None,
     min_area=None,
     lines_out=None,
+    region_out=None,
+    planned=False,
 ):
     """Build one coloring element (*kind*) from OSM data and paint it onto,
     or build it as solids against, the map.
@@ -340,6 +366,10 @@ def coloring_main(
     from another source (ESA WorldCover, satellite.landcover_polygons) --
     skips the OSM fetch and feeds the same union/clip/smooth/extrude steps.
     min_area: overrides the kind's own OSM area threshold.
+    region_out: a dict for what the element covers, which is planned further
+    before it is built (generation/part_plan.py). Gets "region", and "rivers":
+    the middle lines of water mapped as lines. Nothing is built then.
+    planned: *prebuilt_geom* is such a planned region, built exactly as it is.
     """
     from . import geometry2d as _g2d  # Shapely-based 2D geometry helpers
     from .geo import (
@@ -401,20 +431,8 @@ def coloring_main(
         clipped = poly.intersection(_query_bbox_poly)
         return clipped if not clipped.is_empty else None
 
-    if kind == "WATER":
-        col_Area = bpy.context.scene.tp3d.col_wArea
-    elif kind == "FOREST":
-        col_Area = bpy.context.scene.tp3d.col_fArea
-    elif kind == "SCREE":
-        col_Area = bpy.context.scene.tp3d.col_scrArea
-    elif kind == "CITY":
-        col_Area = bpy.context.scene.tp3d.col_cArea
-    elif kind == "GREENSPACE":
-        col_Area = bpy.context.scene.tp3d.col_grArea
-    elif kind == "FARMLAND":
-        col_Area = bpy.context.scene.tp3d.col_faArea
-    elif kind == "GLACIER":
-        col_Area = bpy.context.scene.tp3d.col_glArea
+    if kind in _OLD_AREA_ATTRS:
+        col_Area = _min_area.min_area(bpy.context.scene.tp3d, _OLD_AREA_ATTRS[kind])
     elif kind in _extras.EXTRA_KIND_NAMES:
         # 0 for lines -- a thin line's own ribbon area is no measure of its worth.
         col_Area = _extras.area_threshold(bpy.context.scene.tp3d, kind)
@@ -422,13 +440,16 @@ def coloring_main(
         col_Area = 0.0
     if min_area is not None:
         col_Area = min_area
+    # A bit of a river isn't small, and an island in water isn't a patch of it.
+    _river_area = min(col_Area, _min_area.RIVER_AREA) if kind == "WATER" else col_Area
+    _river_bodies = []
 
-    elementMode = gen.settings.elementMode
+    elementMode = own_modes.element_mode(bpy.context.scene.tp3d, kind)
     flatten_water_top = bpy.context.scene.tp3d.col_wFlattenTop
     # Paint on Map: Insert recesses the water even with flattening off
     paint_water_pocket = flatten_water_top or bpy.context.scene.tp3d.col_wInsert > 0
     exportformat = "STL"
-    if elementMode == "PAINT":
+    if own_modes.anything_painted(bpy.context.scene.tp3d):
         exportformat = "OBJ"
 
     bpy.context.scene.tp3d.exportformat = exportformat
@@ -453,6 +474,7 @@ def coloring_main(
 
     pos_geoms = []
     neg_geoms = []
+    river_lines = []  # their middle lines
     river_geoms = []  # WATER ribbons built from open ways (rivers/streams), tracked separately so smoothing can skip only these
     _dbg_filtered_small = []  # polygons dropped for being below col_Area (debug only)
 
@@ -465,8 +487,9 @@ def coloring_main(
     # extras.ribbon_half_width -- and kept out of Taubin smoothing like rivers.
     _is_extra = kind in _extras.EXTRA_KIND_NAMES
     _extra_line_width = (
-        _extras.line_width(bpy.context.scene.tp3d, kind) if _is_extra else 0.0
+        _extras.line_width(bpy.context.scene.tp3d, kind, scaleHor) if _is_extra else 0.0
     )
+    _wall_multiplier = bpy.context.scene.tp3d.el_xWallMultiplier
 
     cntr = 0
     _t_tiles_start = time.time()
@@ -573,6 +596,23 @@ def coloring_main(
         nodes = build_osm_nodes(data)
         bodies, negatives = extract_multipolygon_bodies(data["elements"], nodes)
         total_fetched += n_features + len(bodies) + len(negatives)
+        if kind == "WATER":
+            _rivers = [
+                el for el in data["elements"]
+                if el["type"] == "relation" and _is_river_area(el.get("tags"))
+            ]
+            if _rivers:
+                _ways = [el for el in data["elements"] if el["type"] == "way"]
+                for coords in extract_multipolygon_bodies(_ways + _rivers, nodes)[0]:
+                    poly = _g2d.xy_ring_to_polygon(
+                        [
+                            convert_to_blender_coordinates(lat, lon, ele, 0)[:2]
+                            for lat, lon, ele in coords
+                        ]
+                    )
+                    poly = _clip_to_query_bbox(poly)
+                    if poly is not None and not poly.is_empty:
+                        _river_bodies.append(poly)
 
         # Track ways already consumed by relations to avoid duplicate geometry
         relation_way_ids = set()
@@ -615,7 +655,7 @@ def coloring_main(
             ]
             poly = _g2d.xy_ring_to_polygon(xy)
             poly = _clip_to_query_bbox(poly)
-            if poly is not None and not poly.is_empty and poly.area >= col_Area:
+            if poly is not None and not poly.is_empty and poly.area >= _river_area:
                 neg_geoms.append(poly)
                 waterCreated += 1
             else:
@@ -651,6 +691,8 @@ def coloring_main(
                 poly = _clip_to_query_bbox(poly)
                 if poly is not None and not poly.is_empty:
                     pos_geoms.append(poly)
+                    if kind == "WATER" and _is_river_area(_tags):
+                        _river_bodies.append(poly)
                     waterCreated += 1
                 else:
                     waterDeleted += 1
@@ -661,7 +703,9 @@ def coloring_main(
                 # lines_out, see below.
                 xy = [(x, y) for x, y, _ in coords]
                 _hw = (
-                    _extras.ribbon_half_width(kind, _tags, scaleHor, _extra_line_width)
+                    _extras.ribbon_half_width(
+                        kind, _tags, scaleHor, _extra_line_width, _wall_multiplier
+                    )
                     if _is_extra
                     else half_width
                 )
@@ -671,6 +715,8 @@ def coloring_main(
                     pos_geoms.append(ribbon)
                     if kind == "WATER" or _is_extra:
                         river_geoms.append(ribbon)
+                    if kind == "WATER":
+                        river_lines.append(xy)
                     waterCreated += 1
                 else:
                     waterDeleted += 1
@@ -726,7 +772,7 @@ def coloring_main(
 
     # ── Shapely: union all → subtract negatives → area-filter → ONE mesh ────────────
     _t_shapely = time.time()
-    _smooth_r = int(gen.elevation.el_Smoothing * 20)
+    _smooth_r = 0 if planned else int(gen.elevation.el_Smoothing * 20)
     merged_pos = _g2d.union(pos_geoms)
     merged_neg = _g2d.union(neg_geoms)
     final_geom = _g2d.subtract(merged_pos, merged_neg)
@@ -794,14 +840,20 @@ def coloring_main(
         f"  [coloring_main] Shapely union+subtract ({kind}): {time.time() - _t_shapely:.3f}s  pos={len(pos_geoms)}  neg={len(neg_geoms)}"
     )
 
+    if kind == "PLAZA" and final_geom is not None and not final_geom.is_empty:
+        # A square is often mapped in pieces: close the slits between them,
+        # too thin to print.
+        final_geom = _g2d.validate(
+            final_geom.buffer(_SQUARE_GAP / 2, quad_segs=3).buffer(-_SQUARE_GAP / 2, quad_segs=3)
+        )
+
     # An extra's lines -- its ribbons: ski lifts, pistes, railways,
     # runways, a custom Line slot, an Area slot's open ways -- are built
     # like roads: a strip standing on the map in the element's color
     # (elements._rg_build_line_roads), not painted or flush. They go to
     # *lines_out*; only the areas (closed ways, area=yes) carry on from
     # here. Unlike roads they have their own height (extras.line_height)
-    # and never go into the texture: Paint Roads (tex_include_roads)
-    # leaves them standing on the map.
+    # and never go into the texture: Paint Roads leaves them standing on the map.
     if (
         lines_out is not None
         and _is_extra
@@ -836,18 +888,43 @@ def coloring_main(
         )
         return _COLORING_FILTERED
 
-    if gen.texture.useTexture:
+    _river_marks = None
+    if kind == "WATER" and _river_area < col_Area:
+        _river_marks = _g2d.union([*river_geoms, *_river_bodies])
+        if _river_marks is not None:
+            from shapely import prepare
+
+            prepare(_river_marks)
+
+    def _keep_patch(poly):
+        """Big enough, or a bit of a river (Smallest area)."""
+        if planned or poly.area >= col_Area:
+            return True
+        return (
+            poly.area >= _river_area
+            and _river_marks is not None
+            and _river_marks.intersects(poly)
+        )
+
+    if region_out is not None:
+        kept = [p for p in _g2d.iter_polygons(final_geom) if _keep_patch(p)]
+        if not kept:
+            return _COLORING_FILTERED
+        region_out["region"] = _g2d.union(kept)
+        region_out["rivers"] = river_lines
+        return _COLORING_PAINTED
+
+    if gen.texture.useTexture and elementMode == "PAINT":
         if col_Area > 0:
-            filtered_parts = [
-                p for p in _g2d.iter_polygons(final_geom, min_area=col_Area)
-            ]
+            filtered_parts = [p for p in _g2d.iter_polygons(final_geom) if _keep_patch(p)]
             final_geom = _g2d.union(filtered_parts) if filtered_parts else final_geom
         if kind == "WATER" and paint_water_pocket:
             _flatten_painted_water(gen, map, polygon=final_geom)
+        gen.runtime.paintedRegions[kind] = final_geom
         return _ColoringTextureResult(kind=kind, polygon=final_geom)
 
     # Smooth raw OSM GPS-traced nodes so extruded solids have clean edges.
-    _simplified = final_geom.simplify(0.075, preserve_topology=True)
+    _simplified = final_geom.simplify(0.004 if planned else 0.075, preserve_topology=True)
     _simplified = _g2d.validate(_simplified)
     if _simplified is not None and not _simplified.is_empty:
         final_geom = _simplified
@@ -855,7 +932,7 @@ def coloring_main(
     _t_mesh = time.time()
     result_meshes = []
     _dbg_kept = []  # area-filtered polygons that actually become meshes (debug)
-    for i, poly in enumerate(_g2d.iter_polygons(final_geom, min_area=col_Area)):
+    for i, poly in enumerate(p for p in _g2d.iter_polygons(final_geom) if _keep_patch(p)):
         if bpy.app.debug:
             _dbg_kept.append(poly)
         m = _g2d.polygon_to_mesh(f"{kind}_{i}", poly)
@@ -863,7 +940,7 @@ def coloring_main(
             result_meshes.append(m)
     if bpy.app.debug:
         for poly in _g2d.iter_polygons(final_geom):
-            if poly.area < col_Area:
+            if not _keep_patch(poly):
                 _dbg_filtered_small.append(poly)
     print(
         f"  [coloring_main] polygon_to_mesh ({kind}, {len(result_meshes)} parts): {time.time() - _t_mesh:.3f}s"
@@ -1019,13 +1096,12 @@ def coloring_main(
             map, merged_object, touch=_extras.is_line_kind(kind)
         )
 
+        _painted_geom = _g2d.union([p for p in _g2d.iter_polygons(final_geom) if _keep_patch(p)])
+        gen.runtime.paintedRegions[kind] = _painted_geom
         if kind == "WATER" and paint_water_pocket and merged_object.active_material:
             _water_idx = map.data.materials.find(merged_object.active_material.name)
             if _water_idx >= 0:
-                _water_geom = _g2d.union(
-                    list(_g2d.iter_polygons(final_geom, min_area=col_Area))
-                )
-                _flatten_painted_water(gen, map, _water_geom, mat_index=_water_idx)
+                _flatten_painted_water(gen, map, _painted_geom, mat_index=_water_idx)
 
         print(f"PAINTING ({kind})")
         if bpy.app.debug:
@@ -1172,7 +1248,7 @@ def coloring_main(
         # fall below col_Area. Without this filter they become tiny cutters
         # that punch unwanted holes in lower-priority elements.
         fp = _g2d.footprint_with_holes(zobj)
-        if fp is None or fp.area < col_Area:
+        if fp is None or not _keep_patch(fp):
             if bpy.app.debug and fp is not None:
                 _dbg_filtered_small.append(fp)
             bm.free()
@@ -1763,19 +1839,29 @@ def cut_water_pocket(
     return True
 
 
+def water_insert_margin(tp3d):
+    """How much of Extra Map Height (mm) Water Insert must leave."""
+    from .. import constants as _const  # deferred to avoid circular import at load time
+
+    from ..props import single_extruder_active  # deferred to avoid circular import at load time
+
+    if own_modes.element_mode(tp3d, "WATER") == own_modes.SINGLE or single_extruder_active(tp3d):
+        return _const.WATER_INSERT_MARGIN_SINGLE
+    return _const.WATER_INSERT_MARGIN
+
+
 def effective_water_insert(tp3d):
-    """col_wInsert capped to minThickness - WATER_INSERT_MARGIN (never
+    """col_wInsert capped to minThickness - water_insert_margin (never
     negative) -- deeper would sink the water through the bottom of the map.
     Independent of Flatten Water Surface: without flattening the water keeps
     following the terrain, just sunk by this amount."""
-    from .. import constants as _const  # deferred to avoid circular import at load time
-
-    cap = max(0.0, tp3d.minThickness - _const.WATER_INSERT_MARGIN)
+    margin = water_insert_margin(tp3d)
+    cap = max(0.0, tp3d.minThickness - margin)
     if tp3d.col_wInsert > cap:
         print(f"  [water insert] {tp3d.col_wInsert}mm capped to {cap}mm (Extra Map Height {tp3d.minThickness}mm)")
         # add_warning collapses duplicates, so calling this per water body/tile is fine
         water_insert = tp3d.col_wInsert
-        extra_map_height = _const.WATER_INSERT_MARGIN
+        extra_map_height = margin
         _progress.WarningsOverlay.add_warning(
             _rpt("Water Insert {water_insert:g}mm is deeper than Extra Map Height allows -- capped to {cap:g}mm (Extra Map Height -{extra_map_height:g}mm)").format(
                 water_insert=water_insert,
@@ -1947,7 +2033,10 @@ def _flatten_painted_ocean(gen: GenerationContext, map_obj, polygon):
     the paint texture is generated, same as the WATER call.
     """
     tp3d = bpy.context.scene.tp3d
-    if not (tp3d.col_wFlattenTop or tp3d.col_wInsert > 0) or polygon is None or polygon.is_empty:
+    if polygon is None or polygon.is_empty:
+        return
+    gen.runtime.paintedRegions["OCEAN"] = polygon
+    if not (tp3d.col_wFlattenTop or tp3d.col_wInsert > 0):
         return
     if gen.texture.useTexture:
         _flatten_painted_water(gen, map_obj, polygon)
@@ -2696,9 +2785,9 @@ def createOcean(gen: GenerationContext, prefetched_coastline, scaleHor, tile):
         f"  [ocean] bbox_bl: x=[{bbox_bl[0]:.3f}, {bbox_bl[2]:.3f}]  y=[{bbox_bl[1]:.3f}, {bbox_bl[3]:.3f}]"
     )
 
-    elementMode = bpy.context.scene.tp3d.elementMode
+    elementMode = own_modes.element_mode(bpy.context.scene.tp3d, "OCEAN")
 
-    if gen.texture.useTexture:
+    if gen.texture.useTexture and elementMode == "PAINT":
         # Skip building any Blender mesh — return the Shapely polygon so the
         # texture rasterizer can paint it like every other OSM element.
         rdp_eps = _ocean_rdp_epsilon(bpy.context.scene.tp3d)
@@ -2857,9 +2946,9 @@ def createOceanFromWaterPolygons(gen: GenerationContext, scaleHor, tile):
         )
         return None
 
-    elementMode = bpy.context.scene.tp3d.elementMode
+    elementMode = own_modes.element_mode(bpy.context.scene.tp3d, "OCEAN")
 
-    if gen.texture.useTexture:
+    if gen.texture.useTexture and elementMode == "PAINT":
         # Same texture-paint short-circuit as createOcean(): hand back the
         # Shapely polygon for the rasterizer, no Blender mesh needed.
         _ocean_geom = union_all(ocean_polys)

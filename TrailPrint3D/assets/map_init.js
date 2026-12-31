@@ -92,28 +92,20 @@ var baseLayers = {
         referrerPolicy: TP3D_TILE_REFERRER_POLICY,
         attribution: OSM_ATTRIBUTION
     }),
-    'Satellite': L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
-        referrerPolicy: TP3D_TILE_REFERRER_POLICY,
-        attribution: 'Tiles &copy; Esri &mdash; Source: Esri, Maxar, Earthstar Geographics, and the GIS User Community'
-    }),
+    // Mapterhorn (mapterhorn_layer.js).
+    'Satellite': tp3dMapterhornLayer,
     // Replaces CARTO's Voyager, which now serves an "API KEY REQUIRED"
     // placeholder for every tile without a per-project key (and any key
     // embedded here would be shared and exhausted across every install).
-    // Both of these are keyless: OpenTopoMap is free OSM-based topo
-    // (contours + hillshade, handy for judging terrain before printing, fair
-    // use, tops out at z17); Esri's World Topo Map is the same arcgisonline
-    // server the Satellite layer already uses, with a cleaner Voyager-like
-    // look. A previously saved 'Voyager' selection just fails the
+    // OpenTopoMap is keyless: free OSM-based topo (contours + hillshade, handy
+    // for judging terrain before printing, fair use, tops out at z17). A saved
+    // background that's gone ('Voyager', 'Esri Topo') just fails the
     // `baseLayers[s.baseLayer]` check in each page's restoreState and falls
     // back to the OpenStreetMap default.
     'Topographic': L.tileLayer('https://tile.opentopomap.org/{z}/{x}/{y}.png', {
         maxZoom: 17,
         referrerPolicy: TP3D_TILE_REFERRER_POLICY,
         attribution: 'Map data: ' + OSM_ATTRIBUTION + ', SRTM | Style: &copy; <a href="https://opentopomap.org" target="_blank">OpenTopoMap</a> (CC-BY-SA)'
-    }),
-    'Esri Topo': L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}', {
-        referrerPolicy: TP3D_TILE_REFERRER_POLICY,
-        attribution: 'Tiles &copy; Esri &mdash; Esri and the GIS User Community'
     })
 };
 var activeBaseLayerName = 'OpenStreetMap';

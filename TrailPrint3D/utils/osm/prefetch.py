@@ -19,6 +19,7 @@ import math
 import threading
 
 from ... import constants as const
+from ..min_area import min_area
 from . import bbox_snap
 from . import extras as _extras
 
@@ -238,7 +239,8 @@ def plan_landcover_prefetch(tp3d, payload):
         "landcover": {
             "boxes": boxes,
             "kinds": active_landcover_kinds(tp3d),
-            "min_feature_area": float(tp3d.el_wcMinFeatureArea),
+            "min_feature_area": min_area(tp3d, "el_wcMinFeatureArea"),
+            "min_island_area": float(tp3d.el_oMinIslandArea),
             "disable_cache": bool(tp3d.disableCache),
         },
         "skipped": {},
@@ -460,6 +462,7 @@ def landcover_features(lc_plan, progress_callback):
     or (None, False) if no box could be fetched at all.
     """
     from ..satellite import (
+        SatelliteFetchError,
         get_cached_landcover_image,
         landcover_preview_areas,
         min_feature_area_to_px,
@@ -478,12 +481,16 @@ def landcover_features(lc_plan, progress_callback):
             progress_callback(f"Fetching land cover{label}… {round(frac * 100)}%")
 
         report(0.0)
-        tiled = get_cached_landcover_image(
-            min_lat, max_lat, min_lon, max_lon,
-            disable_cache=lc_plan["disable_cache"],
-            progress_cb=report,
-            cache_only=lc_plan.get("cache_only", False),
-        )
+        try:
+            tiled = get_cached_landcover_image(
+                min_lat, max_lat, min_lon, max_lon,
+                disable_cache=lc_plan["disable_cache"],
+                progress_cb=report,
+                cache_only=lc_plan.get("cache_only", False),
+            )
+        except (SatelliteFetchError, OSError) as e:
+            print(f"WorldCover preview: {e}")
+            continue
         progress_callback(f"Building preview{label}…")
         pixels = stitch_landcover_pixels(tiled)
         if pixels is None:
@@ -493,8 +500,12 @@ def landcover_features(lc_plan, progress_callback):
         min_area_px = min_feature_area_to_px(
             lc_plan["min_feature_area"], *box["map_units"], img_w, img_h
         )
+        min_island_px = min_feature_area_to_px(
+            lc_plan.get("min_island_area", 0.0), *box["map_units"], img_w, img_h
+        )
         areas = landcover_preview_areas(
-            pixels, min_lat, max_lat, min_lon, max_lon, lc_plan["kinds"], min_area_px
+            pixels, min_lat, max_lat, min_lon, max_lon, lc_plan["kinds"], min_area_px,
+            min_island_px,
         )
         tolerance = max(max_lat - min_lat, max_lon - min_lon) / 4000.0
         for area_id, kind, polygon in areas:
@@ -683,6 +694,8 @@ def features_from_tiles(fetched, progress_callback=None):
                 tags = el.get("tags") or {}
                 if el_type == "way" and not tags and el["id"] in member_way_ids:
                     continue  # skeleton way, drawn as part of its relation
+                if kind == "STREETS" and "PLAZA" in fetched and _extras.is_pedestrian_area(tags):
+                    continue  # drawn as a square
                 if len(features) >= MAX_FEATURES:
                     truncated = True
                     continue
@@ -720,7 +733,9 @@ def features_from_tiles(fetched, progress_callback=None):
                 seen.add(key)
                 feature = {
                     "id": key,
-                    "kind": kind,
+                    # The preview always shows a slope's difficulty, whatever
+                    # Color by Difficulty is set to.
+                    "kind": _extras.slope_kind(tags) if kind == "SKISLOPE" else kind,
                     "line": is_line,
                     "name": tags.get("name", ""),
                     "sub": highway_tier.get(tags.get("highway"), "") if kind == "STREETS" else "",
