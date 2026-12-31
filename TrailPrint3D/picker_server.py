@@ -503,7 +503,8 @@ def _open_in_window(server, op_id, failure_message) -> dict:
 
 # "My Maps" (picker_ui.js): POST /library_open {id} and /library_delete {id},
 # handled on the main thread by process_library_requests -- called next to
-# process_generator_switch from every generator operator's modal().
+# process_generator_switch from every generator operator's modal(). Also
+# POST /map_file_open, the text of a .tp3d map file (map_file.py).
 _pending_library: 'queue.Queue[dict]' = queue.Queue()
 
 
@@ -555,6 +556,19 @@ def process_library_requests(server) -> bool:
                 request["result"] = _open_in_window(
                     server, "post_process_generator",
                     "The map was loaded into Blender, but Post-processing couldn't open it.")
+                switched = request["result"]["ok"]
+        elif request["action"] == "open_map_file":
+            # A .tp3d map file (site menu): its settings go into the Map
+            # Generator, which opens in the page's window.
+            from . import map_file
+
+            try:
+                page = map_file.open_file(bpy.context, map_file.parse(request["text"]))
+            except map_file.MapFileError as e:
+                request["result"] = {"ok": False, "message": str(e)}
+            else:
+                set_pending_restore({"page": _history_key(pathlib.Path("map_generator.html")), "settings": page})
+                request["result"] = _open_in_window(server, "map_generator", "Could not open the Map Generator.")
                 switched = request["result"]["ok"]
         elif request["action"] == "rename":
             name = library.rename_map(scene, map_id, request.get("name", ""))
@@ -1178,7 +1192,7 @@ _HTML_PATH = pathlib.Path(__file__).parent / 'premium' / 'generators' / 'multiti
 # __PORT__ already gets substituted below.
 _ASSETS_DIR = pathlib.Path(__file__).parent / 'assets'
 _COMMON_CSS_PATH = _ASSETS_DIR / 'picker_common.css'
-_PICKER_UI_JS_PATHS = [_ASSETS_DIR / name for name in ('site_menu.js', 'picker_ui.js')]
+_PICKER_UI_JS_PATHS = [_ASSETS_DIR / name for name in ('map_file.js', 'site_menu.js', 'picker_ui.js')]
 # The satellite background first: map_init.js lists it.
 _MAP_INIT_JS_PATHS = [_ASSETS_DIR / name for name in ('mapterhorn_layer.js', 'map_init.js')]
 _LOCATION_PANEL_JS_PATH = _ASSETS_DIR / 'location_panel.js'
@@ -1980,6 +1994,13 @@ def _find_chromium() -> str | None:
     return None
 
 
+def _script_json(value: bytes) -> str:
+    """JSON for use inside a page's <script>: a "</script>" in a text (an
+    opened map file brings texts from someone else) must not end it, nor a
+    "__TOKEN__" in one be filled in."""
+    return value.decode('utf-8').replace('<', '\\u003c').replace('__', '_\\u005f')
+
+
 class _Handler(BaseHTTPRequestHandler):
     result_path: str = ''
     existing_maps_json: bytes = b'[]'
@@ -2032,6 +2053,15 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header('Content-Type', content_type)
         self.send_header('Content-Length', str(len(body)))
         self.send_header('Cache-Control', 'max-age=3600')
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _send_json(self, value):
+        body = json.dumps(value).encode('utf-8')
+        self.send_response(200)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('Content-Length', str(len(body)))
         self.end_headers()
         self.wfile.write(body)
 
@@ -2121,6 +2151,14 @@ class _Handler(BaseHTTPRequestHandler):
             self.send_header('Content-Length', str(len(body)))
             self.end_headers()
             self.wfile.write(body)
+            return
+        if self.path == '/map_file_pending':
+            # map_file.js: whether this is the Map Generator, and what an
+            # opened map file still has to do there (map_file.pending).
+            from . import map_file
+
+            is_map = _GENERATOR_OF_PAGE.get(pathlib.Path(self.html_path).stem) == 'map_generator'
+            self._send_json({'mapGenerator': is_map, 'pending': map_file.pending() if is_map else None})
             return
         if self.path == '/slicer_profiles':
             # Main-thread-built snapshot, see process_slicer_profile_requests.
@@ -2533,8 +2571,8 @@ class _Handler(BaseHTTPRequestHandler):
             .replace('__ELEMENT_SOURCE_JS__', 'var ELEMENT_SOURCE = ' + json.dumps(self.element_source)
                      + '; var BUILDINGS_LIMIT_KM = ' + json.dumps(const.BUILDINGS_MAXSIZE) + ';')
             .replace('__ELEMENT_STATUS_JS__', _ELEMENT_STATUS_JS_PATH.read_text(encoding='utf-8'))
-            .replace('__SETTINGS_STATE_JS__', 'var SETTINGS_STATE = ' + self.settings_state_json.decode('utf-8') + ';')
-            .replace('__ADVANCED_SETTINGS_STATE_JS__', 'var ADVANCED_SETTINGS_STATE = ' + self.advanced_settings_json.decode('utf-8') + ';')
+            .replace('__SETTINGS_STATE_JS__', 'var SETTINGS_STATE = ' + _script_json(self.settings_state_json) + ';')
+            .replace('__ADVANCED_SETTINGS_STATE_JS__', 'var ADVANCED_SETTINGS_STATE = ' + _script_json(self.advanced_settings_json) + ';')
             .replace('__COLOR_STYLES_JS__', 'var TP3D_COLOR_STYLES = ' + self.color_styles_json.decode('utf-8') + ';')  # ── COLOR STYLES
             .replace('__SETTINGS_MODAL_JS__', '\n'.join(path.read_text(encoding='utf-8') for path in _SETTINGS_MODAL_JS_PATHS))
             .replace('__HISTORY_PANEL_JS__', _HISTORY_PANEL_JS_PATH.read_text(encoding='utf-8'))
@@ -2841,6 +2879,39 @@ class _Handler(BaseHTTPRequestHandler):
             self.send_header('Content-Length', str(len(out)))
             self.end_headers()
             self.wfile.write(out)
+            return
+        if self.path == '/map_file_open':
+            length = int(self.headers.get('Content-Length', 0))
+            text = self.rfile.read(length).decode('utf-8', errors='replace')
+            request = {'action': 'open_map_file', 'text': text, 'done': threading.Event()}
+            _pending_library.put(request)
+            if request['done'].wait(timeout=60):
+                reply = request['result']
+            else:
+                reply = {'ok': False, 'message': 'Blender did not respond, please try again.'}
+            self._send_json(reply)
+            return
+        if self.path == '/map_file_dismiss':
+            from . import map_file
+
+            self.rfile.read(int(self.headers.get('Content-Length', 0)))
+            map_file.dismiss()
+            self._send_json({'ok': True})
+            return
+        if self.path == '/map_link':
+            # The Map Generator's copy button: a link that opens this map in
+            # the web app (map_link.build).
+            from . import map_link
+
+            try:
+                data = json.loads(self.rfile.read(int(self.headers.get('Content-Length', 0))))
+                reply = {'ok': True, **map_link.build(
+                    data, json.loads(self.settings_state_json), json.loads(self.advanced_settings_json),
+                    json.loads(self.element_states_json), json.loads(self.color_styles_json))}
+            except (KeyError, TypeError, ValueError) as e:
+                print(f"[TP3D picker] could not make a map link: {e}")
+                reply = {'ok': False}
+            self._send_json(reply)
             return
         if self.path == '/switch_generator':
             # Answered once the main thread has opened the other generator

@@ -1735,7 +1735,8 @@ function tp3dSetSendState(ready, reason) {
         hint.id = 'sendHint';
         hint.className = 'send-hint';
         hint.setAttribute('aria-live', 'polite');
-        btn.parentNode.insertBefore(hint, btn.nextSibling);
+        // The copy button (map_file.js) shares the button's row.
+        (document.getElementById('tp3dCopyLink') || btn).after(hint);
         btn.setAttribute('aria-describedby', 'sendHint');
     }
     var text = ready ? '' : (reason || '');

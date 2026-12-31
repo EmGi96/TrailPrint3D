@@ -794,19 +794,44 @@ def test_dovetails_reach_every_edge_of_a_rectangle():
     assert area.bounds[3] < 25
 
 
-def test_dovetails_small_map_gets_no_connectors():
-    """Maps of 75 mm or less get smaller dovetails, which no connector in
-    connectors.blend fits: the cut still happens, with a warning."""
-    a = _terrain_map("SmallTile", size=60.0)
-    _select([a])
-    session = _session([a])
-    result = session.apply(bpy.context, "dovetails", {"sides": {"SmallTile": [0]}})
-    assert result["messages"][0]["level"] == "INFO", _messages_text(result)
-    assert bpy.data.objects["SmallTile"].get("Dovetail")
-    assert any(m["level"] == "WARNING" and "75 mm" in m["text"] for m in result["messages"]), \
-        _messages_text(result)
-    assert not [o for o in bpy.context.scene.objects if o.get("Object type") == "CONNECTOR"]
+def test_dovetails_small_maps_get_connectors_that_fit():
+    """Maps up to 50 mm get 5 mm dovetails, up to 75 mm 10 mm ones, bigger
+    ones 15 mm: each map gets the connectors of its own size, side by side
+    in one block."""
+    a = _terrain_map("SmallTile", size=50.0)
+    b = _terrain_map("MediumTile", size=75.0, offset=(80.0, 0.0))
+    c = _terrain_map("LargeTile", size=100.0, offset=(180.0, 0.0))
+    _select([a, b, c])
+    session = _session([a, b, c])
+    result = session.apply(bpy.context, "dovetails", {
+        "sides": {"SmallTile": [0, 1], "MediumTile": [2], "LargeTile": [0]}})
+    assert [m["level"] for m in result["messages"]] == ["INFO"], _messages_text(result)
+    connectors = [o for o in bpy.context.scene.objects if o.get("Object type") == "CONNECTOR"]
+    got = sorted((o["PARENT"].name, o.name.split(".")[0], round(o.dimensions.x)) for o in connectors)
+    assert got == [
+        ("LargeTile", "MapConnector0mm", 27),
+        ("MediumTile", "MapConnectorMedium0mm", 18),
+        ("SmallTile", "MapConnectorSmall0mm", 9),
+        ("SmallTile", "MapConnectorSmall0mm", 9),
+    ], got
+    boxes = [_world_box(o) for o in connectors]
+    assert all(abs(box[2]) < 1e-4 for box in boxes), boxes
+    for i, p in enumerate(boxes):
+        for q in boxes[:i]:
+            assert p[3] < q[0] or q[3] < p[0] or p[4] < q[1] or q[4] < p[1], (p, q)
     session.dispose()
+
+
+def test_every_map_connector_is_in_the_library():
+    from TrailPrint3D.operators import CONNECTOR_PREFIXES, add_map_connectors
+
+    a = _terrain_map("TileA")
+    for size, prefix in CONNECTOR_PREFIXES.items():
+        for spacing in range(11 if size == 15 else 6):
+            made = add_map_connectors([a], 1, spacing, sizes=[size])
+            assert [o.name for o in made] == [f"{prefix}{spacing}mm"], (size, spacing, made)
+    # Without sizes: the 15 mm ones, as the Multi Tile Generator calls it.
+    assert [o.name.split(".")[0] for o in add_map_connectors([a], 2, 3)] == ["MapConnector3mm"] * 2
 
 
 def _world_box(obj):

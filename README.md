@@ -22,6 +22,7 @@ Use the language selector above the generator menu to switch between English, Si
 - **Medal Holder Generator** and **Backplate Generator** — accessories built to fit your maps
 - **Post-processing page** — a 3D view of your existing maps with every post-processing tool (see below)
 - Location search (city or lat/lon), several map backgrounds, a generation history, built-in tutorials and a Settings menu on every page
+- A copy button beside Generate on the Map Generator: a link that opens the same area, shape and settings in the web app
 
 ### Map Generation
 - Import trails from **GPX** and **IGC** files
@@ -60,6 +61,7 @@ All tools are on the **Post-processing page**. It has a 3D preview of your maps,
 - **Pin** — places a pin at GPS coordinates, with an optional socket cut into the terrain; pin on city name <sup>_Premium_</sup>
 - **Backplate** — a backplate with text, made for your map
 - **2D Heightmap** <sup>_Premium_</sup> — imports a 2D image as a heightmap
+- **Map files** — *Save map file* makes a small `.tp3d` file with everything needed to build the map again, including the post-processing. Open it with *Open map file* in the menu (☰), here or in the web app
 
 ### Export
 - Export to **STL**, **OBJ** and **3MF** (3MF uses the [3MF Addon by Clonephaze](https://github.com/Clonephaze/3MF-Blender-Add-on---Maintained))
