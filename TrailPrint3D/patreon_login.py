@@ -112,8 +112,12 @@ def renew_url():
 
 
 def logout():
-    """Forget the login (the token file)."""
-    global status, _cached
+    """Forget the login (the token file), also one that is still under way."""
+    global status, _server, _done, _cached
+    with _lock:
+        if _done is not None:
+            _done.set()
+        _server, _done = None, None
     try:
         os.remove(_token_path())
     except FileNotFoundError:

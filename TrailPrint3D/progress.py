@@ -184,6 +184,13 @@ class SubprocessProgress:
                     pass
             self._proc = None
 
+    def after_finish(self, phase):
+        """More work between finish() and hand_off() (an opened map file's
+        post-processing steps): say so on the card its page still shows."""
+        if self._embedded:
+            with self._lock:
+                self._write({'active': True, 'percent': 0.99, 'phase': str(phase), 'message': ''})
+
     @property
     def embedded(self):
         """True when the last generation's card was shown inside its page."""

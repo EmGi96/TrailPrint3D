@@ -511,6 +511,14 @@ def stamp_generation_notes(obj, elements_on=True):
     )
 
 
+def add_generation_note(obj, text, icon="warn"):
+    """Add one line to the notes stamp_generation_notes recorded on *obj*:
+    *icon* "error", "warn" or "ok" (shown as plain info)."""
+    notes = read_generation_notes(obj)
+    notes["warnings"] = [*(notes.get("warnings") or []), [str(text), icon]]
+    obj[GENERATION_NOTES_PROP] = json.dumps(notes)
+
+
 def read_generation_notes(obj):
     """What stamp_generation_notes recorded on *obj* ({} for an older map)."""
     try:

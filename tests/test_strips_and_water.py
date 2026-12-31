@@ -398,9 +398,10 @@ def test_roads_lost_to_buildings_are_reported():
 
 def test_touching_buildings_and_roofs_are_closed():
     houses = []
-    shapes = ("flat", "gabled", "hipped", "half-hipped", "gambrel", "pyramidal", "skillion", "dome", "onion")
+    shapes = ("flat", "gabled", "hipped", "half-hipped", "gambrel", "pyramidal", "skillion", "dome", "onion",
+              "mansard", "round")
     for i, shape in enumerate(shapes):
-        x = -36 + i * 8
+        x = -44 + i * 8
         tags = {"building": "yes", "roof:shape": shape, "height": "300"}
         # A row sharing walls, one touching at a corner, an L and a courtyard-like U.
         houses += [(tags, _rect(x, 20, x + 3, 24), True), (tags, _rect(x + 3, 20, x + 6, 24), True),

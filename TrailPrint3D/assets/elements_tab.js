@@ -61,7 +61,7 @@ var TP3D_ELEMENTS = {
             tp3dElNum('elSMultiplier', 'Width', '×', 0.1, 0.2, 'Makes all roads wider or narrower than normal.'),
             tp3dElSwitch('elSEnforceMinWidth', 'Widen thin roads', 'Brings roads that are too thin to print up to a printable width.', 'RoadWidening.webp'),
             tp3dElSwitch('elSFlush', 'Level with the ground',
-                'Roads sit in the map instead of standing on it. Contour Lines, Snow and Color by Height are not available on such maps.', null,
+                'Roads sit in the map instead of standing on it. Contour Lines and Color by Height are not available on such maps.', null,
                 function(mode) { return mode !== 'PAINT'; }),
             tp3dElNum('elSHeight', function() { return tp3dElState('elSFlush') ? 'Depth' : 'Height'; }, 'mm', 0.05, 0.2,
                 'How far roads stand out of the map, or how deep they sit when level with the ground.', 'RoadHeight.webp', function(mode) { return mode !== 'PAINT'; })
@@ -724,6 +724,69 @@ function tp3dElNoPaintReason() {
     return 'To paint roads onto the map, turn on "Use Texture" on the Other tab.';
 }
 
+// The same place from each source, and what each one has: [text, OpenStreetMap, ESA].
+var TP3D_SOURCE_PICTURES = [['source/osm', 'OpenStreetMap', 'Streets and houses'],
+    ['source/esa', 'ESA WorldCover', 'Land cover only: the town is a colored area']];
+function tp3dSourceTable() {
+    return [['', 'OSM', 'ESA'],
+        ['Speed', 'Slower, servers often busy', 'Fast'],
+        ['Where', 'Worldwide', 'Worldwide, except Antarctica'],
+        ['Roads', '✓', '–'],
+        // The limit is set in the add-on preferences.
+        ['Buildings', '✓ up to ' + BUILDINGS_LIMIT_KM + ' km', '–'],
+        ['Rock and snow', '✓', '✓'],
+        ['Custom elements', '✓', '–'],
+        ['Map size', 'Limits per element', 'Any']];
+}
+
+function tp3dCompareSources() {
+    var modal = document.getElementById('tp3dCompareSources');
+    if (modal) {
+        modal.classList.add('open');
+        return;
+    }
+    // picker_ui.js handles Escape, Tab and the focus of every .tp3d-modal.
+    modal = tp3dEl('div', 'tp3d-modal');
+    modal.id = 'tp3dCompareSources';
+    var close = tp3dEl('button', 'tp3d-modal-close-btn', '×');
+    close.addEventListener('click', function() { modal.classList.remove('open'); });
+    modal.addEventListener('click', function(e) { if (e.target === modal) modal.classList.remove('open'); });
+    var head = tp3dEl('div', 'modal-header');
+    head.append(tp3dEl('span', '', 'Compare map data'), close);
+
+    var body = tp3dEl('div', 'el-compare-body');
+    body.tabIndex = 0; // scrolls with the arrow keys
+    body.appendChild(tp3dEl('p', '', 'Interlaken in Switzerland, 8 km across, with the same settings each time.'));
+    var row = tp3dEl('div', 'el-compare-pictures');
+    TP3D_SOURCE_PICTURES.forEach(function(p) {
+        var figure = tp3dEl('figure'), img = tp3dPicture(p[0], 600), caption = tp3dEl('figcaption');
+        img.width = 800;
+        caption.append(tp3dEl('b', '', p[1]), tp3dEl('div', '', p[2]));
+        figure.append(img, caption);
+        row.appendChild(figure);
+    });
+    body.appendChild(row);
+    var table = tp3dEl('table');
+    tp3dSourceTable().forEach(function(cells, i) {
+        var tr = tp3dEl('tr');
+        cells.forEach(function(text, j) {
+            var cell = tp3dEl(text && !(i && j) ? 'th' : 'td', '', text);
+            if (cell.tagName === 'TH') cell.scope = i ? 'row' : 'col';
+            if (text === '✓' || text === '–') cell.setAttribute('aria-label', text === '✓' ? 'Yes' : 'No');
+            tr.appendChild(cell);
+        });
+        table.appendChild(tr);
+    });
+    body.appendChild(table);
+    body.appendChild(tp3dEl('p', 'el-compare-credit', 'Map data © OpenStreetMap contributors, ESA WorldCover. Heights: Mapterhorn.'));
+
+    var box = tp3dEl('div', 'tp3d-modal-box el-compare');
+    box.append(head, body);
+    modal.appendChild(box);
+    document.body.appendChild(modal);
+    modal.classList.add('open');
+}
+
 function tp3dElSource() {
     var bar = tp3dEl('div', 'el-source');
     bar.appendChild(tp3dEl('span', 'el-label', 'Map data from'));
@@ -744,6 +807,11 @@ function tp3dElSource() {
     });
     bar.appendChild(pick);
     bar.appendChild(tp3dEl('span', 'el-hint', texts[ELEMENT_SOURCE][2]));
+    var compare = tp3dEl('button', 'el-link', 'Compare');
+    compare.setAttribute('data-focus', 'source-compare');
+    compare.setAttribute('aria-label', 'Compare the map data sources');
+    compare.addEventListener('click', tp3dCompareSources);
+    bar.appendChild(compare);
     return bar;
 }
 

@@ -4,6 +4,7 @@ import os
 import bpy  # type: ignore
 
 from .. import constants as const
+from .element_defaults import turn_off_missing
 from .min_area import keep_old_areas
 from .own_modes import OLD_SETTINGS
 from .own_modes import upgrade as upgrade_own_modes
@@ -258,6 +259,7 @@ def load_myproperties_from_csv(filename):
                 print(f"Skipping '{name}': {e}")
                 continue
 
+        turn_off_missing(props, seen, {n.split(".", 1)[1] for n in seen if n.startswith("road_types.")})
         if "el_minArea" not in seen:
             keep_old_areas(props)
         if "ownRoadsMode" not in seen:

@@ -41,7 +41,7 @@ from mathutils import Vector  # type: ignore
 
 from . import constants as const
 from . import temp
-from .utils import own_modes
+from .utils import own_modes, paint_picture
 from .utils.osm import trees as osm_trees
 from .utils.plate_settings import keep_old_border, upgrade_built_plate
 from .utils.trail_strips import PART_OF_KEY
@@ -684,6 +684,9 @@ class Snapshot:
         # undoing anything else never reverts a palette picked meanwhile.
         self.palette = _save_palette(scene)
         self.restore_palette = False
+        # The map's stored map-file recipe from before the action, when it was
+        # recorded there (map_file.record_step) -- put back by undo.
+        self.recipe = None
 
     def mark_done(self, scene):
         """Record what the action created -- call right after it ran."""
@@ -1893,6 +1896,35 @@ def _generation_seconds(map_obj):
     return seconds if math.isfinite(seconds) and seconds > 0 else None
 
 
+def is_paintable(obj) -> bool:
+    """Whether *obj* would be paint on a painted map: the map itself, and the
+    element, road, line and trail pieces cut out of it."""
+    kind = obj.get("Object type")
+    if kind == "MAP":
+        return True
+    if PART_OF_KEY in obj or kind == "BUILDINGS":
+        return False
+    if kind in {"ROADS", "TRAIL"}:
+        return _export_group(obj) == 0
+    return isinstance(obj.get("elementMode"), str)
+
+
+def paint_picture_info(map_obj, companions):
+    """(what the page needs for Compare with the painted colors, its PNG), or
+    (None, None) for a map without the picture (utils/paint_picture.py)."""
+    import zlib
+
+    picture = paint_picture.read(map_obj)
+    bounds = paint_picture.world_bounds(map_obj, picture) if picture else None
+    if bounds is None:
+        return None, None
+    # The colors as the map has them now.
+    now = map_palette(map_obj, companions)
+    colors = [(now.get(role) or old).upper() for role, old in zip(picture["roles"], picture["colors"])]
+    png = paint_picture.png(picture, colors)
+    return {"url": f"/post_process_paint.png?v={zlib.crc32(png):08x}", "bounds": bounds, "colors": colors}, png
+
+
 def map_info(context, map_obj, companions, index, tree_data=None):
     """*tree_data*: utils/tree_memory.load(), read once for every map."""
     from . import operators
@@ -2411,6 +2443,8 @@ class PostProcessSession:
             return self.apply(context, action, params, disabled)
         if kind == "export":
             return self.export(context, params.get("format"), params.get("name", ""))
+        if kind == "map_file":
+            return self.export_map_file(context, params.get("name", ""), params.get("clean") is not False)
         if kind == "save":
             return self.save(context, params.get("name", ""))
         if kind == "palette":
@@ -2518,6 +2552,7 @@ class PostProcessSession:
         return picker_server.build_color_styles_state(context.scene.tp3d)
 
     def info(self, context):
+        from . import map_file, picker_server
         from .utils import tree_memory
 
         maps, companions = self.page_objects(context)
@@ -2526,7 +2561,12 @@ class PostProcessSession:
                  else map_info(context, m, companions, i, tree_data)
                  for i, m in enumerate(maps)]
         ranges = [i["colorRange"] for i in infos if i["colorRange"]]
+        # Only for one whole map, not tiles or puzzle pieces.
+        paint, png = (paint_picture_info(maps[0], companions)
+                      if len(maps) == 1 and not (self.puzzle or self.accessory) else (None, None))
+        picker_server.set_post_process_paint(png)
         return {
+            "paintPicture": paint,
             "maps": infos,
             "colorRange": [min(r[0] for r in ranges), max(r[1] for r in ranges)] if ranges else None,
             "undo": [s.label for s in self._undo_stack],
@@ -2542,6 +2582,8 @@ class PostProcessSession:
             # Picks the page's Export choices: 3MF keeps colors, STL/OBJ don't.
             "colored": is_multicolor(maps + companions),
             "has3mf": bool(temp.has3mf),
+            # The Export Map File button: {"available", "reason", "hasTrail"}.
+            "mapFile": map_file.status(self.current_collection(context)),
             # What the page's export-name field starts with.
             "exportName": default_export_name(context, maps) if maps else "",
             # The palette dropdown: every palette (built-in and saved), the
@@ -2660,6 +2702,30 @@ class PostProcessSession:
                 "{count} part(s) were not exported.").format(count=len(paths) - len(written))})
         return {"messages": messages}
 
+    def export_map_file(self, context, name="", clean=True):
+        """Write the shown map's map file (map_file) into the export folder.
+        *clean*: without the personal data in its trails."""
+        from . import addon_preferences, map_file
+        from . import export as tp3d_export
+
+        maps = self.maps(context)
+        collection = self.current_collection(context)
+        state = map_file.status(collection)
+        if not state["available"]:
+            return {"messages": [{"level": "ERROR", "text": state["reason"]}]}
+        folder = addon_preferences.get_export_folder(context.scene.tp3d)
+        folder = bpy.path.abspath(folder) if folder else ""
+        if not os.path.isdir(folder):
+            return {"messages": [{"level": "ERROR", "text": _rpt("Choose an export folder first.")}]}
+        name = " ".join(str(name or "").split()) or default_export_name(context, maps)
+        path = os.path.join(folder, tp3d_export._sanitize_filename(name) + map_file.EXTENSION)
+        try:
+            map_file.write(path, map_file.build(collection, maps[0], clean))
+        except (map_file.MapFileError, OSError) as exc:
+            return {"messages": [{"level": "ERROR", "text": str(exc)}]}
+        return {"messages": [{"level": "INFO", "text": _rpt("Exported {file}").format(
+            file=os.path.basename(path)) + "\n" + os.path.dirname(path)}]}
+
     def write_glb(self, context, path):
         maps, companions = self.page_objects(context)
         map_names = {m.name for m in maps}
@@ -2682,6 +2748,8 @@ class PostProcessSession:
                 # The piece printed apart from the map it is a part of.
                 "printsWith": obj.get(PART_OF_KEY) if obj.get(PART_OF_KEY) in names else None,
                 "backplate": obj.name in backplate,
+                # Compare with the painted colors recolors these.
+                "paintable": is_paintable(obj),
             }))
         parts.extend(_satellite_preview_parts(context, maps, bool(bpy.app.debug)))
         return write_scene_glb(path, parts, context.evaluated_depsgraph_get())
@@ -2703,6 +2771,11 @@ class PostProcessSession:
                 "Undo history was reset because the scene was changed in Blender (Ctrl+Z or a file reload).")}]}
         _ensure_object_mode(context)
         snapshot.restore(context.scene)
+        collection = self.current_collection(context)
+        if snapshot.recipe is not None and collection is not None:
+            from .map_file import RECIPE_PROP
+
+            collection[RECIPE_PROP] = snapshot.recipe
         _select_only(context, self.maps(context))
         bpy.ops.ed.undo_push(message="Post-processing: Undo")
         self.mark_changed()
@@ -2800,11 +2873,16 @@ class PostProcessSession:
                     obj["Addon"] = const.ADDON_NAME
                 if keep_together:
                     move_to_collection(obj, home)
+        # What the map file (map_file) needs to do this again.
+        if home is not None:
+            from . import map_file
+
+            snapshot.recipe = map_file.record_step(home, action, params, maps[0])
         self._push(snapshot)
         bpy.ops.ed.undo_push(message=f"Post-processing: {self._LABELS[action]}")
         self.mark_changed()
         messages.insert(0, {"level": "INFO", "text": _rpt("{action} applied.").format(action=self._LABELS[action])})
-        return {"rebuild": True, "messages": messages}
+        return {"rebuild": True, "applied": True, "messages": messages}
 
     @staticmethod
     def _run(proxy, func, context, messages, *args):
@@ -2914,14 +2992,15 @@ class PostProcessSession:
         return "FINISHED" in result
 
     def _apply_dovetails(self, context, maps, companions, params, messages):
-        from .operators import CONNECTOR_MIN_OBJ_SIZE, add_map_connectors, dovetail_cutout
+        from .operators import add_map_connectors, dovetail_cutout, dovetail_obj_size
+        from .utils.accessories.medal_holder import dovetail_size
 
         sides_by_map = params.get("sides") or {}
         cut = 0
-        # (map, number of connectors) for every map that got its cut: one
-        # connector per cut edge, so the map can be joined to another one.
+        # (map, number of connectors, their dovetail size) for every map that
+        # got its cut: one connector per cut edge, so the map can be joined
+        # to another one.
         connector_owners = []
-        too_small = False
         for obj in maps:
             base = base_object(obj, companions)
             if base.get("Dovetail") or (base.get("Shape") or obj.get("Shape")) not in DOVETAIL_SHAPES:
@@ -2929,40 +3008,32 @@ class PostProcessSession:
             sides = {int(i) for i in sides_by_map.get(obj.name, [])}
             if not sides:
                 continue
-            obj_size = base.get("objSize")
-            if obj_size is None:
-                obj_size = max(base.dimensions.x, base.dimensions.y)
+            obj_size = dovetail_obj_size(base)
             _select_only(context, [base])
-            if dovetail_cutout(base, sides=sides):
+            if dovetail_cutout(base, sides=sides, obj_size=obj_size):
                 cut += 1
-                if obj_size > CONNECTOR_MIN_OBJ_SIZE:
-                    connector_owners.append((obj, len(sides)))
-                else:
-                    too_small = True
+                connector_owners.append((obj, len(sides), dovetail_size(obj_size)))
             else:
                 messages.append({"level": "WARNING", "text": _rpt(
                     "{name}: the dovetail cut failed.").format(name=base.name)})
         if not cut:
             messages.append({"level": "WARNING", "text": _rpt("No dovetail cutouts were added")})
             return False
-        if too_small:
-            messages.append({"level": "WARNING", "text": _rpt(
-                "Dovetail connectors only fit maps larger than 75 mm; smaller maps got none.")})
         self._add_dovetail_connectors(context, maps, companions, connector_owners, add_map_connectors)
         return True
 
     @staticmethod
     def _add_dovetail_connectors(context, maps, companions, owners, add_map_connectors):
-        """Lay the connectors for *owners* ((map, count) pairs) out in one
+        """Lay the connectors for *owners* ((map, count, dovetail size)) out in one
         block beside the page's maps and their parts, for pieces placed edge
         to edge (0 mm apart). Each is tied to its map by PARENT (and the
         map's MultitileIndex, if any), so it stays on the page with it."""
-        total = sum(count for _obj, count in owners)
-        if not total:
+        sizes = [size for _obj, count, size in owners for _i in range(count)]
+        if not sizes:
             return
         beside = [o for o in (*maps, *companions) if o.type == "MESH"]
-        connectors = iter(add_map_connectors(beside, total, 0))
-        for obj, count in owners:
+        connectors = iter(add_map_connectors(beside, len(sizes), 0, sizes=sizes))
+        for obj, count, _size in owners:
             for _i in range(count):
                 connector = next(connectors, None)
                 if connector is None:

@@ -127,7 +127,7 @@ def _rg_validate_inputs(flags, gen_type: int = 0, locked_scale: float | None = N
     if api == "OPENTOPOGRAPHY" and not _ot_api_key:
         print("No OPENTOPOGRAPHY API key entered")
         raise ValidationError(
-            _("OpenTopography requires an API key. \nGet a free key at portal.opentopography.org and set it in the addon preferences.")
+            _("OpenTopography requires an API key. \nGet a free key at portal.opentopography.org and enter it in the generator settings (Elevation tab) or the add-on preferences. \nTo generate without a key, choose Mapterhorn as the elevation source.")
         )
 
     if "gpx_file" in flags:

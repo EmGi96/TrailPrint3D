@@ -410,8 +410,13 @@ body { font-family: 'Segoe UI', system-ui, sans-serif; font-size: 0.875rem; line
     background: var(--set-accent-tint); border-color: var(--accent); color: #fff; }
 .settings-modal-box .element-mode-switch .element-mode-btn:disabled { background: none; border-color: transparent; }
 
-/* Elevation tab's API setup hint -- a sentence, not a label/control pair. */
+/* A hint in the Settings popup -- a sentence, not a label/control pair. */
 .api-setup-note { grid-column: 1 / -1; font-size: var(--fs-small); }
+/* OpenTopography's API key (tp3dBuildOpenTopographyKeyRow). */
+.opentopo-key-field { display: flex; gap: 6px; }
+.opentopo-key-field input { flex: 1; min-width: 0; padding: 6px 8px; background: var(--surface-field); color: var(--text-primary);
+    border: 1px solid var(--border); border-radius: 4px; }
+.opentopo-key-row > a { font-size: var(--fs-small); }
 /* A Settings popup row whose `showWhen` doesn't match (tp3dRefreshMapTabVisibility). */
 .adv-field-row.locked { color: #666; cursor: not-allowed; }
 .adv-field-row.locked.no-3mf {
@@ -1063,6 +1068,13 @@ input[type=range] { min-width: 0; min-height: var(--control-height); }
 .upgrade-icons { display: inline-flex; gap: 6px; vertical-align: middle; }
 .upgrade-icons svg { display: block; }
 .upgrade-links { display: flex; gap: 8px; }
+.upgrade-login { display: flex; flex-direction: column; gap: 8px; padding-top: 12px; border-top: 1px solid var(--border); }
+.upgrade-login-row { display: flex; align-items: center; gap: 8px; }
+.upgrade-login-row .btn-import { flex: 1 1 0; }
+.upgrade-login-msg { margin: 0; font-size: 0.8125rem; line-height: 1.5; color: var(--text-secondary); }
+.upgrade-login-msg.ok { color: var(--accent); }
+.upgrade-login-msg.error { color: var(--danger); }
+.upgrade-login[hidden], .upgrade-login [hidden] { display: none; }
 .upgrade-link { display: block; flex: 1 1 0; margin-top: 0; padding: 10px 12px; text-align: center; text-decoration: none; }
 .import-list { font-size: 0.8125rem; color: var(--text-secondary); line-height: 1.8; }
 .btn-import, .btn-clear { padding: 0.625rem 0.75rem; border: 1px solid var(--border);
@@ -1257,15 +1269,27 @@ input[aria-invalid=true] { border-color: var(--danger); }
 .tp3d-menu { position: fixed; z-index: calc(var(--z-modal) - 1); box-sizing: border-box; width: 270px; max-width: calc(100vw - 16px); overflow-y: auto; padding: 6px;
   border: 1px solid var(--border); border-radius: 12px; background: var(--surface-panel); box-shadow: 0 10px 30px rgba(0,0,0,0.5); }
 .tp3d-menu[hidden] { display: none; }
-.tp3d-menu a { display: block; box-sizing: border-box; width: 100%; padding: 8px 10px; border-radius: 8px; color: var(--text-primary); font-size: 14px; font-weight: 500; line-height: 1.35; text-decoration: none; }
+.tp3d-menu :is(a, button) { display: block; box-sizing: border-box; width: 100%; padding: 8px 10px; border-radius: 8px; color: var(--text-primary); font-size: 14px; font-weight: 500; line-height: 1.35; text-decoration: none; }
 .tp3d-menu hr { margin: 6px 10px; border: 0; border-top: 1px solid var(--border); }
-.tp3d-menu a:is(:hover, :focus-visible) { background: var(--surface-field); outline: none; }
-.tp3d-menu a:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
+.tp3d-menu button { border: 0; background: none; font-family: inherit; text-align: left; cursor: pointer; }
+.tp3d-menu :is(a, button):is(:hover, :focus-visible) { background: var(--surface-field); outline: none; }
+.tp3d-menu :is(a, button):focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
 .tp3d-menu-social { display: flex; gap: 4px; }
 .tp3d-menu .tp3d-menu-social a { flex: 1; display: flex; align-items: center; justify-content: center; height: 44px; padding: 0; }
 .tp3d-menu-social svg { width: 22px; height: 22px; }
 .tp3d-menu .tp3d-menu-social a:is(:hover, :focus-visible) { color: var(--brand); }
 .tp3d-menu small { display: block; color: var(--text-secondary); font-size: 12px; font-weight: 400; }
+/* An opened map file's note on the Map Generator (map_file.js) */
+.tp3d-mapfile-note { padding: 10px 12px; border: 1px solid var(--accent); border-radius: 8px; background: var(--surface-raised);
+  color: var(--text-primary); font-size: 12.5px; line-height: 1.45; }
+.tp3d-mapfile-note :is(strong, .tp3d-mapfile-name) { display: block; font-size: 13px; overflow-wrap: anywhere; }
+.tp3d-mapfile-note p { margin: 4px 0 0; color: var(--text-secondary); }
+.tp3d-mapfile-note ul { margin: 2px 0 0; padding-left: 18px; }
+.tp3d-mapfile-note .tp3d-mapfile-warn { color: #f0c36d; }
+.tp3d-mapfile-note button { margin-top: 8px; padding: 3px 10px; border: 1px solid var(--border); border-radius: 12px; background: none;
+  color: var(--text-primary); font: inherit; font-size: 12px; cursor: pointer; }
+.tp3d-mapfile-note button:is(:hover, :focus-visible) { border-color: var(--accent); }
+.notice-body ul { margin: 6px 0 0; padding-left: 20px; }
 .tp3d-generator-switch { display: flex; align-items: center; gap: 10px; width: calc(100% - 56px); box-sizing: border-box;
     margin: 0; padding: 6px 34px 6px 8px; min-height: 44px; font-family: inherit; font-size: 1.0625rem; font-weight: 600;
     text-align: left; color: var(--text-primary); background-color: var(--surface-field); border: 1px solid var(--border);
