@@ -110,7 +110,7 @@
         /* the install button takes over the flex margin-top:auto that keeps these at the
            bottom of the sidebar, so whichever of Send / Select Export Folder is showing
            sits 4px below it instead of splitting the free space with it */
-        '.tp3d-3mf-install-btn ~ #send, .tp3d-3mf-install-btn ~ #exportFolderSlot { margin-top: 8px !important; }',
+        '.tp3d-3mf-install-btn ~ #send, .tp3d-3mf-install-btn ~ #confirmBtn, .tp3d-3mf-install-btn ~ #exportFolderSlot { margin-top: 8px !important; }',
         '.tp3d-3mf-install-btn { margin-top: auto; }'
     ].join('\n');
     document.head.appendChild(style);
@@ -118,7 +118,8 @@
     // ── Install button above "Generate" ────────────────────────────────
     function insertInstallButton() {
         if (document.getElementById('tp3d3mfInstallBtn')) return;
-        var sendBtn = document.getElementById('send');
+        // Medal Holder and Backplate call their Generate button confirmBtn.
+        var sendBtn = document.getElementById('send') || document.getElementById('confirmBtn');
         if (!sendBtn) return;
         var btn = document.createElement('button');
         btn.id = 'tp3d3mfInstallBtn';
