@@ -1,6 +1,6 @@
 # TrailPrint3D — Agent Coding Instructions
 
-This is a **Blender 5.1+ Python addon** using the Blender Extensions platform. Apply every rule in this file when reading or writing any `.py` file inside `TrailPrint3D/`. §18 (CHANGELOG) applies to the repo-root `CHANGELOG` file instead.
+This is a **Blender 5.1+ Python addon** using the Blender Extensions platform. Apply every rule in this file when reading or writing any `.py` file inside `TrailPrint3D/`. §18 (port queues) applies to every change, §19 (CHANGELOG) to the repo-root `CHANGELOG` file.
 
 ---
 
@@ -393,7 +393,16 @@ This produces a `.zip` in the repo root that can be installed via Blender → Pr
 
 ---
 
-## 18. CHANGELOG Format
+## 18. Port Queues — Keep the Addon and the Web App in Step
+
+The TrailPrint3D web app (`../TP3D_Webanwendung`) mirrors this addon; users should get the same behaviour in both.
+
+- **Outgoing**: after a change users will notice, add an entry to the repo-root `PORT_TO_WEB.md` in the same task, with the exact values, labels and edge cases (format at the top of that file). Premium changes go into `premium/PORT_TO_WEB.md` instead (gitignored). Skip Blender-only changes (list in the file). This applies to any change, not only `.py` files, and does not need an explicit request, unlike the CHANGELOG (§19).
+- **Incoming**: `../TP3D_Webanwendung/PORT_TO_ADDON.md` (and `../TP3D_Webanwendung/premium/PORT_TO_ADDON.md`) list web-app changes this addon still needs. When the user asks to port or sync from the web app, work through them and delete each entry from the web app's file once done or found not to apply.
+
+---
+
+## 19. CHANGELOG Format
 
 The repo-root `CHANGELOG` file (no extension) tracks user-facing changes per version.
 
