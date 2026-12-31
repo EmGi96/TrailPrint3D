@@ -953,6 +953,22 @@ def dovetail_reaches(zobj):
     ]
 
 
+def dovetail_obj_size(zobj):
+    """The size (mm) that decides how big *zobj*'s dovetails are: its
+    "objSize", or its outline's longer side for shells and any other object
+    missing that. None without an outline."""
+    from .utils.outline import get_bottom_outline
+
+    obj_size = zobj.get("objSize")
+    if obj_size is not None:
+        return obj_size
+    outline = get_bottom_outline(zobj)
+    if outline is None:
+        return None
+    minx, miny, maxx, maxy = outline.bounds
+    return max(maxx - minx, maxy - miny)
+
+
 def dovetail_cutout(zobj, sides=None, obj_size=None):
     """Boolean-cut dovetail recesses into the bottom edges of *zobj*.
 
@@ -963,26 +979,15 @@ def dovetail_cutout(zobj, sides=None, obj_size=None):
     multitile picker, where generation stamps the sidebar's objSize onto
     every tile).
     """
-    from .utils.outline import get_bottom_outline
+    from .utils.accessories.medal_holder import dovetail_size
 
-    # Shells (and any object missing the stamped size) fall back to
-    # the outline's own bounds instead of silently skipping.
     if obj_size is None:
-        obj_size = zobj.get("objSize")
+        obj_size = dovetail_obj_size(zobj)
     if obj_size is None:
-        outline = get_bottom_outline(zobj)
-        if outline is None:
-            return False
-        minx, miny, maxx, maxy = outline.bounds
-        obj_size = max(maxx - minx, maxy - miny)
+        return False
 
-    dovetailSize = 15
+    dovetailSize = dovetail_size(obj_size)
     dovetailHeight = 3
-
-    if obj_size <= 50:
-        dovetailSize = 5
-    elif obj_size <= 75:
-        dovetailSize = 10
 
     zobj.select_set(True)
     bpy.context.view_layer.objects.active = zobj
@@ -1104,41 +1109,49 @@ def dovetail_cutout(zobj, sides=None, obj_size=None):
     return True
 
 
-# The connectors in assets/connectors.blend ("MapConnector{N}mm", N = 0-10)
-# bridge two 15 mm dovetails (dovetail_cutout's size for objects over 75 mm)
-# across a gap of exactly N mm between the two pieces.
+# The connectors in assets/connectors.blend, one set per dovetail size
+# (medal_holder.dovetail_size): {size in mm: name prefix}. Each is named
+# "{prefix}{N}mm" and bridges two such dovetails across a gap of exactly N mm
+# between the two pieces: N = 0-10 for the 15 mm ones, 0-5 for the others.
+# The same models as the web app's src/server/connectors.
+CONNECTOR_PREFIXES = {5: "MapConnectorSmall", 10: "MapConnectorMedium", 15: "MapConnector"}
+# The 15 mm set's limits, for the Multi Tile Generator, which only uses that set.
 CONNECTOR_MIN_OBJ_SIZE = 75
 CONNECTOR_MAX_SPACING_MM = 10
 
 
-def add_map_connectors(beside, count, spacing_mm=0, gap=5.0, margin=10.0):
-    """Append *count* "MapConnector{spacing_mm}mm" pieces from
+def add_map_connectors(beside, count, spacing_mm=0, gap=5.0, margin=10.0, sizes=None):
+    """Append *count* connectors for a *spacing_mm* gap from
     assets/connectors.blend and lay them out in a block beside *beside*'s
     objects (+X, *margin* mm away, *gap* mm between connectors, about as
     tall as those objects), standing on Z=0 for printing alongside them.
+    *sizes*: the dovetail size (a CONNECTOR_PREFIXES key) each one has to
+    fit, *count* of them; None: all 15 mm.
     Each is tagged CONNECTOR with ExportGroup 0 (printed on its own); the
-    caller adds what ties it to its map. Returns the new objects, empty
-    when the asset or that size is missing."""
+    caller adds what ties it to its map. Returns the new objects in that
+    order, empty when the asset or one of the connectors is missing."""
     if count <= 0:
         return []
-    name = f"MapConnector{spacing_mm}mm"
+    names = [f"{CONNECTOR_PREFIXES[int(s)]}{spacing_mm}mm" for s in (sizes or [15] * count)]
+    wanted = list(dict.fromkeys(names))
     path = pathlib.Path(__file__).parent / "assets" / "connectors.blend"
     if not path.is_file():
         print(f"TrailPrint3D: {path} not found, no map connectors added")
         return []
     with bpy.data.libraries.load(str(path), link=False) as (data_from, data_to):
-        if name not in data_from.objects:
-            print(f"TrailPrint3D: '{name}' not found in {path.name}")
+        missing = [n for n in wanted if n not in data_from.objects]
+        if missing:
+            print(f"TrailPrint3D: {missing} not found in {path.name}")
             return []
-        data_to.objects = [name]
-    source = data_to.objects[0] if data_to.objects else None
-    if source is None:
+        data_to.objects = list(wanted)
+    sources = dict(zip(wanted, data_to.objects))
+    if None in sources.values():
         return []
 
-    # Footprint of one connector, and the block's area to the right of the
-    # objects: as many rows as fit their own height.
-    width, length = source.dimensions.x, source.dimensions.y
-    local_min = [min(c[i] for c in source.bound_box) for i in range(3)]
+    # Footprint of one connector (the biggest in use), and the block's area to
+    # the right of the objects: as many rows as fit their own height.
+    width = max(s.dimensions.x for s in sources.values())
+    length = max(s.dimensions.y for s in sources.values())
     xs, ys = [], []
     for obj in beside:
         for corner in obj.bound_box:
@@ -1152,15 +1165,17 @@ def add_map_connectors(beside, count, spacing_mm=0, gap=5.0, margin=10.0):
     start_y = (min(ys) + max(ys)) / 2 + block_h / 2
 
     created = []
-    for i in range(count):
-        obj = source if i == 0 else source.copy()  # copies share the mesh
+    for i, name in enumerate(names):
+        source = sources[name]
+        obj = source.copy() if source in created else source  # copies share the mesh
+        local_min = [min(c[k] for c in source.bound_box) for k in range(3)]
         bpy.context.scene.collection.objects.link(obj)
         obj.name = name
         col, row = divmod(i, rows)
         # Placed by its bounding box, so the asset's own origin doesn't matter.
         obj.location = (
             start_x + col * (width + gap) - local_min[0],
-            start_y - row * (length + gap) - length - local_min[1],
+            start_y - row * (length + gap) - source.dimensions.y - local_min[1],
             -local_min[2],
         )
         obj["Object type"] = "CONNECTOR"
@@ -5223,9 +5238,15 @@ class TP3D_OT_map_generator(bpy.types.Operator):
                 pass
             stay_open = bool(data.get("stay_open"))
             # Everything it makes goes into a collection of its own.
+            from . import map_file
             from .props import igc_trail_generation  # deferred
 
-            with utils.generation_collection(context, "map", "Map", history_id=data.get("history_id")):
+            # An opened map file's switched-off elements, and what this map's
+            # own map file will need -- before its settings can change.
+            map_file.merge_excluded(data)
+            recipe = map_file.capture_recipe(context.scene.tp3d, data, mp.history_entry(data.get("history_id")))
+            made = utils.generation_collection(context, "map", "Map", history_id=data.get("history_id"))
+            with made:
                 # IGC trails are always extruded. "Generate anyway" on the
                 # page's Large area warning (picker_server /size_check):
                 # this map gets every element, whatever its size limit.
@@ -5234,6 +5255,13 @@ class TP3D_OT_map_generator(bpy.types.Operator):
                 ):
                     self._apply_result(context, data)
             succeeded = True
+            if made.collection is not None and recipe is not None:
+                map_file.store_recipe(made.collection, recipe)
+                map_file.replay(
+                    context, made.collection,
+                    lambda label, i, count: _progress.SubprocessProgress.get().after_finish(
+                        _rpt("Post-processing: {step} ({number}/{count})").format(
+                            step=label, number=i, count=count)))
         except Exception as exc:
             import traceback
 
