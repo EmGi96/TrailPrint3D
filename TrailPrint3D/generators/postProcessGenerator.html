@@ -436,19 +436,21 @@ __COMMON_CSS__
            picker_server.refresh_update_state). The hint moves below it. */
         #updateBanner { position: absolute; top: 52px; left: 50%; transform: translateX(-50%); z-index: 10; display: flex;
             align-items: center; gap: 10px; background: rgba(26,26,26,0.94); border: 1px solid var(--accent); border-radius: 8px;
-            padding: 6px 8px 6px 14px; font-size: 12.5px; color: var(--text-primary); white-space: nowrap;
+            padding: 6px 8px 6px 14px; font-size: 12.5px; color: var(--text-primary); white-space: nowrap; width: max-content; max-width: calc(100% - 24px);
             box-shadow: 0 4px 18px rgba(0,0,0,0.45); }
         #updateBanner[hidden] { display: none; }
         #updateBanner .update-sub { color: var(--text-secondary); }
-        #updateAction { padding: 5px 12px; background: var(--send-action); color: #fff; border: none; border-radius: 4px;
+        #updateBanner .update-line { display: block; white-space: normal; }
+        #updateAction, #updateRenew { flex: none; padding: 5px 12px; background: var(--send-action); color: #fff; border: none; border-radius: 4px;
             cursor: pointer; font: inherit; font-size: 12px; font-weight: 600; }
-        #updateAction:hover:not(:disabled) { filter: brightness(1.1); }
+        #updateAction:hover:not(:disabled), #updateRenew:hover { filter: brightness(1.1); }
         #updateAction:disabled { opacity: 0.6; cursor: default; }
-        #updateAction[hidden] { display: none; }
-        #updateClose { width: 24px; height: 24px; padding: 0; background: none; border: 1px solid transparent; border-radius: 4px;
+        #updateAction[hidden], #updateRenew[hidden] { display: none; }
+        #updateClose { flex: none; width: 24px; height: 24px; padding: 0; background: none; border: 1px solid transparent; border-radius: 4px;
             color: var(--text-secondary); cursor: pointer; font-size: 16px; line-height: 1; }
         #updateClose:hover { border-color: var(--accent); color: var(--text-primary); }
         body:has(#updateBanner:not([hidden])) #hint { top: 94px; }
+        body:has(#updateBanner:not([hidden]) #updateRenew:not([hidden])) #hint { top: 128px; }
         #dimsLabel { position: absolute; bottom: 10px; left: 10px; z-index: 10; background: rgba(26,26,26,0.85);
             border: 1px solid var(--border); border-radius: 4px; padding: 6px 10px; font-size: 12px; color: var(--text-secondary);
             font-variant-numeric: tabular-nums; pointer-events: none; }
@@ -962,6 +964,7 @@ __COMMON_CSS__
         <div id="hint"></div>
         <div id="updateBanner" role="status" hidden>
             <span id="updateText"></span>
+            <button type="button" id="updateRenew" title="Open the Patreon page to renew your membership" hidden>Renew on Patreon</button>
             <button type="button" id="updateAction"></button>
             <button type="button" id="updateClose" title="Hide this notice until the next version" aria-label="Dismiss">×</button>
         </div>
@@ -5504,7 +5507,7 @@ __COMMON_CSS__
         // Same notice as the sidebar's: shown while a newer version is out
         // and not dismissed. Polled until Blender's version check is done.
         (function() {
-            const banner = $('updateBanner'), text = $('updateText'), action = $('updateAction');
+            const banner = $('updateBanner'), text = $('updateText'), action = $('updateAction'), renew = $('updateRenew');
             // What the button does: install, or (Premium without a Patreon
             // login, see patreon_login.py) log in first.
             let timer = null, next = 'install';
@@ -5521,6 +5524,7 @@ __COMMON_CSS__
                 action.disabled = st !== 'update_available' || (needsLogin && !!u.loginWaiting);
                 action.hidden = st === 'installed';
                 if (st === 'installed') {
+                    renew.hidden = true;
                     text.innerHTML = '';
                     text.append('Update to v' + u.version + ' installed. ');
                     const sub = document.createElement('span');
@@ -5530,6 +5534,15 @@ __COMMON_CSS__
                     return;
                 }
                 text.textContent = 'Update available: v' + u.version;
+                // The latest login found no active membership: say so, and
+                // offer to renew. Logging in again stays possible.
+                renew.hidden = !(needsLogin && u.membershipInactive);
+                if (!renew.hidden) {
+                    const sub = document.createElement('span');
+                    sub.className = 'update-sub update-line';
+                    sub.textContent = "Your Premium membership isn't active. You can keep using your current version.";
+                    text.append(sub);
+                }
                 action.textContent = st === 'installing' ? 'Installing…'
                     : !needsLogin ? 'Download & Install'
                     : (u.loginWaiting ? 'Waiting for Patreon login…' : 'Log in with Patreon');
@@ -5552,6 +5565,7 @@ __COMMON_CSS__
                 action.textContent = next === 'install' ? 'Installing…' : 'Waiting for Patreon login…';
                 post(next).then(function() { clearTimeout(timer); timer = setTimeout(poll, 1500); });
             });
+            renew.addEventListener('click', function() { post('renew'); });
             $('updateClose').addEventListener('click', function() {
                 banner.hidden = true;
                 post('dismiss');

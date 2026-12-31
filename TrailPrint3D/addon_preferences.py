@@ -431,6 +431,19 @@ def get_default_slicer_profile():
     return name
 
 
+def draw_membership_inactive(layout):
+    """For Premium users whose latest login found no active membership: their
+    version keeps working, only updates need the membership."""
+    from . import patreon_login
+
+    col = layout.column(align=True)
+    col.label(text=_("Your Premium membership isn't active."), icon='ERROR')
+    col.label(text=_("You can keep using your current version."), icon='BLANK1')
+    row = layout.row()
+    row.scale_y = 1.3
+    row.operator("wm.url_open", text=_("Renew on Patreon"), icon='URL').url = patreon_login.RENEW_URL
+
+
 def draw_patreon_login(box, premium):
     """The Patreon login (patreon_login.py): log in, then install Premium
     (free version) or update it (Premium version) right from Blender."""
@@ -454,6 +467,8 @@ def draw_patreon_login(box, premium):
     state = patreon_login.status
     if state == "waiting":
         box.label(text=_("Waiting for the Patreon login in your browser..."), icon='TIME')
+    elif premium and patreon_login.membership_inactive():
+        draw_membership_inactive(box)
     elif state == "not_patron":
         box.label(text=_("This Patreon account has no active Premium membership."), icon='ERROR')
     elif state in ("error", "timeout"):

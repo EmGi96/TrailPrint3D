@@ -24,6 +24,7 @@ from urllib.parse import parse_qs, urlparse
 SITE = "https://premium.trailprint3d.com"
 DOWNLOAD_URL = SITE + "/download"
 PRIVACY_URL = SITE + "/privacy"
+RENEW_URL = "https://www.patreon.com/c/EmGi3D?utm_source=Blender"
 LOGIN_TIMEOUT = 10 * 60  # seconds the listener waits for the browser
 
 _TOKEN = re.compile(r"^a1\.(\d{1,12})\.[A-Za-z0-9_-]{20,}$")
@@ -69,6 +70,12 @@ def expires_at():
 
 def logged_in():
     return token() is not None
+
+
+def membership_inactive():
+    """The latest login found no active Premium membership. Only until
+    Blender restarts or another login starts."""
+    return status == "not_patron" and not logged_in()
 
 
 def _save(value):

@@ -134,11 +134,14 @@ def _draw_header_and_update_banner(layout, props):
         header.operator(
             "tp3d.dismiss_update", text="", icon="X", emboss=False
         ).version = latest_str
-        col = box.column(align=True)
-        col.scale_y = 1.3
         if temp.PREMIUMVERSION:
             from . import patreon_login
 
+            if patreon_login.membership_inactive():
+                addon_preferences.draw_membership_inactive(box)
+        col = box.column(align=True)
+        col.scale_y = 1.3
+        if temp.PREMIUMVERSION:
             if patreon_login.logged_in():
                 col.operator(
                     "tp3d.install_premium", text=_("Download & Install"), icon="IMPORT"

@@ -786,6 +786,13 @@ def test_patreon_login_ignores_wrong_nonce_and_reports_not_patron():
         _wait_status(patreon_login)
         assert patreon_login.status == "not_patron"
         assert patreon_login.token() is None
+        assert patreon_login.membership_inactive()
+        # A new login takes the message away again.
+        url = patreon_login.start_login(open_browser=False)
+        assert not patreon_login.membership_inactive()
+        _callback(url, result="ok", token=_future_token())
+        _wait_status(patreon_login)
+        assert not patreon_login.membership_inactive()
 
 
 def test_patreon_login_rejects_malformed_token():
