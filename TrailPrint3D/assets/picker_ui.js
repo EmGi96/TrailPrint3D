@@ -21,15 +21,18 @@ function tp3dAlert(message, title) {
     modal.classList.add('open');
 }
 
-// An example picture for a button (assets/pictures/<folder>/<name>.webp).
-function tp3dPicture(name) {
+// An example picture for a button (assets/pictures/<folder>/<name>.webp),
+// 256 x 200 unless *height* says otherwise.
+function tp3dPicture(name, height) {
     var img = document.createElement('img');
-    img.src = 'http://127.0.0.1:' + PORT + '/picture/' + name;
+    img.src = tp3dPictureUrl(name);
     img.alt = '';
     img.width = 256;
-    img.height = 200;
+    img.height = height || 200;
     return img;
 }
+
+function tp3dPictureUrl(name) { return 'http://127.0.0.1:' + PORT + '/picture/' + name; }
 
 // Parses an imported trail file's text into a GPX DOM Document, so every
 // page's GPX drawing code (trkseg / trkpt lookups) handles IGC flight logs
@@ -160,6 +163,17 @@ function tp3dTrailName(name, path, names, paths) {
         var candidate = n === 1 ? name : name.slice(0, dot) + ' (' + n + ')' + name.slice(dot);
         if (!names.some(function(other, i) { return other === candidate && paths[i] !== path; })) return candidate;
     }
+}
+
+// One imported file in the sidebar: its name (a click shows it on the map) and a
+// "-" to remove it. A trail also gets a button that hides its line on the map
+// (trail_lines.js names it).
+function tp3dFileRow(name, index, what) {
+    var text = tp3dEscapeHtml(name), idx = ' data-idx="' + (index || 0) + '"';
+    what = what || 'trail';
+    return '<div class="gpx-item">' + (what === 'trail' ? '<button type="button" class="gpx-show-btn"' + idx + '></button>' : '')
+        + '<span class="gpx-item-name"' + idx + ' title="' + text + '">' + text + '</span>'
+        + '<button type="button" class="gpx-remove-btn"' + idx + ' title="Remove this ' + what + '" aria-label="Remove ' + text + '">&minus;</button></div>';
 }
 
 // Two-choice dialog. Resolves true for the yes button, false for the no
@@ -1197,13 +1211,12 @@ var TP3D_GENERATOR_ICONS = (function() {
                     var here = panel.querySelector('.tp3d-generator-tile.current') || panel.querySelector('.tp3d-generator-tile');
                     if (here) here.focus();
                 });
-                // The button is the heading now: drop the "TrailPrint3D" brand
-                // line above it (and its line break).
+                // The row above the switch (site_menu.js) replaces the page's own
+                // "TrailPrint3D" line (and its line break).
                 var heading = label.parentElement;
                 if (heading) {
                     heading.querySelectorAll(':scope > .brand-link, :scope > br').forEach(function(el) { el.remove(); });
                 }
-                // The Discord invite sits to the right of the switch.
                 var row = document.createElement('div');
                 row.className = 'tp3d-generator-row';
                 var discord = document.createElement('a');
@@ -1214,8 +1227,9 @@ var TP3D_GENERATOR_ICONS = (function() {
                 discord.title = 'Join the TrailPrint3D Discord';
                 discord.setAttribute('aria-label', 'Join the TrailPrint3D Discord');
                 discord.innerHTML = TP3D_DISCORD_ICON;
-                row.append(button, discord);
+                row.append(button);
                 label.replaceWith(row);
+                row.before(tp3dSiteRow(discord));
                 if (heading) buildModeSwitch(heading, menu);
             })
             .catch(function() {});
@@ -1729,6 +1743,10 @@ function tp3dSetSendState(ready, reason) {
 // typing in a field, while a dialog is open, or during a tutorial.
 var TP3D_SHORTCUTS = [
     { keys: ['D'], label: 'Draw an area', target: '#drawBtn' },
+    // Only listed: no key press has the code 'hold'.
+    { keys: ['Shift'], code: 'hold', label: 'Hold while drawing or resizing: round size in km or m', target: '#drawBtn' },
+    { keys: ['Ctrl'], code: 'hold', label: 'Hold while drawing or resizing: round print scale', target: '#drawBtn' },
+    { keys: ['Alt'], code: 'hold', label: 'Hold while drawing or resizing: keep it square', target: '#drawBtn' },
     { keys: ['Del'], code: 'Delete', label: 'Delete the area and imported files', target: '#deleteBtn', confirm: true },
     { keys: ['I'], label: 'Import a GPX trail', target: '#importGpx' },
     { keys: ['L'], label: 'Go to a location', target: '#coordSearchToggle' },

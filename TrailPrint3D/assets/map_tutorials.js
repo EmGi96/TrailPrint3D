@@ -413,12 +413,11 @@ function tp3dInSettings(selector) {
         return m ? m.querySelector(selector) : null;
     };
 }
-// The Elements tab card whose toggle icon is *key* ('water', 'roads', ...).
+// The Elements tab's settings of one element ('water', 'roads', ...), opened when the step starts.
 function tp3dSettingsCard(key) {
     return function() {
         var m = tp3dSettingsModal();
-        var icon = m && m.querySelector('.card-icon[data-element-toggle="' + key + '"]');
-        return icon ? icon.closest('.element-card') : null;
+        return m ? m.querySelector('.el-detail[data-element="' + key + '"]') : null;
     };
 }
 
@@ -543,17 +542,15 @@ function tp3dMapTutorialColors() {
             skipIf: tp3dSettingsOpen
         },
         {
-            // Found through its switch: Element Smoothing's row carries the
-            // same .element-mode-row class and comes first.
             target: function() {
                 var sw = tp3dInSettings('.element-mode-switch')();
-                return sw ? sw.closest('.adv-field-row') : null;
+                return sw ? sw.closest('.element-mode-row') : null;
             },
             interactive: true,
             placement: 'bottom',
             width: 360,
             title: 'How the colors are printed',
-            text: '<b>Element Print Mode</b> decides how the colors end up on your print:' +
+            text: '<b>Print mode</b> decides how the colors end up on your print:' +
                   '<ul class="tp3d-tut-list">' +
                   '<li><b>Paint:</b> the colors are painted on the map, which is printed in one piece on a ' +
                   'multi-color printer</li>' +
@@ -562,8 +559,11 @@ function tp3dMapTutorialColors() {
                   '<li><b>Multi Extruder:</b> every element is a thin shell sitting in the map, printed together ' +
                   'with it on a multi-color printer. Helps against colors bleeding into each other</li>' +
                   '</ul>' +
-                  'Hover over an option\'s <b>?</b> for a picture.',
-            onEnter: function() { if (window.tp3dActivateSettingsTab) window.tp3dActivateSettingsTab('elements'); },
+                  'You choose it for the whole map, under <b>All elements</b>.',
+            onEnter: function() {
+                if (window.tp3dActivateSettingsTab) window.tp3dActivateSettingsTab('elements');
+                tp3dSelectElement('all', true);
+            },
             skipIf: function() { return !tp3dSettingsOpen(); }
         },
         {
@@ -571,15 +571,15 @@ function tp3dMapTutorialColors() {
             interactive: true,
             title: 'Water settings',
             text: '<ul class="tp3d-tut-list">' +
-                  '<li><b>Checkboxes:</b> which water to include</li>' +
-                  '<li><b>Lake/Pond Threshold:</b> filters out elements with a surface area smaller than the value</li>' +
-                  '<li><b>River Width:</b> thicker or thinner rivers (only for <b>Small Rivers</b>)</li>' +
-                  '<li><b>Min Island Area:</b> islands in the ocean smaller than this are covered with water ' +
-                  'instead of being left out</li>' +
-                  '<li><b>Flatten Water Surface:</b> keeps the water flat instead of following the terrain</li>' +
-                  '<li><b>Insert:</b> sinks the water a bit lower</li>' +
-                  '</ul>',
-            onEnter: function() { if (window.tp3dActivateSettingsTab) window.tp3dActivateSettingsTab('elements'); },
+                  '<li><b>Include:</b> which water is on the map</li>' +
+                  '<li><b>Smallest area:</b> leaves out lakes smaller than this on the print</li>' +
+                  '<li><b>Flat surface:</b> keeps lakes level instead of following the terrain</li>' +
+                  '<li><b>Sink into the map:</b> sets the water a bit lower</li>' +
+                  '</ul>Click any other element in the list for its settings.',
+            onEnter: function() {
+                if (window.tp3dActivateSettingsTab) window.tp3dActivateSettingsTab('elements');
+                tp3dSelectElement('water', true);
+            },
             skipIf: function() { return !tp3dIsOsm(); }
         },
         {
@@ -587,13 +587,11 @@ function tp3dMapTutorialColors() {
             interactive: true,
             title: 'Road settings',
             text: '<ul class="tp3d-tut-list">' +
-                  '<li><b>Checkboxes:</b> which road types to include</li>' +
-                  '<li><b>Width Multiplier:</b> thicker or thinner roads</li>' +
+                  '<li><b>Main roads, Streets, Paths, rail:</b> which ones are on the map</li>' +
+                  '<li><b>Width:</b> thicker or thinner roads</li>' +
                   '<li><b>Height:</b> how far the roads stick out</li>' +
-                  '<li><b>Cut Tolerance:</b> small gap around roads in Single Extruder mode, so the pieces fit</li>' +
-                  '<li><b>Railways:</b> as wide and high as the roads, in their own color</li>' +
-                  '<li><b>Paint Roads:</b> Paint mode only: paints the roads into the map\'s colors</li>' +
-                  '</ul>',
+                  '</ul>Railways are as wide and high as the roads, in their own color.',
+            onEnter: function() { tp3dSelectElement('roads', true); },
             skipIf: function() { return !tp3dIsOsm(); }
         },
         {
@@ -1007,9 +1005,9 @@ function tp3dDemPathRow() {
     var cell = document.querySelector('#settingsModal .dem-path-cell');
     return cell ? cell.closest('.adv-field-row') : null;
 }
-function tp3dShowOtherTab() { if (window.tp3dActivateSettingsTab) window.tp3dActivateSettingsTab('other'); }
-function tp3dOtherTabActive() {
-    var tab = document.getElementById('settings-tab-other');
+function tp3dShowElevationTab() { if (window.tp3dActivateSettingsTab) window.tp3dActivateSettingsTab('map'); }
+function tp3dElevationTabActive() {
+    var tab = document.getElementById('settings-tab-map');
     return !!tab && tab.classList.contains('active');
 }
 
@@ -1086,7 +1084,7 @@ function tp3dEndLocalDemTutorial() {
     if (!pending) return;
     if (tp3dApiBackToMapterhorn()) {
         tp3dAlert('The tutorial is over, so the Elevation source was set back to Mapterhorn. ' +
-                  'To use your GeoTIFF file again, open Settings → Other and set Elevation source to ' +
+                  'To use your GeoTIFF file again, open Settings → Elevation and set Elevation source to ' +
                   'Local DEM File. Your file stays selected there.', 'Elevation source reset');
     }
 }
@@ -1139,13 +1137,13 @@ function tp3dMapTutorialLocalDem() {
             skipIf: tp3dSettingsOpen
         },
         {
-            target: function() { return document.getElementById('settings-tab-other'); },
+            target: function() { return document.getElementById('settings-tab-map'); },
             placement: 'bottom',
-            title: 'The Other tab',
-            text: 'The elevation source is set on the <b>Other</b> tab. Click it.',
-            waitFor: tp3dTutorial.waitUntil(tp3dOtherTabActive),
-            waitText: 'Click Other',
-            skipIf: tp3dOtherTabActive
+            title: 'The Elevation tab',
+            text: 'The elevation source is set on the <b>Elevation</b> tab. Click it.',
+            waitFor: tp3dTutorial.waitUntil(tp3dElevationTabActive),
+            waitText: 'Click Elevation',
+            skipIf: tp3dElevationTabActive
         },
         {
             target: tp3dApiRow,
@@ -1153,7 +1151,7 @@ function tp3dMapTutorialLocalDem() {
             title: 'Select Local DEM File',
             text: '<b>Elevation source</b> picks where the terrain heights come from. ' +
                   'Set it to <b>Local DEM File</b>.',
-            onEnter: tp3dShowOtherTab,
+            onEnter: tp3dShowElevationTab,
             waitFor: tp3dTutorial.waitUntil(tp3dIsLocalDem),
             waitText: 'Select Local DEM File',
             skipIf: tp3dIsLocalDem
@@ -1167,7 +1165,7 @@ function tp3dMapTutorialLocalDem() {
                   'Supported are WGS84 lat/lon, UTM, and Swiss LV95 files.<br><br>' +
                   'No file at hand? Try our sample between Lake Como and Lake Lugano. ' +
                   'It has low resolution to keep the sample file size small.',
-            onEnter: tp3dShowOtherTab,
+            onEnter: tp3dShowElevationTab,
             buttons: [{ label: 'Use sample GeoTIFF', onClick: tp3dUseSampleDem }],
             waitFor: tp3dTutorial.waitUntil(tp3dHasDemCoverage),
             waitText: 'Pick a GeoTIFF file'
@@ -1177,7 +1175,7 @@ function tp3dMapTutorialLocalDem() {
             placement: 'bottom',
             title: 'Format check',
             text: 'Below the path you see whether the file can be used. <b>Supported format</b> means it is ready.',
-            onEnter: tp3dShowOtherTab
+            onEnter: tp3dShowElevationTab
         },
         {
             target: tp3dInSettings('.tp3d-modal-close-btn'),
@@ -1214,7 +1212,7 @@ function tp3dMapTutorialLocalDem() {
             text: 'Click <b>Generate</b>. The terrain now comes from your file.<br><br>' +
                   'When the tutorial is over, the <b>Elevation source</b> is set back to <b>Mapterhorn</b> ' +
                   '(after this map is built). To use your file again, set it to <b>Local DEM File</b> in ' +
-                  'Settings → Other; your file stays selected.',
+                  'Settings → Elevation; your file stays selected.',
             waitFor: tp3dTutorial.waitForClick('#send'),
             waitText: 'Click Generate',
             skippable: true

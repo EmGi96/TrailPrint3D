@@ -259,6 +259,63 @@ function tp3dSwitchElementSource(newSource) {
 // fresh on every tp3dRenderElementStatus() call (same as the chips) so its
 // active side always matches the live ELEMENT_SOURCE, including right after
 // a switch triggered from the *other* switch UI (the modal's own).
+// What each source is, on hover or keyboard focus: the texts of the Settings
+// popup, in place of the browser's own tooltip.
+function tp3dAttachSourceTip(btn, source) {
+    var tip = null, timer = null;
+    btn.setAttribute('aria-label', btn.title);
+    function close() {
+        clearTimeout(timer);
+        if (tip) tip.remove();
+        tip = null;
+        btn.removeAttribute('aria-describedby');
+        document.removeEventListener('keydown', onKey);
+        document.removeEventListener('pointermove', onMove, true);
+    }
+    function onKey(event) { if (event.key === 'Escape') close(); }
+    // A button that is redrawn or disabled under the mouse gets no
+    // pointerleave: close as soon as the mouse is somewhere else.
+    function onMove(event) { if (!btn.isConnected || !btn.contains(event.target)) close(); }
+    function open() {
+        // Switching redraws the buttons: no description for one that is gone.
+        if (tip || !btn.isConnected || btn.disabled || typeof ELEMENT_SOURCE_OPTIONS === 'undefined') return;
+        var option = ELEMENT_SOURCE_OPTIONS.filter(function(o) { return o.source === source; })[0];
+        if (!option) return;
+        document.querySelectorAll('.source-tip').forEach(function(el) { el.remove(); });
+        btn.removeAttribute('title');
+        tip = document.createElement('div');
+        tip.className = 'source-tip';
+        tip.id = 'source-tip';
+        tip.setAttribute('role', 'tooltip');
+        var name = document.createElement('strong');
+        name.textContent = option.label;
+        tip.appendChild(name);
+        var list = document.createElement('ul');
+        option.caption.forEach(function(line) {
+            var row = document.createElement('li');
+            row.textContent = line.replace(/^• /, '');
+            list.appendChild(row);
+        });
+        tip.appendChild(list);
+        document.body.appendChild(tip);
+        btn.setAttribute('aria-describedby', tip.id);
+        var r = btn.getBoundingClientRect(), b = tip.getBoundingClientRect();
+        tip.style.left = Math.max(8, Math.min(r.left, innerWidth - b.width - 8)) + 'px';
+        tip.style.top = Math.max(8, Math.min(r.bottom + 8, innerHeight - b.height - 8)) + 'px';
+        document.addEventListener('keydown', onKey);
+        document.addEventListener('pointermove', onMove, true);
+    }
+    btn.addEventListener('pointerenter', function(event) {
+        if (event.pointerType === 'touch') return;
+        clearTimeout(timer);
+        timer = setTimeout(open, 250);
+    });
+    btn.addEventListener('pointerleave', close);
+    btn.addEventListener('focus', function() { if (btn.matches(':focus-visible')) open(); });
+    btn.addEventListener('blur', close);
+    btn.addEventListener('click', close);
+}
+
 function tp3dBuildCompactSourceSwitch() {
     var wrap = document.createElement('div');
     wrap.className = 'element-source-switch-compact';
@@ -271,6 +328,7 @@ function tp3dBuildCompactSourceSwitch() {
         btn.textContent = opt[1];
         btn.title = opt[0] === 'OSM' ? 'Switch element source to OpenStreetMap' : 'Switch element source to ESA WorldCover';
         btn.addEventListener('click', function() { tp3dSwitchElementSource(opt[0]); });
+        tp3dAttachSourceTip(btn, opt[0]);
         wrap.appendChild(btn);
     });
     return wrap;
