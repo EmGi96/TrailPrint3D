@@ -30,6 +30,7 @@ from ..primitives import (
     octagon_polygon,
     rectangle_polygon,
 )
+from ..plate_settings import border_mm
 from ..shape_capabilities import valid_layouts
 from . import medal_holder
 
@@ -42,7 +43,7 @@ DEFAULTS = {
     'shape': 'HEXAGON',
     'objSize': 100,
     'plateThickness': 5.0,
-    'outerBorderSize': 20,
+    'plateBorder': 10.0,
     'plateInsertValue': 2.0,
     'plateBevel': 0.0,
     'tolerance': 0.2,
@@ -93,7 +94,7 @@ def sanitize_params(raw: dict | None, scene_font: str = '') -> dict:
     """Clamp page-supplied values into buildable ranges (the page is a
     browser form -- never trust it to have done so). *scene_font* (the
     scene's own textFont) is accepted as a font besides the listed ones."""
-    raw = raw or {}
+    raw = dict(raw or {})
     p = dict(DEFAULTS)
 
     def _num(key, lo, hi, integer=False):
@@ -110,7 +111,13 @@ def sanitize_params(raw: dict | None, scene_font: str = '') -> dict:
     p['shape'] = shape if shape in SHAPES else DEFAULTS['shape']
     _num('objSize', 10, 1000, integer=True)
     _num('plateThickness', 0.6, 50.0)
-    _num('outerBorderSize', 1, 200, integer=True)
+    # Settings saved before plateBorder: a percentage of the map's size.
+    if 'plateBorder' not in raw and 'outerBorderSize' in raw:
+        try:
+            raw['plateBorder'] = border_mm(raw['outerBorderSize'], p['objSize'])
+        except (TypeError, ValueError, OverflowError):
+            pass
+    _num('plateBorder', 0.5, 500.0)
     # Leaves at least 0.4 mm of floor under the map.
     _num('plateInsertValue', 0.0, max(0.0, p['plateThickness'] - 0.4))
     _num('plateBevel', 0.0, min(50.0, p['plateThickness'] / 2))
@@ -158,7 +165,7 @@ def sanitize_params(raw: dict | None, scene_font: str = '') -> dict:
 def shift_range(p):
     """(lowest, highest) shift of one side, mm: inward no further than
     leaves the map's pocket a 0.4 mm wall, outward up to another border."""
-    border = p['objSize'] * p['outerBorderSize'] / 200.0
+    border = p['plateBorder']
     return -max(0.0, border - p['tolerance'] - 0.4), max(border, 1.0) * 4
 
 
@@ -214,7 +221,7 @@ def plate_outline(p):
     """The plate's outline, grown from the map's exactly like
     create_generic_plate does."""
     from ..plate import _expand_outline
-    return _expand_outline(map_outline(p), p['objSize'] * p['outerBorderSize'] / 200.0, shape=p['shape'])
+    return _expand_outline(map_outline(p), p['plateBorder'], shape=p['shape'])
 
 
 def shifted_outline(p):
@@ -569,7 +576,7 @@ def build_objects(p, name='Backplate', keep_selection=False):
         try:
             plate = create_generic_plate(
                 map_stub, 'SOLID_PLATE', shape=p['shape'],
-                outer_border_pct=p['outerBorderSize'], thickness=t,
+                outer_border=p['plateBorder'], thickness=t,
                 bevel=p['plateBevel'], name=name,
                 outline=shifted_outline(p) if p.get('sideShifts') else None,
             )
@@ -645,7 +652,7 @@ def preview_info(p):
         'shiftRange': list(shift_range(p)),
         # The page's "Half in" preset: halfway to a neighbour as close as
         # this plate's border (like tiled backplates meet).
-        'borderWidth': p['objSize'] * p['outerBorderSize'] / 200.0,
+        'borderWidth': p['plateBorder'],
         # Ribbon Slots as cut (sizes the border could fit), and the text
         # fields they take (the page locks those).
         'ribbonSlots': ribbon_slots(p),
@@ -718,13 +725,19 @@ def _plate_params(plate):
     if shape not in SHAPES:
         return None
     params = {"shape": shape}
-    for key in ("objSize", "plateThickness", "outerBorderSize", "plateInsertValue", "plateBevel",
+    for key in ("objSize", "plateThickness", "plateBorder", "outerBorderSize", "plateInsertValue", "plateBevel",
                 "textSize", "textSizeTitle"):
         try:
             if key in plate:
                 params[key] = float(plate[key])
         except (TypeError, ValueError):
             pass
+    # The plate's own objSize is the map's plus the border on both sides.
+    if "objSize" in params:
+        if "plateBorder" in params:
+            params["objSize"] -= 2 * params["plateBorder"]
+        elif "outerBorderSize" in params:
+            params["objSize"] /= 1 + params["outerBorderSize"] / 100
     for key in ("textLayout", "textFont"):
         if isinstance(plate.get(key), str):
             params[key] = plate[key]

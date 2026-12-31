@@ -74,7 +74,7 @@ var TP3D_COMPOSITE_FLAGS = {
     water: { subflags: ['colWPondsActive', 'colWSmallRiversActive', 'colWBigRiversActive', 'elOActive'], bootstrap: ['colWPondsActive'] },
     roads: { subflags: ['elSHighwaysActive', 'elSMajorActive', 'elSMinorActive', 'elSResidentialActive', 'elSServiceActive', 'elSFootwayActive', 'elSPedestrianActive', 'elSCycleBridleActive', 'elSTrackActive', 'elSPathActive', 'elSRacewayActive', 'elSRailwayActive'], bootstrap: ['elSMajorActive', 'elSMinorActive'] },
     // utils/osm/extras.py's SUB_FLAGS / BOOTSTRAP_FLAGS.
-    extras: { subflags: ['elXSkiActive', 'elXSkiAreaActive', 'elXBeachActive', 'elXGolfActive', 'elXRunwayActive', 'elXSportsActive', 'elXCityWallActive', 'elXCustomActive'], bootstrap: ['elXSkiActive'] }
+    extras: { subflags: ['elXSkiActive', 'elXSkiAreaActive', 'elXPlazaActive', 'elXBeachActive', 'elXGolfActive', 'elXRunwayActive', 'elXSportsActive', 'elXCityWallActive', 'elXCustomActive'], bootstrap: [] }
 };
 
 // TP3D_COMPOSITE_FLAGS is an OSM-only concept -- under WorldCover, 'water'
@@ -94,11 +94,25 @@ function tp3dCompositeIsActive(key) {
     return !!(ADVANCED_SETTINGS_STATE._compositeMaster || {})[key];
 }
 
+// Farmland is an element of its own, but has no chip above the map: it is
+// ticked in the Extras flyout and lights the Extras chip. WorldCover has no
+// Extras, so its Farmland chip stays.
+function tp3dFarmlandInExtras() {
+    return !tp3dIsWorldCover() && !!TP3D_ELEMENT_STATE.farmland;
+}
+
 // Repaints every element with data-element-toggle="key" (this strip's chip
 // and/or the modal's card icon, whichever are currently in the DOM).
 function tp3dRepaintElementToggle(key) {
-    var enabled = !!TP3D_ELEMENT_STATE[key];
+    if (key === 'farmland') {
+        tp3dRepaintElementToggle('extras');
+        document.querySelectorAll('[data-element-checkbox="farmland"]').forEach(function(el) {
+            el.checked = !!TP3D_ELEMENT_STATE.farmland;
+        });
+    }
     document.querySelectorAll('[data-element-toggle="' + key + '"]').forEach(function(el) {
+        var enabled = !!TP3D_ELEMENT_STATE[key] ||
+            (key === 'extras' && el.classList.contains('element-chip') && tp3dFarmlandInExtras());
         el.classList.toggle('enabled', enabled);
         el.classList.toggle('disabled', !enabled);
         el.setAttribute('aria-pressed', String(enabled));
@@ -118,20 +132,44 @@ function tp3dRepaintAllElementToggles() {
 // -- live + editable while the category is on, or showing its remembered
 // combo greyed out + locked while it's off. That tab is built once and
 // never re-rendered (see tp3dBuildElementsTab), so this has to reach into
-// the DOM directly rather than relying on a rebuild.
+// the DOM directly rather than relying on a rebuild. Extras is different: off,
+// it shows nothing ticked and stays clickable (ticking one switches it on).
 function tp3dRepaintCompositeCheckboxes(key) {
     var def = TP3D_COMPOSITE_FLAGS[key];
     if (!def || typeof ADVANCED_SETTINGS_STATE === 'undefined') return;
     var active = tp3dCompositeIsActive(key);
     var remembered = (ADVANCED_SETTINGS_STATE._compositeRemembered || {})[key] || {};
     def.subflags.forEach(function(f) {
-        var checked = active ? !!ADVANCED_SETTINGS_STATE[f] : !!remembered[f];
+        var checked = active ? !!ADVANCED_SETTINGS_STATE[f] : key !== 'extras' && !!remembered[f];
         document.querySelectorAll('[data-advanced-checkbox="' + f + '"]').forEach(function(el) {
             el.checked = checked;
-            el.disabled = !active;
-            if (el.closest('label')) el.closest('label').classList.toggle('locked', !active);
+            el.disabled = !active && key !== 'extras';
+            if (el.closest('label')) el.closest('label').classList.toggle('locked', el.disabled);
         });
     });
+}
+
+// Switching Extras on starts with nothing ticked, also not what was ticked
+// before. *except*: the box being ticked right now, which its caller sends.
+function tp3dUntickExtras(except) {
+    TP3D_COMPOSITE_FLAGS.extras.subflags.forEach(function(f) {
+        if (f === except || !ADVANCED_SETTINGS_STATE[f]) return;
+        ADVANCED_SETTINGS_STATE[f] = false;
+        tp3dSendAdvancedUpdate(f, false);
+    });
+}
+
+function tp3dClickElementChip(key) {
+    if (key === 'extras' && !tp3dIsWorldCover()) {
+        if (tp3dFarmlandInExtras()) {
+            // A lit chip switches off all that lit it, Farmland included.
+            if (TP3D_ELEMENT_STATE.extras) tp3dToggleElement('extras');
+            tp3dToggleElement('farmland');
+            return;
+        }
+        if (!tp3dCompositeIsActive(key)) tp3dUntickExtras();
+    }
+    tp3dToggleElement(key);
 }
 
 // Predicts what utils.apply_element_toggle will do server-side for a
@@ -221,6 +259,63 @@ function tp3dSwitchElementSource(newSource) {
 // fresh on every tp3dRenderElementStatus() call (same as the chips) so its
 // active side always matches the live ELEMENT_SOURCE, including right after
 // a switch triggered from the *other* switch UI (the modal's own).
+// What each source is, on hover or keyboard focus: the texts of the Settings
+// popup, in place of the browser's own tooltip.
+function tp3dAttachSourceTip(btn, source) {
+    var tip = null, timer = null;
+    btn.setAttribute('aria-label', btn.title);
+    function close() {
+        clearTimeout(timer);
+        if (tip) tip.remove();
+        tip = null;
+        btn.removeAttribute('aria-describedby');
+        document.removeEventListener('keydown', onKey);
+        document.removeEventListener('pointermove', onMove, true);
+    }
+    function onKey(event) { if (event.key === 'Escape') close(); }
+    // A button that is redrawn or disabled under the mouse gets no
+    // pointerleave: close as soon as the mouse is somewhere else.
+    function onMove(event) { if (!btn.isConnected || !btn.contains(event.target)) close(); }
+    function open() {
+        // Switching redraws the buttons: no description for one that is gone.
+        if (tip || !btn.isConnected || btn.disabled || typeof ELEMENT_SOURCE_OPTIONS === 'undefined') return;
+        var option = ELEMENT_SOURCE_OPTIONS.filter(function(o) { return o.source === source; })[0];
+        if (!option) return;
+        document.querySelectorAll('.source-tip').forEach(function(el) { el.remove(); });
+        btn.removeAttribute('title');
+        tip = document.createElement('div');
+        tip.className = 'source-tip';
+        tip.id = 'source-tip';
+        tip.setAttribute('role', 'tooltip');
+        var name = document.createElement('strong');
+        name.textContent = option.label;
+        tip.appendChild(name);
+        var list = document.createElement('ul');
+        option.caption.forEach(function(line) {
+            var row = document.createElement('li');
+            row.textContent = line.replace(/^• /, '');
+            list.appendChild(row);
+        });
+        tip.appendChild(list);
+        document.body.appendChild(tip);
+        btn.setAttribute('aria-describedby', tip.id);
+        var r = btn.getBoundingClientRect(), b = tip.getBoundingClientRect();
+        tip.style.left = Math.max(8, Math.min(r.left, innerWidth - b.width - 8)) + 'px';
+        tip.style.top = Math.max(8, Math.min(r.bottom + 8, innerHeight - b.height - 8)) + 'px';
+        document.addEventListener('keydown', onKey);
+        document.addEventListener('pointermove', onMove, true);
+    }
+    btn.addEventListener('pointerenter', function(event) {
+        if (event.pointerType === 'touch') return;
+        clearTimeout(timer);
+        timer = setTimeout(open, 250);
+    });
+    btn.addEventListener('pointerleave', close);
+    btn.addEventListener('focus', function() { if (btn.matches(':focus-visible')) open(); });
+    btn.addEventListener('blur', close);
+    btn.addEventListener('click', close);
+}
+
 function tp3dBuildCompactSourceSwitch() {
     var wrap = document.createElement('div');
     wrap.className = 'element-source-switch-compact';
@@ -233,6 +328,7 @@ function tp3dBuildCompactSourceSwitch() {
         btn.textContent = opt[1];
         btn.title = opt[0] === 'OSM' ? 'Switch element source to OpenStreetMap' : 'Switch element source to ESA WorldCover';
         btn.addEventListener('click', function() { tp3dSwitchElementSource(opt[0]); });
+        tp3dAttachSourceTip(btn, opt[0]);
         wrap.appendChild(btn);
     });
     return wrap;
@@ -258,6 +354,7 @@ function tp3dRenderElementStatus() {
 
     ELEMENT_STATUS_ORDER.forEach(function(entry) {
         var key = entry[0], label = entry[1];
+        if (key === 'farmland' && !tp3dIsWorldCover()) return; // in the Extras flyout
         var svg = ELEMENT_ICONS[key];
         if (!svg) return;
         var chip = document.createElement('button');
@@ -274,7 +371,7 @@ function tp3dRenderElementStatus() {
         chip.appendChild(labelEl);
         chip.title = label + ' (click to toggle)';
 
-        chip.addEventListener('click', function() { tp3dToggleElement(key); });
+        chip.addEventListener('click', function() { tp3dClickElementChip(key); });
         var wrap = document.createElement('div');
         wrap.className = 'element-chip-wrap';
         wrap.appendChild(chip);
@@ -324,12 +421,14 @@ function tp3dAttachSubFlyout(wrap, chip, key) {
             var input = document.createElement('input');
             input.type = 'checkbox';
             input.setAttribute('data-advanced-checkbox', field.key);
-            input.checked = active ? !!ADVANCED_SETTINGS_STATE[field.key] : !!remembered[field.key];
-            input.disabled = !active;
-            if (!active) label.classList.add('locked');
+            input.checked = active ? !!ADVANCED_SETTINGS_STATE[field.key] : key !== 'extras' && !!remembered[field.key];
+            input.disabled = !active && key !== 'extras';
+            if (input.disabled) label.classList.add('locked');
             input.addEventListener('change', function() {
                 // Only picks what's included -- the element stays on even with
                 // every sub-category unticked (tp3dCompositeIsActive).
+                var switchOn = key === 'extras' && input.checked && !tp3dCompositeIsActive(key);
+                if (switchOn) tp3dUntickExtras(field.key);
                 ADVANCED_SETTINGS_STATE[field.key] = input.checked;
                 // The Settings modal's Elements tab is built once at page load
                 // and only shown/hidden afterwards, so its own copy of this
@@ -338,11 +437,25 @@ function tp3dAttachSubFlyout(wrap, chip, key) {
                     if (other !== input) other.checked = input.checked;
                 });
                 if (typeof tp3dSendAdvancedUpdate === 'function') tp3dSendAdvancedUpdate(field.key, input.checked);
+                if (switchOn) tp3dToggleElement(key);
             });
             label.appendChild(input);
             label.appendChild(document.createTextNode(field.label));
             el.appendChild(label);
         });
+        if (key === 'extras') {
+            var farmland = document.createElement('label');
+            var box = document.createElement('input');
+            box.type = 'checkbox';
+            box.setAttribute('data-element-checkbox', 'farmland');
+            box.checked = !!TP3D_ELEMENT_STATE.farmland;
+            box.addEventListener('change', function() {
+                if (box.checked !== !!TP3D_ELEMENT_STATE.farmland) tp3dToggleElement('farmland');
+            });
+            farmland.appendChild(box);
+            farmland.appendChild(document.createTextNode('Farmland'));
+            el.appendChild(farmland);
+        }
         wrap.appendChild(el);
         return el;
     }

@@ -283,6 +283,7 @@ function previewDrawnRect(bounds) {
     });
     drawnItems.addLayer(rect);
     rectLayer = rect;
+    tp3dPreviewDimensions(rect.getBounds());
     return rect;
 }
 
@@ -393,9 +394,10 @@ var tp3dAltHeld = false;
     });
 })();
 
-// Shift, or a page whose current shape is always 1:1 (tp3dKeepSquare).
+// Alt, or a page whose current shape is always 1:1 (tp3dKeepSquare). Shift and
+// Ctrl snap the size and the print scale (area_snapping.js).
 function tp3dSquareLocked() {
-    return tp3dShiftHeld || (typeof tp3dKeepSquare === 'function' && tp3dKeepSquare());
+    return tp3dAltHeld || (typeof tp3dKeepSquare === 'function' && tp3dKeepSquare());
 }
 
 // Smallest box a Shift-drag can collapse to, in zoom-0 projected px (~15 m at
@@ -452,6 +454,7 @@ function applySquareCornerDrag(corner, latlng) {
 // Returns identical north/south when latlng === center either way, so
 // finalizeCenterShape's zero-size click guard still works.
 function centerDrawBounds(center, latlng) {
+    latlng = tp3dSnapDrawn(center, latlng, true);
     if (tp3dSquareLocked()) {
         var c = map.project(L.latLng(center), 0);
         var p = map.project(L.latLng(latlng), 0);
@@ -482,7 +485,9 @@ function tp3dPatchDrawLibs() {
             if (tp3dSquareLocked() && this._startLatLng) {
                 latlng = tp3dSquareFromAnchor(this._startLatLng, latlng);
             }
-            return origDrawShape.call(this, latlng);
+            if (this._startLatLng) latlng = tp3dSnapDrawn(this._startLatLng, latlng);
+            origDrawShape.call(this, latlng);
+            if (this._shape) tp3dPreviewDimensions(this._shape.getBounds());
         };
         L.Draw.Rectangle.prototype._tp3dShiftSquare = true;
     }
@@ -493,7 +498,11 @@ function tp3dPatchDrawLibs() {
             if (tp3dSquareLocked() && this._oppositeCorner && marker !== this._moveMarker) {
                 marker.setLatLng(tp3dSquareFromAnchor(this._oppositeCorner, marker.getLatLng()));
             }
-            return origMarkerDrag.call(this, e);
+            origMarkerDrag.call(this, e);
+            if (marker !== this._moveMarker && this._shape === rectLayer && tp3dSnapMode()) {
+                tp3dSnapArea();
+                this._repositionCornerMarkers();
+            }
         };
         L.Edit.Rectangle.prototype._tp3dShiftSquare = true;
     }
@@ -571,7 +580,7 @@ function applyRotatedEditCornerDrag(corner, latlng, mode) {
     // width/height to hold the frame to, or null for a free resize.
     var aspect = typeof tp3dEditAspectRatio === 'function'
         ? tp3dEditAspectRatio()
-        : (currentShape !== 'rectangle' ? 1 : null);
+        : (tp3dSquareLocked() ? 1 : null);
     function lockAspect() {
         if (!(aspect > 0)) return;
         halfWidth = Math.max(halfWidth, aspect * halfHeight);
@@ -665,6 +674,7 @@ function syncShapeAfterEdgeChange() {
     syncMoveHandlePosition();
     syncRotationHandlePosition();
     tp3dOnShapeChanged();
+    tp3dSnapArea();
 }
 
 // Repositions the move handle onto the shape's current center without
@@ -708,7 +718,9 @@ function rotationHandlePosition() {
     };
 }
 
+// Runs after every change of the area and every zoom.
 function syncRotationHandlePosition() {
+    tp3dSyncDimensions();
     if (!rotationHandleLayer) return;
     rotationHandleLayer.eachLayer(function(marker) {
         var element = marker.getElement();
@@ -1271,6 +1283,8 @@ function tp3dSetSizeReadout(widthMm, heightMm, rotationDeg, scaleDenominator, pa
     if (!el) return;
     if (TP3D_SCALE_EDITING) { TP3D_PENDING_SIZE_READOUT = arguments; return; }
     TP3D_LAST_SCALE_DENOMINATOR = (widthMm > 0 && heightMm > 0 && scaleDenominator > 0) ? scaleDenominator : 0;
+    // Multi Tile: another shape or number of tiles changes the size, not the area.
+    tp3dSyncDimensions();
     if (!(widthMm > 0) || !(heightMm > 0)) { el.textContent = ''; return; }
     var text = 'Total size: ' + Math.round(widthMm) + ' × ' + Math.round(heightMm) + ' mm'
         + '\nRotation: ' + (rotationDeg == null ? 'n/a' : rotationDeg + '°');
@@ -1293,7 +1307,7 @@ function tp3dSetSizeReadout(widthMm, heightMm, rotationDeg, scaleDenominator, pa
         scaleText = '1:' + (Math.round(scaleDenominator / magnitude) * magnitude).toLocaleString('en-US');
     }
     var tail = pathScale > 0 ? '\nPath Scale: ' + pathScale.toFixed(2) : '';
-    if (!scaleText) { el.textContent = text + tail; return; }
+    if (!scaleText) { el.textContent = text + tail; tp3dAddRotationButton(el, rotationDeg); return; }
     el.textContent = '';
     el.appendChild(document.createTextNode(text + '\nScale: '));
     if (tp3dScaleEditable()) {
@@ -1309,6 +1323,7 @@ function tp3dSetSizeReadout(widthMm, heightMm, rotationDeg, scaleDenominator, pa
         el.appendChild(document.createTextNode(scaleText));
     }
     if (tail) el.appendChild(document.createTextNode(tail));
+    tp3dAddRotationButton(el, rotationDeg);
 }
 
 // The print scale can be typed in while the readout comes from the drawn
@@ -1575,14 +1590,17 @@ function tp3dLayerLatLngs(layer) {
 // just contains every point in *latlngs*. All outlines tp3dProjectedShapePoints
 // draws are convex and centered, so each edge is a half-plane n.p <= d and
 // the answer is the largest n.p / d over all points and edges.
-function tp3dShapeCoverRatio(centerX, centerY, side, latlngs) {
-    var nw = map.unproject([centerX - side / 2, centerY - side / 2], 0);
-    var se = map.unproject([centerX + side / 2, centerY + side / 2], 0);
+// *sideY*: the box's height where it isn't square; *shape*: an outline other
+// than the current shape's.
+function tp3dShapeCoverRatio(centerX, centerY, side, latlngs, sideY, shape) {
+    sideY = sideY || side;
+    var nw = map.unproject([centerX - side / 2, centerY - sideY / 2], 0);
+    var se = map.unproject([centerX + side / 2, centerY + sideY / 2], 0);
     var box = { north: nw.lat, south: se.lat, east: se.lng, west: nw.lng };
     var rotation = typeof TP3D_SHAPE_ROTATION_DEG !== 'undefined' ? TP3D_SHAPE_ROTATION_DEG : 0;
     var outline = currentShape === 'svg' && typeof svgAspect !== 'undefined'
         ? tp3dProjectedShapePoints(svgInscribedBounds(box, svgAspect), 'rectangle', rotation)
-        : tp3dProjectedShapePoints(box, currentShape, rotation);
+        : tp3dProjectedShapePoints(box, shape || currentShape, rotation);
     var verts = outline.map(function(ll) {
         var p = map.project(ll, 0);
         return [p.x - centerX, p.y - centerY];
@@ -1659,7 +1677,7 @@ function tp3dApplyPlacedCoords(newCoords) {
     saveState();
 }
 
-// ── "Center" (drawn area onto the trail) ─────────────────────────────────────
+// ── "Center on trail" (drawn area onto the trail) ─────────────────────────────────────
 // Bottom-center map button, shown only while both a trail (the page's own
 // gpxLayer) and a drawn area exist. Moves the area, keeping its size, shape
 // and rotation, so its center lands on the center of the trail's bounding box
@@ -1730,6 +1748,7 @@ function tp3dFitTrailImport() {
             pane: 'tp3dTrailOutline', color: '#000', opacity: 0.6,
             weight: (layer.options.weight || 3) + 2, interactive: false
         }).addTo(map);
+        layer.tp3dOutline = outlines[id]; // hidden with its trail (trail_lines.js)
     }
     function removeOutline(layer) {
         var id = L.stamp(layer);
@@ -1767,7 +1786,7 @@ function tp3dInstallTrailCenterBtn() {
     tp3dTrailCenterBtn = document.createElement('button');
     tp3dTrailCenterBtn.type = 'button';
     tp3dTrailCenterBtn.className = 'map-trail-center-btn';
-    tp3dTrailCenterBtn.textContent = 'Center';
+    tp3dTrailCenterBtn.textContent = 'Center on trail';
     tp3dTrailCenterBtn.title = 'Move the drawn area to the center of the trail';
     tp3dTrailCenterBtn.addEventListener('click', tp3dCenterShapeOnTrail);
     // map_init.js's shared bottom row; on its own (with the same click/scroll
@@ -1794,6 +1813,78 @@ function tp3dInstallTrailCenterBtn() {
 }
 if (document.readyState === 'complete') tp3dInstallTrailCenterBtn();
 else window.addEventListener('load', tp3dInstallTrailCenterBtn);
+
+// Importing a trail fits the drawn area to it: moved onto the trail and sized
+// so the whole trail takes up about 80% of it. Shape, rotation and the area's
+// proportions stay.
+function tp3dFitShapeToTrail() {
+    var trail = tp3dTrailBounds();
+    if (!trail) return;
+    var a = map.project([trail.getNorth(), trail.getWest()], 0), b = map.project([trail.getSouth(), trail.getEast()], 0);
+    var x = (a.x + b.x) / 2, y = (a.y + b.y) / 2, width = 1, height = 1;
+    if (coords) {
+        var nw = map.project([coords.north, coords.west], 0), se = map.project([coords.south, coords.east], 0);
+        width = Math.abs(se.x - nw.x); height = Math.abs(se.y - nw.y);
+    } else if (typeof tp3dEditAspectRatio === 'function' && tp3dEditAspectRatio() > 0) width = tp3dEditAspectRatio();
+    // Round puzzles are drawn as a square: their circle has to hold the trail.
+    var round = typeof isRoundShape === 'function' && typeof puzzleShape !== 'undefined' && isRoundShape(puzzleShape);
+    if (round) width = height = 1;
+    var ratio = width > 0 && height > 0 ? tp3dShapeCoverRatio(x, y, width, tp3dLayerLatLngs(gpxLayer), height, round ? 'circle' : '') : 0;
+    if (!(ratio > 0)) return; // a single point: nothing to size it by
+    width *= ratio / 0.8; height *= ratio / 0.8;
+    var north = map.unproject([x - width / 2, y - height / 2], 0), south = map.unproject([x + width / 2, y + height / 2], 0);
+    tp3dApplyPlacedCoords({ north: north.lat, south: south.lat, east: south.lng, west: north.lng, type: (coords && coords.type) || currentShape });
+}
+
+// "Show area": brings the view back to the drawn area, or to an
+// imported boundary. Only there while the map shows something else.
+(function() {
+    function areaBounds() {
+        if (typeof geojsonLayer !== 'undefined' && geojsonLayer && geojsonLayer.getBounds && geojsonLayer.getBounds().isValid()) return geojsonLayer.getBounds();
+        if (!coords || !rectLayer) return null;
+        var bounds = L.latLngBounds([coords.south, coords.west], [coords.north, coords.east]);
+        var turned = typeof TP3D_SHAPE_ROTATION_DEG !== 'undefined' && TP3D_SHAPE_ROTATION_DEG;
+        if (turned && currentShape !== 'svg') tp3dProjectedShapePoints(coords, currentShape, turned).forEach(function(p) { bounds.extend(p); });
+        return bounds;
+    }
+    // Most of the area is in view, or it fills the view (zoomed in on it).
+    function inView(bounds) {
+        var size = map.getSize(), a = map.latLngToContainerPoint(bounds.getNorthWest()), b = map.latLngToContainerPoint(bounds.getSouthEast());
+        var width = b.x - a.x, height = b.y - a.y;
+        if (Math.max(width, height) < 40) return false; // a speck
+        var seen = Math.max(0, Math.min(size.x, b.x) - Math.max(0, a.x)) * Math.max(0, Math.min(size.y, b.y) - Math.max(0, a.y));
+        return seen >= 0.5 * Math.min(width * height, size.x * size.y);
+    }
+    function install() {
+        var row = map.getContainer().querySelector('.map-bottom-actions');
+        if (!row) return;
+        var button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'map-trail-center-btn map-show-area-btn';
+        button.textContent = 'Show area';
+        button.title = 'Move the view back to the drawn area';
+        button.style.display = 'none';
+        button.addEventListener('click', function() {
+            var bounds = areaBounds();
+            if (bounds) map.fitBounds(bounds, { padding: [50, 50] });
+        });
+        row.appendChild(button);
+        var pending = false;
+        function sync() {
+            if (pending) return;
+            pending = true;
+            setTimeout(function() {
+                pending = false;
+                var bounds = areaBounds();
+                button.style.display = bounds && !inView(bounds) ? '' : 'none';
+            }, 0);
+        }
+        map.on('moveend zoomend resize layeradd layerremove', sync);
+        sync();
+    }
+    if (document.readyState === 'complete') install();
+    else window.addEventListener('load', install);
+})();
 
 // Drops the imported SVG shape and its file, reverting to Rectangle if it
 // was the active shape (there's nothing meaningful left to show once the

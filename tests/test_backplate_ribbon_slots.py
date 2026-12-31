@@ -71,7 +71,7 @@ def test_slots_sit_in_the_border_at_the_asked_size():
     """A 100 mm map with a 30 % border (15 mm each side): the default 35 x 3 mm
     slot fits as asked, one above and one below, mid-border."""
     for shape in ("HEXAGON", "OCTAGON"):
-        p = _params(shape=shape, objSize=100, outerBorderSize=30, ribbonSlots=True)
+        p = _params(shape=shape, objSize=100, plateBorder=15, ribbonSlots=True)
         slots = backplate.ribbon_slots(p)
         assert len(slots) == 2, (shape, slots)
         top, bottom = sorted(slots, key=lambda s: -s["y"])
@@ -85,7 +85,7 @@ def test_slots_sit_in_the_border_at_the_asked_size():
 def test_slots_shrink_to_fit_a_narrow_border():
     """Thin border and a long slot: shrunk (not past the plate or into the
     map pocket), and reported as such; too thin for any slot: none."""
-    p = _params(shape="HEXAGON", objSize=100, outerBorderSize=8, ribbonSlots=True,
+    p = _params(shape="HEXAGON", objSize=100, plateBorder=4, ribbonSlots=True,
                 cutoutWidth=200, slotHeight=6)
     slots = backplate.ribbon_slots(p)
     assert len(slots) == 2 and all(s["shrunk"] for s in slots), slots
@@ -95,7 +95,7 @@ def test_slots_shrink_to_fit_a_narrow_border():
     for s in slots:
         cut = backplate._stadium((s["width"] - s["height"]) / 2, s["height"], s["y"])
         assert outline.contains(cut.buffer(0.99)) and not cut.buffer(0.99).intersects(pocket), s
-    assert backplate.ribbon_slots(_params(shape="HEXAGON", objSize=100, outerBorderSize=1, ribbonSlots=True)) == []
+    assert backplate.ribbon_slots(_params(shape="HEXAGON", objSize=100, plateBorder=0.5, ribbonSlots=True)) == []
 
 
 def test_top_and_bottom_text_fields_are_locked():
@@ -118,7 +118,7 @@ def test_free_version_gets_no_ribbon_slots():
     saved = temp.PREMIUMVERSION
     try:
         temp.PREMIUMVERSION = False
-        p = _params(shape="HEXAGON", objSize=100, outerBorderSize=30, ribbonSlots=True)
+        p = _params(shape="HEXAGON", objSize=100, plateBorder=15, ribbonSlots=True)
         assert p["ribbonSlots"] is False and backplate.ribbon_slots(p) == []
     finally:
         temp.PREMIUMVERSION = saved
@@ -130,7 +130,7 @@ def test_build_cuts_the_slots_and_leaves_out_the_locked_text():
     from mathutils import Vector
 
     texts = {"titlefield": {"text": "TOP"}, "textfield3": {"text": "BOTTOM"}, "textfield1": {"text": "SIDE"}}
-    p = _params(shape="HEXAGON", objSize=100, outerBorderSize=30, textLayout="OUTER_EDGE",
+    p = _params(shape="HEXAGON", objSize=100, plateBorder=15, textLayout="OUTER_EDGE",
                 texts=texts, ribbonSlots=True, plateThickness=5)
     plate, text = backplate.build_objects(p, name="RibbonTest")
     try:

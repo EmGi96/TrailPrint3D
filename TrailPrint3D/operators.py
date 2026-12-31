@@ -28,9 +28,10 @@ from mathutils import Euler, Quaternion, Vector, noise  # type: ignore
 from . import addon_preferences, export, utils
 from . import constants as const
 from . import progress as _progress
-from .utils import color_styles
+from .utils import color_styles, own_modes
 from .utils.color import set_material_srgb
 from .utils.dataclasses import ExportError, GenerationError
+from .utils.placement import place_on_top
 
 _warn = _progress.WarningsOverlay.add_warning
 
@@ -470,6 +471,67 @@ class TP3D_OT_clear_cache(bpy.types.Operator):
         return {"FINISHED"}
 
 
+# Material (mm) that stays between a magnet hole and a recess beside it.
+_RECESS_WALL = 0.4
+
+
+def _clip_to_convex(ring, polygon):
+    """What of *polygon* (3D points) lies inside *ring* (counter-clockwise
+    2D points of a convex shape), seen from above."""
+    for (ax, ay), (bx, by) in zip(ring[-1:] + ring[:-1], ring):
+        if not polygon:
+            break
+        sides = [(bx - ax) * (p[1] - ay) - (by - ay) * (p[0] - ax) for p in polygon]
+        clipped = []
+        for i, p in enumerate(polygon):
+            j = (i + 1) % len(polygon)
+            a, b = sides[i], sides[j]
+            if a >= 0:
+                clipped.append(p)
+            if (a >= 0) != (b >= 0):
+                t = a / (a - b)
+                clipped.append(tuple(v + (w - v) * t for v, w in zip(p, polygon[j])))
+        polygon = clipped
+    return polygon
+
+
+def _lowest_top(obj, centers, radius, bottom_z):
+    """Lowest spot (local Z) of *obj*'s top within *radius* of the *centers*,
+    however narrow the recess, slot or groove it lies in; inf if none."""
+    mesh = obj.data
+    mesh.calc_loop_triangles()
+    n = len(mesh.loop_triangles)
+    if not n:
+        return math.inf
+    co = np.empty(len(mesh.vertices) * 3, dtype=np.float32)
+    mesh.vertices.foreach_get("co", co)
+    index = np.empty(n * 3, dtype=np.int32)
+    mesh.loop_triangles.foreach_get("vertices", index)
+    tris = co.reshape(-1, 3)[index].reshape(-1, 3, 3).astype(np.float64)
+    e1, e2 = tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0]
+    tris = tris[e1[:, 0] * e2[:, 1] - e1[:, 1] * e2[:, 0] > 1e-9]  # facing up
+    low_xy, high_xy = tris[:, :, :2].min(axis=1), tris[:, :, :2].max(axis=1)
+
+    sides = 64
+    wide = radius / math.cos(math.pi / sides)  # around the circle, not in it
+    lowest = math.inf
+    for cx, cy in centers:
+        center = np.array((cx, cy))
+        near = tris[((low_xy <= center + wide) & (high_xy >= center - wide)).all(axis=1)]
+        ring = [
+            (cx + math.cos(a) * wide, cy + math.sin(a) * wide)
+            for a in (2.0 * math.pi * k / sides for k in range(sides))
+        ]
+        tri_low = near[:, :, 2].min(axis=1)
+        for i in np.argsort(tri_low):
+            if tri_low[i] >= lowest:
+                break  # none of the rest can lower it
+            for _x, _y, z in _clip_to_convex(ring, [tuple(p) for p in near[i].tolist()]):
+                if z > bottom_z + 0.01:
+                    lowest = min(lowest, z)
+    return lowest
+
+
 class TP3D_OT_magnet_holes(bpy.types.Operator):
     bl_idname = "tp3d.magnet_holes"
     bl_label = _("Magnet Holes")
@@ -555,7 +617,7 @@ class TP3D_OT_magnet_holes(bpy.types.Operator):
         rotation = rotation_of(obj, tp3d.shapeRotation)
         blocked = None
         if obj.get("Dovetail") and not is_piece and "objSize" in obj:
-            blocked = dovetail_footprints(obj["objSize"], shape, rotation)
+            blocked = dovetail_footprints(obj["objSize"], shape, rotation, dovetail_reaches(obj))
 
         radius = tp3d.magnetDiameter / 2
         centers = magnet_layout(
@@ -648,36 +710,21 @@ class TP3D_OT_magnet_holes(bpy.types.Operator):
 
     def _material_above(self, obj, centers, radius, bottom_z):
         """Thinnest material (mm, local Z) above *bottom_z* over the holes'
-        footprints, measured by casting rays up through the object. Falls
-        back to the object's own thickness metadata when no ray hits."""
-        up = Vector((0.0, 0.0, 1.0))
-        best = None
-        for cx, cy in centers:
-            samples = [(cx, cy)] + [
-                (
-                    cx + math.cos(a) * radius * 0.9,
-                    cy + math.sin(a) * radius * 0.9,
-                )
-                for a in (k * math.pi / 4 for k in range(8))
-            ]
-            for x, y in samples:
-                # First hit is the bottom surface, second the top of the
-                # material above it (terrain, shell floor or insert floor).
-                hit, loc, _n, _i = obj.ray_cast(Vector((x, y, bottom_z - 1.0)), up)
-                if not hit:
-                    continue
-                hit, loc, _n, _i = obj.ray_cast(loc + up * 1e-3, up)
-                if not hit:
-                    continue
-                thickness = loc.z - bottom_z
-                best = thickness if best is None else min(best, thickness)
-        if best is not None:
-            return best
+        footprints. Beside a hole, a recess (text, a groove) needs only
+        _RECESS_WALL between them, not the whole ceiling. Falls back to the
+        object's own thickness metadata when nothing lies above the holes."""
+        # As plain functions: also called without an instance (the
+        # Post-processing page's preview).
+        over = _lowest_top(obj, centers, radius, bottom_z)
+        beside = _lowest_top(obj, centers, radius + _RECESS_WALL, bottom_z)
+        lowest = min(over, beside - _RECESS_WALL + TP3D_OT_magnet_holes._MIN_CEILING)
+        if math.isfinite(lowest):
+            return lowest - bottom_z
 
         tp3d = bpy.context.scene.tp3d
         obj_type = obj.get("Object type")
         if obj_type == "SHELL":
-            return obj.get("floorThickness", tp3d.plateThickness)
+            return obj.get("floorThickness", tp3d.shellExtraHeight)
         if obj_type == "PLATE":
             return obj.get("plateThickness", tp3d.plateThickness) - obj.get(
                 "plateInsertValue", tp3d.plateInsertValue
@@ -882,6 +929,30 @@ def dovetail_side_angles(zobj):
     return [shape_rotation + math.radians(30) + i * math.radians(60) for i in range(6)]
 
 
+def dovetail_reaches(zobj):
+    """Distance (mm) from a SQUARE object's center to each of its four edges,
+    in dovetail_side_angles' order -- they differ on a rectangle. None for
+    other shapes, whose size alone tells, and without an outline."""
+    import shapely
+
+    from .utils.outline import get_bottom_outline
+
+    if zobj.get("Shape") != "SQUARE":
+        return None
+    outline = get_bottom_outline(zobj)
+    if outline is None or outline.is_empty:
+        return None
+    center = zobj.matrix_world.translation
+    corners = [
+        zobj.matrix_world @ Vector((x, y, 0.0)) - center
+        for x, y in shapely.get_coordinates(outline)
+    ]
+    return [
+        max(c.x * math.cos(a) + c.y * math.sin(a) for c in corners)
+        for a in dovetail_side_angles(zobj)
+    ]
+
+
 def dovetail_cutout(zobj, sides=None, obj_size=None):
     """Boolean-cut dovetail recesses into the bottom edges of *zobj*.
 
@@ -946,10 +1017,13 @@ def dovetail_cutout(zobj, sides=None, obj_size=None):
         # square -- every edge, flat or diagonal, sits at the same apothem
         # as a square of the same obj_size.
         radius = obj_size / 2 - dovetailSize / 2
+    reaches = dovetail_reaches(zobj)
 
     for i, angle in enumerate(dovetail_side_angles(zobj)):
         if sides is not None and i not in sides:
             continue
+        if reaches is not None:
+            radius = reaches[i] - dovetailSize / 2
         offset_x = math.cos(angle) * radius
         offset_y = math.sin(angle) * radius
         pos = zobj.location + Vector(
@@ -1616,8 +1690,10 @@ def _mountain_split_ineligible_reason(
     element_mode = obj.get("elementMode", tp3d.elementMode)
     # Extras lines built in their own Single Extruder Mode: separate pieces
     # on any map.
-    from .utils.osm.extras import SEPARATE_LINES_PROP
+    from .utils.osm.extras import FLUSH_ROADS_PROP, SEPARATE_LINES_PROP
 
+    if obj.get(FLUSH_ROADS_PROP):
+        return _("Maps with roads flush with the terrain cannot be split")
     if obj.get(SEPARATE_LINES_PROP):
         element_mode = "SINGLECOLORMODE_REMESH"
     if element_mode == "SINGLECOLORMODE_REMESH":
@@ -2737,8 +2813,8 @@ class TP3D_OT_import_text(bpy.types.Operator):
 def finish_text_placement(context, Mapobject, obj, bottom_side=False, operation="paint", color=None,
                           inlay=True, tolerance=0.0):
     """Turn the positioned text object *obj* into its final form on
-    *Mapobject*: projected into the top surface (paint / single color /
-    negative, see utils.projection) or, with *bottom_side*, sunk into the
+    *Mapobject*: onto or into the top of a map (utils/placement.py; other
+    objects: utils.projection) or, with *bottom_side*, sunk into the
     map's underside -- the recess filled with the text as its own part, or
     with *inlay* False just the recess. *tolerance* (mm): a gap around the
     text in that recess (0: an exact fit). Shared by the Add Text popup and
@@ -2756,6 +2832,9 @@ def finish_text_placement(context, Mapobject, obj, bottom_side=False, operation=
     bpy.ops.object.transform_apply(location=False, rotation=True, scale=True)
 
     if not bottom_side:
+        error = place_on_top(context, Mapobject, obj, operation, _rpt("The text"), color)
+        if error is not NotImplemented:
+            return error
         obj.location.z = -1
         utils.projection(operation, Mapobject, obj, color)
         return None
@@ -3121,13 +3200,13 @@ def _flatten_to_top_faces(obj):
 def finish_svg_placement(context, Mapobject, obj, bottom_side=False, operation="paint", color=None,
                          inlay=True, tolerance=0.0):
     """Merge the positioned SVG mesh *obj* (utils.importSVGtoMerge) into
-    *Mapobject*: projected into the top surface (see utils.projection) or,
+    *Mapobject*: onto or into the top of a map (utils/placement.py; other
+    objects: utils.projection) or,
     with *bottom_side*, sunk into the map's underside -- the recess filled
     with the shape as its own part, or with *inlay* False just the recess.
     *tolerance* (mm): a gap around the shape in that recess (0: an exact
     fit). Shared by the Import SVG popup and the Post-processing page.
-    Returns None, or a user-facing message when the bottom recess couldn't
-    be cut."""
+    Returns None, or a user-facing message when it couldn't be done."""
     if context.mode != "OBJECT":
         bpy.ops.object.mode_set(mode="OBJECT")
     bpy.ops.object.select_all(action="DESELECT")
@@ -3152,6 +3231,9 @@ def finish_svg_placement(context, Mapobject, obj, bottom_side=False, operation="
         # cap, flat at the origin's height like a converted text.
         bpy.ops.object.origin_set(type="ORIGIN_CURSOR", center="MEDIAN")
         _flatten_to_top_faces(obj)
+        error = place_on_top(context, Mapobject, obj, operation, _rpt("The SVG"), color)
+        if error is not NotImplemented:
+            return error
         obj.location.z = -1
         utils.projection(operation, Mapobject, obj, color)
     else:
@@ -4227,6 +4309,8 @@ def _generate_trails(
     doesn't use `self` -- shared by TP3D_OT_map_picker and
     TP3D_OT_puzzle_configurator.
     """
+    from .utils.io_gpx import trail_material_name
+
     props = context.scene.tp3d
     n_trails = len(gpx_paths)
     overlay.update(
@@ -4235,13 +4319,12 @@ def _generate_trails(
     initial_gpx = props.file_path
     props.file_path = gpx_paths[0]
 
-    materials = ["TRAIL", "YELLOW"]
     trails = []
     for i, paths in enumerate(gpx_paths):
         trail_pct = progress_start + (i / n_trails) * (progress_end - progress_start)
         overlay.update(trail_pct, "Generating trails…", f"Trail {i + 1}/{n_trails}…")
         bpy.context.scene.tp3d.file_path = paths
-        trail_obj = utils.generateJustTrail(material=materials[i % 2], raycast=raycast)
+        trail_obj = utils.generateJustTrail(material=trail_material_name(i), raycast=raycast)
         if trail_obj is not None:
             trails.append(trail_obj)
         overlay.add_completed_step(f"Trail {i + 1}/{n_trails} — done")
@@ -4525,12 +4608,11 @@ class TP3D_OT_puzzle_configurator(bpy.types.Operator):
         from .props import single_extruder_active  # deferred
 
         single_extruder = single_extruder_active(props)
-        # Extras in their own Single Extruder Mode are separate pieces in
-        # recesses of `blank` too, on a Paint map as well.
+        # An element with a print mode of its own can be one on any map.
         slice_elements = (
             single_extruder
-            or props.elementMode == "MULTI_EXTRUDER"
-            or (props.el_xSingleExtruder and props.show_extras)
+            or own_modes.any_single_extruder(props)
+            or own_modes.any_multi_extruder(props)
         )
 
         bbox = data.get("bbox")
@@ -5762,6 +5844,12 @@ class TP3D_OT_map_generator(bpy.types.Operator):
         # neighbor's -- there's no seam to protect.
         requested_shape_rotation = props.shapeRotation
         props.shapeRotation = 0
+        # A rotated shape is cut out of the finished map below.
+        final_outline = None
+        if needs_shape_cut:
+            from shapely.affinity import translate as _shp_translate
+
+            final_outline = _shp_translate(rotated_poly, xoff=center_x, yoff=center_y)
         try:
             tile_gen = utils.runTileGeneration(
                 manage_overlay=False,
@@ -5769,6 +5857,7 @@ class TP3D_OT_map_generator(bpy.types.Operator):
                 progress_start=0.33,
                 progress_end=0.92,
                 snap_trails=bool(early_trails),
+                keep_edge=final_outline if final_outline is not None else True,
             )
         finally:
             props.shapeRotation = requested_shape_rotation
@@ -6264,7 +6353,7 @@ class TP3D_OT_backplate_generator(bpy.types.Operator):
         settings_state = {
             key: getattr(tp3d, key)
             for key in (
-                "objSize", "plateThickness", "outerBorderSize", "plateInsertValue",
+                "objSize", "plateThickness", "plateBorder", "plateInsertValue",
                 "plateBevel", "tolerance", "textSize", "textSizeTitle", "textFont",
                 "textPlacement", "handleStyle",
             )
