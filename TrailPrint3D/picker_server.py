@@ -709,7 +709,7 @@ def set_post_process_paint(png: bytes | None) -> None:
 
 
 # Update notice on the Post-processing page (GET /update_status, POST
-# /update_action {action: dismiss|install|open}) -- the same notice as the
+# /update_action {action: dismiss|install|open|login|login_thangs|renew|bought_once}) -- the same notice as the
 # sidebar's (panels._draw_header_and_update_banner). The state is a
 # snapshot refreshed on the main thread (refresh_update_state), since the
 # dismissed version lives in the add-on preferences; actions are queued
@@ -739,11 +739,13 @@ def refresh_update_state() -> None:
         except (AttributeError, KeyError):
             pass
     _update_state.clear()
-    # Premium installs with the Patreon login (patreon_login.py): the notice
+    # Premium installs with the Patreon or Thangs login (patreon_login.py): the notice
     # offers to log in first.
     _update_state.update(status=status, version=version, premium=premium,
                          loggedIn=patreon_login.logged_in(),
                          loginWaiting=patreon_login.status == 'waiting',
+                         membershipInactive=premium and patreon_login.membership_inactive(),
+                         service=patreon_login.SERVICE_NAMES[patreon_login.service],
                          current='.'.join(str(x) for x in const.ADDON_VERSION))
 
 
@@ -751,7 +753,7 @@ def process_update_actions() -> None:
     """Run the update notice's queued button clicks. Main thread only."""
     import bpy  # type: ignore
 
-    from . import addon_preferences
+    from . import addon_preferences, patreon_login
 
     while True:
         try:
@@ -763,8 +765,14 @@ def process_update_actions() -> None:
             addon_preferences.get_prefs().dismissed_update_version = version
         elif action == 'open':
             bpy.ops.tp3d.open_premium_update()
+        elif action == 'renew':
+            bpy.ops.wm.url_open(url=patreon_login.renew_url())
+        elif action == 'bought_once':
+            bpy.ops.wm.url_open(url=patreon_login.THANGS_MODEL_URL)
         elif action == 'login':
             bpy.ops.tp3d.patreon_login(install_after=True)
+        elif action == 'login_thangs':
+            bpy.ops.tp3d.thangs_login(install_after=True)
         elif action == 'install':
             # Blocks this tick while the zip downloads, like the sidebar's
             # button; the install itself runs on a timer afterwards.
@@ -2752,7 +2760,7 @@ class _Handler(BaseHTTPRequestHandler):
                 action = json.loads(self.rfile.read(length)).get('action')
             except (json.JSONDecodeError, AttributeError):
                 action = None
-            if action in ('dismiss', 'install', 'open', 'login'):
+            if action in ('dismiss', 'install', 'open', 'login', 'login_thangs', 'renew', 'bought_once'):
                 if action == 'install':
                     _update_state['status'] = 'installing'
                 _pending_update_actions.put(action)

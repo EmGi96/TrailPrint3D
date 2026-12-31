@@ -4098,7 +4098,6 @@ class TP3D_OT_patreon_login(bpy.types.Operator):
     install_after: BoolProperty(default=False, options={"HIDDEN", "SKIP_SAVE"})  # type: ignore
 
     def execute(self, context):
-        global _install_after_login
         from . import patreon_login
 
         try:
@@ -4107,15 +4106,40 @@ class TP3D_OT_patreon_login(bpy.types.Operator):
             self.report({"ERROR"}, _rpt("Could not start the Patreon login: {err}").format(err=e))
             return {"CANCELLED"}
         self.report({"INFO"}, _rpt("Log in with Patreon in your browser, then come back to Blender."))
-        bpy.app.timers.register(_redraw_all_areas, first_interval=0.5)
-        # A new login replaces a waiting one, and so does its choice here.
-        _install_after_login = self.install_after
-        if self.install_after and not bpy.app.timers.is_registered(_install_when_logged_in):
-            bpy.app.timers.register(_install_when_logged_in, first_interval=0.5)
+        _login_started(self.install_after)
+        return {"FINISHED"}
+
+
+class TP3D_OT_thangs_login(bpy.types.Operator):
+    bl_idname = "tp3d.thangs_login"
+    bl_label = _("Log in with Thangs")
+    bl_description = _tip(
+        "Log in with your Thangs account in the browser to install and update TrailPrint3D Premium. "
+        "For members of a paid plan"
+    )
+
+    install_after: BoolProperty(default=False, options={"HIDDEN", "SKIP_SAVE"})  # type: ignore
+
+    def execute(self, context):
+        from . import patreon_login
+
+        patreon_login.start_thangs_login()
+        self.report({"INFO"}, _rpt("Log in with Thangs in your browser and click Allow, then come back to Blender."))
+        _login_started(self.install_after)
         return {"FINISHED"}
 
 
 _install_after_login = False  # the latest login was started from an update notice
+
+
+def _login_started(install_after):
+    """Redraw until the login ends, and install Premium then if asked to."""
+    global _install_after_login
+    bpy.app.timers.register(_redraw_all_areas, first_interval=0.5)
+    # A new login replaces a waiting one, and so does its choice here.
+    _install_after_login = install_after
+    if install_after and not bpy.app.timers.is_registered(_install_when_logged_in):
+        bpy.app.timers.register(_install_when_logged_in, first_interval=0.5)
 
 
 def _install_when_logged_in():
@@ -4136,7 +4160,7 @@ def _install_when_logged_in():
 class TP3D_OT_patreon_logout(bpy.types.Operator):
     bl_idname = "tp3d.patreon_logout"
     bl_label = _("Log out")
-    bl_description = _tip("Forget the Patreon login on this computer")
+    bl_description = _tip("Forget the Premium login on this computer")
 
     def execute(self, context):
         from . import patreon_login

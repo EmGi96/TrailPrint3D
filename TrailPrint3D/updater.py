@@ -245,7 +245,7 @@ def download_and_install_premium(token, premium_installed):
         resp = requests.get(patreon_login.DOWNLOAD_URL, timeout=120, stream=True,
                             headers={"Authorization": f"Bearer {token}"})
         if resp.status_code in (401, 403):
-            raise PremiumDownloadError("Your Patreon login has expired. Please log in again.", login_expired=True)
+            raise PremiumDownloadError("Your Premium login has expired. Please log in again.", login_expired=True)
         if resp.status_code == 503:
             raise PremiumDownloadError("No Premium version is available for download right now. Please try again later.")
         resp.raise_for_status()

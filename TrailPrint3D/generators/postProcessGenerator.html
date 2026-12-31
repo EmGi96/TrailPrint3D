@@ -457,19 +457,24 @@ __COMMON_CSS__
            picker_server.refresh_update_state). The hint moves below it. */
         #updateBanner { position: absolute; top: 52px; left: 50%; transform: translateX(-50%); z-index: 10; display: flex;
             align-items: center; gap: 10px; background: rgba(26,26,26,0.94); border: 1px solid var(--accent); border-radius: 8px;
-            padding: 6px 8px 6px 14px; font-size: 12.5px; color: var(--text-primary); white-space: nowrap;
+            padding: 6px 8px 6px 14px; font-size: 12.5px; color: var(--text-primary); white-space: nowrap; width: max-content; max-width: calc(100% - 24px);
             box-shadow: 0 4px 18px rgba(0,0,0,0.45); }
         #updateBanner[hidden] { display: none; }
         #updateBanner .update-sub { color: var(--text-secondary); }
-        #updateAction { padding: 5px 12px; background: var(--send-action); color: #fff; border: none; border-radius: 4px;
+        #updateBanner .update-once { padding: 0; background: none; border: none; font: inherit; color: var(--text-secondary); text-decoration: underline; text-align: left; cursor: pointer; }
+        #updateBanner .update-once:hover { color: var(--text-primary); }
+        #updateBanner .update-line { display: block; white-space: normal; }
+        #updateAction, #updateRenew, #updateThangs { flex: none; padding: 5px 12px; background: var(--send-action); color: #fff; border: none; border-radius: 4px;
             cursor: pointer; font: inherit; font-size: 12px; font-weight: 600; }
-        #updateAction:hover:not(:disabled) { filter: brightness(1.1); }
+        #updateAction:hover:not(:disabled), #updateRenew:hover, #updateThangs:hover { filter: brightness(1.1); }
         #updateAction:disabled { opacity: 0.6; cursor: default; }
-        #updateAction[hidden] { display: none; }
-        #updateClose { width: 24px; height: 24px; padding: 0; background: none; border: 1px solid transparent; border-radius: 4px;
+        #updateAction[hidden], #updateRenew[hidden], #updateThangs[hidden] { display: none; }
+        #updateClose { flex: none; width: 24px; height: 24px; padding: 0; background: none; border: 1px solid transparent; border-radius: 4px;
             color: var(--text-secondary); cursor: pointer; font-size: 16px; line-height: 1; }
         #updateClose:hover { border-color: var(--accent); color: var(--text-primary); }
         body:has(#updateBanner:not([hidden])) #hint { top: 94px; }
+        body:has(#updateBanner:not([hidden]) .update-line) #hint { top: 112px; }
+        body:has(#updateBanner:not([hidden]) #updateRenew:not([hidden])) #hint { top: 128px; }
         #dimsLabel { position: absolute; bottom: 10px; left: 10px; z-index: 10; background: rgba(26,26,26,0.85);
             border: 1px solid var(--border); border-radius: 4px; padding: 6px 10px; font-size: 12px; color: var(--text-secondary);
             font-variant-numeric: tabular-nums; pointer-events: none; }
@@ -988,7 +993,9 @@ __COMMON_CSS__
         <div id="hint"></div>
         <div id="updateBanner" role="status" hidden>
             <span id="updateText"></span>
+            <button type="button" id="updateRenew" title="Open the membership page to renew" hidden>Renew on Patreon</button>
             <button type="button" id="updateAction"></button>
+            <button type="button" id="updateThangs" title="Log in with your Thangs account in the browser to install Premium updates. For members of a paid plan" hidden>Log in with Thangs</button>
             <button type="button" id="updateClose" title="Hide this notice until the next version" aria-label="Dismiss">×</button>
         </div>
         <div class="help-wrap">
@@ -5771,8 +5778,8 @@ __COMMON_CSS__
         // Same notice as the sidebar's: shown while a newer version is out
         // and not dismissed. Polled until Blender's version check is done.
         (function() {
-            const banner = $('updateBanner'), text = $('updateText'), action = $('updateAction');
-            // What the button does: install, or (Premium without a Patreon
+            const banner = $('updateBanner'), text = $('updateText'), action = $('updateAction'), renew = $('updateRenew'), thangs = $('updateThangs');
+            // What the button does: install, or (Premium without a
             // login, see patreon_login.py) log in first.
             let timer = null, next = 'install';
             function post(a) {
@@ -5788,6 +5795,7 @@ __COMMON_CSS__
                 action.disabled = st !== 'update_available' || (needsLogin && !!u.loginWaiting);
                 action.hidden = st === 'installed';
                 if (st === 'installed') {
+                    renew.hidden = thangs.hidden = true;
                     text.innerHTML = '';
                     text.append('Update to v' + u.version + ' installed. ');
                     const sub = document.createElement('span');
@@ -5797,9 +5805,30 @@ __COMMON_CSS__
                     return;
                 }
                 text.textContent = 'Update available: v' + u.version;
+                // The latest login found no active membership: say so, and
+                // offer to renew. Logging in again stays possible.
+                renew.hidden = !(needsLogin && u.membershipInactive);
+                renew.textContent = u.service === 'Thangs' ? 'Renew on Thangs' : 'Renew on Patreon';
+                if (!renew.hidden) {
+                    const sub = document.createElement('span');
+                    sub.className = 'update-sub update-line';
+                    sub.textContent = "Your Premium membership isn't active. You can keep using your current version.";
+                    text.append(sub);
+                }
+                // Logging in: with Patreon or Thangs. Who bought the addon
+                // once has no membership to log in with.
+                thangs.hidden = !needsLogin || !!u.loginWaiting || st !== 'update_available';
+                if (needsLogin) {
+                    const once = document.createElement('button');
+                    once.type = 'button';
+                    once.className = 'update-once update-line';
+                    once.textContent = 'Bought once on Thangs? Download it there';
+                    once.addEventListener('click', function() { post('bought_once'); });
+                    text.append(once);
+                }
                 action.textContent = st === 'installing' ? 'Installing…'
                     : !needsLogin ? 'Download & Install'
-                    : (u.loginWaiting ? 'Waiting for Patreon login…' : 'Log in with Patreon');
+                    : (u.loginWaiting ? 'Waiting for login…' : 'Log in with Patreon');
                 action.title = needsLogin ? 'Log in with your Patreon account in the browser to install Premium updates'
                     : 'Download and install the new version. Blender must be restarted afterwards.';
             }
@@ -5814,11 +5843,15 @@ __COMMON_CSS__
                     })
                     .catch(function() { timer = setTimeout(poll, 10000); });
             }
-            action.addEventListener('click', function() {
+            function run(what) {
                 action.disabled = true;
-                action.textContent = next === 'install' ? 'Installing…' : 'Waiting for Patreon login…';
-                post(next).then(function() { clearTimeout(timer); timer = setTimeout(poll, 1500); });
-            });
+                thangs.hidden = true;
+                action.textContent = what === 'install' ? 'Installing…' : 'Waiting for login…';
+                post(what).then(function() { clearTimeout(timer); timer = setTimeout(poll, 1500); });
+            }
+            action.addEventListener('click', function() { run(next); });
+            thangs.addEventListener('click', function() { run('login_thangs'); });
+            renew.addEventListener('click', function() { post('renew'); });
             $('updateClose').addEventListener('click', function() {
                 banner.hidden = true;
                 post('dismiss');

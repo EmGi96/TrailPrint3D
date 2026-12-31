@@ -3,7 +3,7 @@
 """Log out of Premium: the "Log out" button behind the pages' "✓ Premium"
 badge (assets/picker_ui.js), and the way back.
 
-Logging out forgets the Patreon login (patreon_login.py) and leaves a note in
+Logging out forgets the Patreon or Thangs login (patreon_login.py) and leaves a note in
 Blender's config folder, so the addon starts as the free version from the
 next start of Blender on. The Premium files stay, so Premium can be turned on
 again without a download, also by people who never had a login (installed from
