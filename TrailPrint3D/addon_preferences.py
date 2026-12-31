@@ -318,7 +318,8 @@ class TP3D_AddonPreferences(bpy.types.AddonPreferences):
                         col.operator("tp3d.install_premium", text=_("Download & Install v{latest_str}").format(latest_str=latest_str), icon='IMPORT')
                         box.label(text=_("Blender must be restarted after installing."), icon='INFO')
                     else:
-                        col.operator("tp3d.patreon_login", text=_("Log in with Patreon to install v{latest_str}").format(latest_str=latest_str), icon='URL').install_after = True
+                        draw_login_buttons(box, install_after=True)
+                        draw_bought_once(box)
                         box.operator("tp3d.open_premium_update", text=_("What's new (Patreon post)"), icon='URL', emboss=False)
                 else:
                     col.operator("tp3d.install_update", text=_("Download & Install v{latest_str}").format(latest_str=latest_str), icon='IMPORT')
@@ -441,17 +442,34 @@ def draw_membership_inactive(layout):
     col.label(text=_("You can keep using your current version."), icon='BLANK1')
     row = layout.row()
     row.scale_y = 1.3
-    row.operator("wm.url_open", text=_("Renew on Patreon"), icon='URL').url = patreon_login.RENEW_URL
+    row.operator("wm.url_open", text=_("Renew on {service}").format(
+        service=patreon_login.SERVICE_NAMES[patreon_login.service]), icon='URL').url = patreon_login.renew_url()
+
+
+def draw_login_buttons(layout, install_after=False):
+    """Log in with Patreon or Thangs."""
+    col = layout.column(align=True)
+    col.scale_y = 1.3
+    for idname, text in (("tp3d.patreon_login", _("Log in with Patreon")), ("tp3d.thangs_login", _("Log in with Thangs"))):
+        col.operator(idname, text=text, icon='URL').install_after = install_after
+
+
+def draw_bought_once(layout):
+    """Buyers without a membership can't log in: where they get the update."""
+    from . import patreon_login
+
+    layout.operator("wm.url_open", text=_("Bought once on Thangs? Download it there"),
+                    icon='IMPORT', emboss=False).url = patreon_login.THANGS_MODEL_URL
 
 
 def draw_patreon_login(box, premium):
-    """The Patreon login (patreon_login.py): log in, then install Premium
+    """The Patreon and Thangs login (patreon_login.py): log in, then install Premium
     (free version) or update it (Premium version) right from Blender."""
     import time
 
     from . import patreon_login
 
-    box.label(text=_("Patreon (Premium):"), icon='FUND')
+    box.label(text=_("Premium login:"), icon='FUND')
     expiry = patreon_login.expires_at()
     if expiry:
         row = box.row(align=True)
@@ -466,18 +484,17 @@ def draw_patreon_login(box, premium):
         return
     state = patreon_login.status
     if state == "waiting":
-        box.label(text=_("Waiting for the Patreon login in your browser..."), icon='TIME')
+        box.label(text=_("Waiting for the login in your browser..."), icon='TIME')
     elif premium and patreon_login.membership_inactive():
         draw_membership_inactive(box)
     elif state == "not_patron":
-        box.label(text=_("This Patreon account has no active Premium membership."), icon='ERROR')
+        box.label(text=_("This {service} account has no active Premium membership.").format(
+            service=patreon_login.SERVICE_NAMES[patreon_login.service]), icon='ERROR')
     elif state in ("error", "timeout"):
-        box.label(text=_("The Patreon login did not work. Please try again."), icon='CANCEL')
+        box.label(text=_("The login did not work. Please try again."), icon='CANCEL')
     elif not premium:
-        box.label(text=_("Patrons can install Premium right here."), icon='INFO')
+        box.label(text=_("Members on Patreon or Thangs can install Premium right here."), icon='INFO')
     else:
         box.label(text=_("Log in to install Premium updates right here."), icon='INFO')
-    col = box.column()
-    col.scale_y = 1.3
-    col.operator("tp3d.patreon_login", text=_("Log in with Patreon"), icon='URL')
+    draw_login_buttons(box)
     box.operator("wm.url_open", text=_("Privacy"), icon='LOCKED', emboss=False).url = patreon_login.PRIVACY_URL
