@@ -178,8 +178,8 @@ __COMMON_CSS__
             <input type="number" id="plateThickness" min="0.6" max="50" step="0.5" value="5">
         </div>
         <div class="field-row">
-            <label for="outerBorderSize" title="How thick the border is, as a percentage of the map size">Border Thickness (%)</label>
-            <input type="number" id="outerBorderSize" min="1" max="200" step="1" value="20">
+            <label for="plateBorder" title="How far the plate reaches past the map on each side">Border Thickness (mm)</label>
+            <input type="number" id="plateBorder" min="0.5" max="500" step="1" value="10">
         </div>
         <div class="field-row">
             <label for="plateInsertValue" title="How far down the map sits in the plate (0 = no pocket)">Map Inset Depth (mm)</label>
@@ -371,7 +371,7 @@ __COMMON_CSS__
         // (operators.TP3D_OT_backplate_generator.invoke), plus 'premium'.
         __SETTINGS_STATE_JS__
         const PREMIUM = SETTINGS_STATE.premium === true;
-        const NUMBER_FIELDS = ['objSize', 'plateThickness', 'outerBorderSize', 'plateInsertValue',
+        const NUMBER_FIELDS = ['objSize', 'plateThickness', 'plateBorder', 'plateInsertValue',
                                'plateBevel', 'tolerance', 'textSize', 'textSizeTitle',
                                'cutoutWidth', 'slotHeight'];
         // Shapes with a flat top and bottom edge to put a ribbon slot along
@@ -975,6 +975,10 @@ __COMMON_CSS__
         function applyParams(p) {
             if (!p) return;
             if (p.shape && LAYOUTS_BY_SHAPE[p.shape]) shape = p.shape;
+            // Saved before the border was in mm: a percentage of the map's size.
+            if (typeof p.outerBorderSize === 'number' && p.plateBorder == null) {
+                p = Object.assign({}, p, { plateBorder: Math.round(p.outerBorderSize * (p.objSize || 100) / 20) / 10 });
+            }
             NUMBER_FIELDS.forEach(function(id) {
                 if (typeof p[id] === 'number' && isFinite(p[id])) document.getElementById(id).value = p[id];
             });

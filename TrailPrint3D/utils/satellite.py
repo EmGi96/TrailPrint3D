@@ -39,6 +39,7 @@ import requests
 from .. import constants as const
 from .geo import convert_to_blender_coordinates
 from .geometry2d import debug_collection
+from .min_area import min_area
 from .scene import remove_objects
 
 _STAC_SEARCH_URL = "https://planetarycomputer.microsoft.com/api/stac/v1/search"
@@ -106,6 +107,13 @@ _LANDCOVER_PALETTE = {
 # colored the same blue as classified water instead of a neutral gray.
 _FALLBACK_RGBA = tuple(c / 255.0 for c in _LANDCOVER_PALETTE[80])
 
+# Fill color for a chunk whose download failed. It could be anything, so it
+# must not read as open sea: like _EXCLUDED_RGBA it is far from every palette
+# entry and stays unpainted, but _classify_pixels_to_ids() gives it a class of
+# its own (_UNKNOWN_CLASS) so land reaching into it is never "too small".
+_UNKNOWN_RGBA = (0.0, 1.0, 1.0, 1.0)
+_UNKNOWN_CLASS = -5
+
 LANDCOVER_IMAGE_NAME = "TP3D_LandCover"
 PHOTO_IMAGE_NAME = "TP3D_Satellite_Photo"
 
@@ -123,6 +131,10 @@ class TiledCrop(NamedTuple):
     n_cols: int
     total_width: int
     total_height: int
+
+
+class SatelliteFetchError(RuntimeError):
+    """A service request failed, rather than returning genuinely absent coverage."""
 
 
 def _bbox_overlap_area(a, b):
@@ -143,13 +155,16 @@ def _stac_search(
     leaving it almost entirely nodata) and picks whichever candidate's own
     bbox overlaps our requested bbox the most.
 
-    Returns the STAC item dict, or None if nothing suitable was found.
+    Returns the STAC item dict, or None if there is no coverage here (open
+    sea). Raises SatelliteFetchError if the search service fails.
     """
     target = [min_lon, min_lat, max_lon, max_lat]
     payload = {
         "collections": [collection],
         "bbox": target,
-        "limit": 6,
+        # The answer lists every tile that merely touches the bbox too, for
+        # each year -- with a small limit the right one can be missing.
+        "limit": 30,
     }
     if sortby:
         payload["sortby"] = sortby
@@ -162,24 +177,37 @@ def _stac_search(
                 timeout=30,
             )
             if response.status_code == 200:
-                features = response.json().get("features", [])
-                if not features:
-                    return None
-                return max(
-                    features,
-                    key=lambda feat: _bbox_overlap_area(
-                        target, feat.get("bbox", target)
-                    ),
-                )
-            print(f"Satellite STAC search status {response.status_code}, retrying...")
+                features = response.json()["features"]
+
+                def overlap(feat):
+                    return _bbox_overlap_area(target, feat.get("bbox", target))
+
+                best = max(features, key=overlap, default=None)
+                # A tile that only touches the bbox doesn't cover it.
+                return best if best is not None and overlap(best) > 0 else None
+            error = _http_error("Satellite STAC search", response)
+            print(error)
+            if _is_permanent_status(response.status_code):
+                raise SatelliteFetchError(error)
         except requests.exceptions.Timeout:
-            print(
-                f"Satellite STAC search timed out (attempt {attempt + 1}/{max_retries})"
-            )
-        except requests.RequestException as e:
-            print(f"Satellite STAC search failed: {e}")
-        time.sleep(3 + attempt)
-    return None
+            error = f"Satellite STAC search timed out (attempt {attempt + 1}/{max_retries})"
+            print(error)
+        except (requests.RequestException, ValueError, KeyError, TypeError) as e:
+            error = f"Satellite STAC search failed: {e}"
+            print(error)
+        if attempt + 1 < max_retries:
+            time.sleep(3 + attempt)
+    raise SatelliteFetchError(error)
+
+
+def _http_error(what, response):
+    detail = response.text[:300].replace("\n", " ")
+    return f"{what} HTTP {response.status_code}: {detail}"
+
+
+def _is_permanent_status(status):
+    """Whether asking again can't help (a refused or unsupported request)."""
+    return (status < 500 and status != 429) or status == 501
 
 
 def _render_crop(
@@ -199,7 +227,8 @@ def _render_crop(
 ):
     """Fetch a bbox-cropped, reprojected PNG (at the given pixel size) for a STAC item asset.
 
-    Writes the PNG bytes to out_path. Returns True on success. The Data API
+    Writes the PNG bytes to out_path. Returns True on success, raises
+    SatelliteFetchError on failure. The Data API
     crops/reprojects (and, when colormap_name/colormap is given, colorizes)
     server-side, so no raster library is needed locally.
     """
@@ -241,17 +270,29 @@ def _render_crop(
                 headers={"User-Agent": _USER_AGENT},
                 timeout=60,
             )
-            if response.status_code == 200 and response.content:
+            if response.status_code == 200 and response.content.startswith(
+                b"\x89PNG\r\n\x1a\n"
+            ):
                 with open(out_path, "wb") as f:
                     f.write(response.content)
                 return True
-            print(f"Satellite crop status {response.status_code}, retrying...")
+            if response.status_code == 200:
+                detail = response.text[:300].replace("\n", " ")
+                error = f"Satellite crop returned invalid PNG data: {detail}"
+            else:
+                error = _http_error("Satellite crop", response)
+            print(error)
+            if _is_permanent_status(response.status_code):
+                raise SatelliteFetchError(error)
         except requests.exceptions.Timeout:
-            print(f"Satellite crop timed out (attempt {attempt + 1}/{max_retries})")
+            error = f"Satellite crop timed out (attempt {attempt + 1}/{max_retries})"
+            print(error)
         except requests.RequestException as e:
-            print(f"Satellite crop failed: {e}")
-        time.sleep(3 + attempt)
-    return False
+            error = f"Satellite crop failed: {e}"
+            print(error)
+        if attempt + 1 < max_retries:
+            time.sleep(3 + attempt)
+    raise SatelliteFetchError(error)
 
 
 def _cache_key(prefix, min_lat, max_lat, min_lon, max_lon, variant=None):
@@ -267,7 +308,7 @@ def _cache_key(prefix, min_lat, max_lat, min_lon, max_lon, variant=None):
         # so a fix like "pick the best-overlapping STAC item" actually takes
         # effect on regenerate instead of silently re-serving a cached PNG
         # that was fetched under the old, buggy selection logic.
-        "fetch_logic_version": 3,
+        "fetch_logic_version": 4,
     }
     if variant is not None:
         # Included so a future palette edit busts the cache automatically,
@@ -295,8 +336,9 @@ def _get_cached_crop(
     cache_only=False,
 ):
     """Shared cache-then-fetch logic for one chunk of either the land-cover or
-    photo crop. *cache_only*: a chunk not freshly cached is None, never
-    downloaded."""
+    photo crop. None: no coverage here (open sea), or with *cache_only* a
+    chunk that isn't freshly cached, which is never downloaded. Raises
+    SatelliteFetchError if the download failed."""
     os.makedirs(const.satellite_cache_dir, exist_ok=True)
     variant = json.dumps(colormap, sort_keys=True) if colormap else colormap_name
     cache_path = os.path.join(
@@ -317,7 +359,7 @@ def _get_cached_crop(
         print(f"No {collection} coverage found for this chunk")
         return None
 
-    if not _render_crop(
+    _render_crop(
         collection,
         item,
         asset,
@@ -330,8 +372,7 @@ def _get_cached_crop(
         cache_path,
         colormap_name=colormap_name,
         colormap=colormap,
-    ):
-        return None
+    )
 
     return cache_path
 
@@ -401,8 +442,9 @@ def _fetch_tiled(
     own calling thread -- like this whole function, not main-thread safe.
 
     Safe to call from a worker thread -- does no bpy.* work. Returns a
-    TiledCrop, or None if every chunk failed (no coverage / all requests
-    failed) -- callers must treat that as non-fatal.
+    TiledCrop, or None if there is no coverage anywhere. A chunk whose
+    download failed has "failed" set, so it isn't taken for open sea; if
+    nothing could be downloaded at all, SatelliteFetchError is raised.
     """
     lat_span = max_lat - min_lat
     lon_span = max_lon - min_lon
@@ -455,24 +497,31 @@ def _fetch_tiled(
         # _unwrap_antimeridian) has chunks past lon 180; the grid snap keeps
         # 180 itself a chunk edge, so a chunk is either wholly past it
         # (request it at lon-360) or wholly before it.
-        lon_shift = -360.0 if t["min_lon"] >= 180.0 else 0.0
-        t["path"] = _get_cached_crop(
-            prefix,
-            collection,
-            asset,
-            t["min_lat"],
-            t["max_lat"],
-            t["min_lon"] + lon_shift,
-            t["max_lon"] + lon_shift,
-            disable_cache,
-            max_cache_age_hours,
-            t["width"],
-            t["height"],
-            sortby=sortby,
-            colormap_name=colormap_name,
-            colormap=colormap,
-            cache_only=cache_only,
-        )
+        # (the same before -180 for one unwrapped to the other side).
+        mid_lon = (t["min_lon"] + t["max_lon"]) / 2.0
+        lon_shift = -360.0 if mid_lon > 180.0 else 360.0 if mid_lon < -180.0 else 0.0
+        t["path"] = None
+        try:
+            t["path"] = _get_cached_crop(
+                prefix,
+                collection,
+                asset,
+                t["min_lat"],
+                t["max_lat"],
+                t["min_lon"] + lon_shift,
+                t["max_lon"] + lon_shift,
+                disable_cache,
+                max_cache_age_hours,
+                t["width"],
+                t["height"],
+                sortby=sortby,
+                colormap_name=colormap_name,
+                colormap=colormap,
+                cache_only=cache_only,
+            )
+        except (SatelliteFetchError, OSError) as e:
+            print(f"Satellite {prefix}: chunk failed: {e}")
+            t["failed"] = str(e)
         return t
 
     if len(tasks) == 1:
@@ -496,6 +545,9 @@ def _fetch_tiled(
                     progress_cb(completed / len(tasks))
 
     if not any(t["path"] for t in results):
+        failed = next((t["failed"] for t in results if t.get("failed")), None)
+        if failed:
+            raise SatelliteFetchError(failed)
         return None
 
     return TiledCrop(
@@ -644,6 +696,11 @@ def _decode_png_rgba(path):
     return image
 
 
+def failed_chunks(tiled):
+    """How many of a TiledCrop's chunks could not be downloaded."""
+    return sum(1 for t in tiled.tiles if t.get("failed"))
+
+
 def _stitch_canvas(tiled, read_chunk):
     """Composite a TiledCrop's chunks into one (total_height, total_width, 4)
     float32 RGBA canvas, row 0 = southern edge (Blender's image row order).
@@ -657,10 +714,12 @@ def _stitch_canvas(tiled, read_chunk):
     canvas[..., :] = _FALLBACK_RGBA
 
     for t in tiled.tiles:
-        if not t["path"]:
-            continue
-        chunk_pixels = read_chunk(t["path"])
+        chunk_pixels = read_chunk(t["path"]) if t["path"] else None
         if chunk_pixels is None:
+            if t.get("failed") or t["path"]:
+                canvas[
+                    t["y0"] : t["y0"] + t["height"], t["x0"] : t["x0"] + t["width"]
+                ] = _UNKNOWN_RGBA
             continue
         ch, cw = chunk_pixels.shape[:2]
 
@@ -701,7 +760,7 @@ def _load_stitched_image(name, tiled):
     (Sentinel-2 tiles in particular are UTM-rotated squares), so *any* crop
     can have a nodata (alpha=0) corner/edge, not just a fully-missing chunk.
     Compositing on alpha means those read as neutral gray instead of a black
-    hole, and a chunk that failed to fetch entirely is just left at fallback.
+    hole. A chunk that failed to download is filled with _UNKNOWN_RGBA.
     """
     import bpy  # type: ignore
 
@@ -800,7 +859,8 @@ def _classify_pixels_to_ids(rgb_uint8):
     ids, -1 where the pixel is farther than _LANDCOVER_MATCH_MAX_DIST from
     every palette entry (shouldn't normally happen since the Data API
     colorizes server-side to these exact colors, but PNG compression/resize
-    can shift a pixel slightly). Shared by the denoise pass, the exclusions
+    can shift a pixel slightly), or _UNKNOWN_CLASS where the download
+    failed. Shared by the denoise pass, the exclusions
     and the vectorizer.
     """
     class_ids = list(_LANDCOVER_PALETTE.keys())
@@ -817,6 +877,8 @@ def _classify_pixels_to_ids(rgb_uint8):
         best_dist = np.where(better, dist, best_dist)
         best_class = np.where(better, class_id, best_class)
     best_class[best_dist > _LANDCOVER_MATCH_MAX_DIST] = -1
+    unknown_rgb = np.array(_UNKNOWN_RGBA[:3], dtype=np.float32) * 255.0
+    best_class[(np.abs(rgb_uint8 - unknown_rgb) < 2.0).all(axis=-1)] = _UNKNOWN_CLASS
     return best_class
 
 
@@ -880,7 +942,12 @@ def _label_components(class_grid):
 
     if n_runs:
         roots = np.array([_find(i) for i in range(n_runs)], dtype=np.int64)
-        _, comp_of_run = np.unique(roots, return_inverse=True)
+        # Only runs of real pixels are components: the ignored ones used to
+        # get numbers too, which broke the lookups below when they came last.
+        valid_run = np.zeros(n_runs, dtype=bool)
+        valid_run[run_id[valid]] = True
+        comp_of_run = np.full(n_runs, -1, dtype=np.int64)
+        _, comp_of_run[valid_run] = np.unique(roots[valid_run], return_inverse=True)
         n_components = int(comp_of_run.max()) + 1
     else:
         comp_of_run = np.zeros(0, dtype=np.int64)
@@ -972,11 +1039,95 @@ def _denoise_landcover_classes(class_grid, min_feature_area_px):
     return result
 
 
-def _render_classes_to_rgba(class_grid, original_pixels):
-    """Rebuild an (h, w, 4) float32 RGBA image from a denoised class grid,
-    falling back to the original pixel wherever class_grid is -1
-    (unclassifiable -- left untouched rather than guessed at)."""
+def _is_land(class_grid):
+    """Mask of the classified pixels that aren't water."""
+    water = [c for c, kind in _LANDCOVER_KIND_MAP.items() if kind == "water"]
+    return (class_grid >= 0) & ~np.isin(class_grid, water)
+
+
+def _group_sizes(mask):
+    """4-connected groups of *mask*: (labels, sizes), labels -1 outside it."""
+    labels, _classes, sizes = _label_components(np.where(mask, 0, -1).astype(np.int32))
+    return labels, sizes
+
+
+def _neighbor_pairs(labels, values):
+    """(label, value) of every 4-connected neighbor pixel pair, both ways."""
+    pairs = []
+    for a, b in (
+        ((slice(None), slice(1, None)), (slice(None), slice(None, -1))),
+        ((slice(1, None), slice(None)), (slice(None, -1), slice(None))),
+    ):
+        pairs.append((labels[a].ravel(), values[b].ravel()))
+        pairs.append((labels[b].ravel(), values[a].ravel()))
+    return np.concatenate([p[0] for p in pairs]), np.concatenate([p[1] for p in pairs])
+
+
+def _denoise_keeping_coast(class_grid, min_feature_area_px, min_island_px):
+    """_denoise_landcover_classes(), but land never turns into sea because
+    its patches are small: a coast of small forests, meadows and rocks was
+    given away to the water patch by patch. Land that is big enough as a
+    whole (all classes together) stays land; lakes below the size still go.
+
+    An island has its own limit, *min_island_px*: below it all of it goes to
+    the sea; from it up to *min_feature_area_px* it stays, unpainted (-1).
+    Land that goes on into a part that was not downloaded (_UNKNOWN_CLASS) is
+    never too small: its size is unknown."""
+    if min_feature_area_px <= 0 and min_island_px <= 0:
+        return class_grid
+    land = _is_land(class_grid)
+    if not land.any():
+        return _denoise_landcover_classes(class_grid, min_feature_area_px)
+
+    labels, sizes = _group_sizes(land)
+    sizes = sizes.astype(np.float64)
+    near, values = _neighbor_pairs(labels, class_grid)
+    sizes[np.unique(near[(near >= 0) & (values == _UNKNOWN_CLASS)])] = np.inf
+    size = np.where(land, sizes[np.clip(labels, 0, None)], 0.0)
+
+    result = class_grid
+    if min_island_px > min_feature_area_px:
+        # Otherwise clearing the small patches below gives these to the sea too.
+        result = np.where(land & (size < min_island_px), 80, class_grid)
+    if min_feature_area_px <= 0:
+        return result
+
+    result = _denoise_landcover_classes(result, min_feature_area_px).copy()
+    drowned = land & ~_is_land(result) & (size >= min_island_px)
+    lost = drowned & (size >= min_feature_area_px)
+    small_islands = drowned & ~lost
+    if small_islands.any():
+        result[small_islands] = -1
+        # Their ponds went to the sea as well: too small to be painted, like
+        # the rest of the island.
+        wet, wet_sizes = _group_sizes((result >= 0) & ~_is_land(result))
+        ponds = (wet >= 0) & (wet_sizes[np.clip(wet, 0, None)] < min_feature_area_px)
+        result[ponds] = -1
+    if not lost.any():
+        return result
+
+    # Each lost stretch becomes what most of it was; one below the size takes
+    # the land beside it instead, if there is any.
+    groups, group_sizes = _group_sizes(lost)
+    n_classes = max(_LANDCOVER_PALETTE) + 1
+    own = np.zeros((len(group_sizes), n_classes), dtype=np.int64)
+    np.add.at(own, (groups[lost], class_grid[lost]), 1)
+    beside = np.zeros_like(own)
+    near, values = _neighbor_pairs(groups, np.where(_is_land(result) & ~lost, result, -1))
+    valid = (near >= 0) & (values >= 0)
+    np.add.at(beside, (near[valid], values[valid]), 1)
+    takes_beside = (group_sizes < min_feature_area_px) & beside.any(axis=1)
+    new_class = np.where(takes_beside, beside.argmax(axis=1), own.argmax(axis=1))
+    result[lost] = new_class[groups[lost]]
+    return result
+
+
+def _render_classes_to_rgba(class_grid, original_pixels, original_grid):
+    """Rebuild an (h, w, 4) float32 RGBA image from a denoised class grid.
+    Pixels that were unclassifiable before (*original_grid*) keep their
+    color, those the clean-up left without a class read as unclassified."""
     out = original_pixels.copy()
+    out[(class_grid < 0) & (original_grid >= 0)] = _EXCLUDED_RGBA
     for class_id, rgba in _LANDCOVER_PALETTE.items():
         mask = class_grid == class_id
         if mask.any():
@@ -998,7 +1149,8 @@ def min_feature_area_to_px(min_feature_units2, local_width, local_height, img_w,
 
 def _denoise_landcover_image(image, corners):
     """In-place despeckle of a loaded LANDCOVER_IMAGE_NAME image using
-    el_wcMinFeatureArea (map units²) converted to a pixel-area threshold
+    el_wcMinFeatureArea and, for islands, el_oMinIslandArea (map units²)
+    converted to a pixel-area threshold
     from the image's own real-world size -- so the same physical speck size
     is cleared regardless of how many raster pixels the fetch happened to
     return.
@@ -1013,8 +1165,9 @@ def _denoise_landcover_image(image, corners):
     import bpy  # type: ignore
 
     tp3d = bpy.context.scene.tp3d
-    min_feature_units2 = float(getattr(tp3d, "el_wcMinFeatureArea", 0.0))
-    if min_feature_units2 <= 0:
+    min_feature_units2 = min_area(tp3d, "el_wcMinFeatureArea")
+    min_island_units2 = float(getattr(tp3d, "el_oMinIslandArea", 0.0))
+    if min_feature_units2 <= 0 and min_island_units2 <= 0:
         return
 
     local_width = corners["se"][0] - corners["sw"][0]
@@ -1023,7 +1176,10 @@ def _denoise_landcover_image(image, corners):
     min_feature_area_px = min_feature_area_to_px(
         min_feature_units2, local_width, local_height, img_w, img_h
     )
-    if min_feature_area_px <= 0:
+    min_island_px = min_feature_area_to_px(
+        min_island_units2, local_width, local_height, img_w, img_h
+    )
+    if min_feature_area_px <= 0 and min_island_px <= 0:
         return
 
     buf = np.empty(img_w * img_h * 4, dtype=np.float32)
@@ -1031,11 +1187,11 @@ def _denoise_landcover_image(image, corners):
     pixels = buf.reshape(img_h, img_w, 4)
 
     class_grid = _classify_pixels_to_ids(pixels[..., :3] * 255.0)
-    denoised = _denoise_landcover_classes(class_grid, min_feature_area_px)
+    denoised = _denoise_keeping_coast(class_grid, min_feature_area_px, min_island_px)
     if np.array_equal(denoised, class_grid):
         return  # nothing changed -- skip the write-back
 
-    cleaned = _render_classes_to_rgba(denoised, pixels)
+    cleaned = _render_classes_to_rgba(denoised, pixels, class_grid)
     image.pixels.foreach_set(cleaned.reshape(-1))
     image.update()
 
@@ -1053,7 +1209,7 @@ _LANDCOVER_KIND_MAP = {
     60: "scree",
     70: "glacier",
     80: "water",
-    90: "water",
+    90: "greenspace",
     95: "forest",
     100: "scree",
 }
@@ -1375,6 +1531,9 @@ def active_landcover_kinds(tp3d):
 # Narrower necks and slivers are cut off by a morphological opening, since
 # in Single Extruder Mode each one would be its own unprintable insert.
 LANDCOVER_MIN_PIECE_WIDTH = 1.0
+# Multi Extruder layers are printed in place with the map, so they only have
+# to be as wide as one line of a 0.4 mm nozzle.
+LANDCOVER_MIN_LAYER_WIDTH = 0.4
 
 
 def landcover_polygons(
@@ -1395,6 +1554,7 @@ def landcover_polygons(
               thin by a non-rectangular map edge are removed too.
     min_piece_width : narrower necks and slivers (map units) are cut off by
                       a morphological opening; 0 keeps everything (Paint).
+                      A function of the kind gives each its own.
     Returns {kind: Polygon | MultiPolygon}; empty if the image isn't loaded.
     """
     from .geometry2d import validate
@@ -1404,11 +1564,11 @@ def landcover_polygons(
         return {}
     t = time.time()
     kinds = vectorize_landcover(grid, min_lat, max_lat, min_lon, max_lon)
-    radius = min_piece_width / 2.0
     result = {}
     for kind, geom in kinds.items():
         if not getattr(tp3d, _LANDCOVER_KIND_TOGGLE[kind], False):
             continue
+        radius = (min_piece_width(kind) if callable(min_piece_width) else min_piece_width) / 2.0
         if outline is not None:
             geom = validate(geom.intersection(outline))
         if radius > 0 and geom is not None and not geom.is_empty:
@@ -1420,7 +1580,8 @@ def landcover_polygons(
 
 
 def landcover_preview_areas(
-    pixels, min_lat, max_lat, min_lon, max_lon, kinds, min_feature_area_px
+    pixels, min_lat, max_lat, min_lon, max_lon, kinds, min_feature_area_px,
+    min_island_px=0.0,
 ):
     """The land-cover areas of a stitch_landcover_pixels() canvas for the
     picker's prefetch preview, built like a generation builds them
@@ -1435,7 +1596,7 @@ def landcover_preview_areas(
     import shapely  # type: ignore
 
     class_grid = _classify_pixels_to_ids(pixels[..., :3] * 255.0)
-    class_grid = _denoise_landcover_classes(class_grid, min_feature_area_px)
+    class_grid = _denoise_keeping_coast(class_grid, min_feature_area_px, min_island_px)
     h, w = class_grid.shape
     lat_span, lon_span = max_lat - min_lat, max_lon - min_lon
     if h == 0 or w == 0 or lat_span <= 0 or lon_span <= 0:
@@ -1513,6 +1674,7 @@ def create_satellite_plane(
     max_lon,
     z_height,
     debug_photo_tiled=None,
+    mapped_out=None,
 ):
     """Create (or replace) a flat, unlit reference plane textured with the
     ESA WorldCover land-cover map.
@@ -1550,8 +1712,13 @@ def create_satellite_plane(
     if landcover_image is None:
         return None
 
+    mapped = landcover_class_grid() if mapped_out is not None else None
     _denoise_landcover_image(landcover_image, corners)
     _apply_landcover_exclusions(landcover_image, min_lat, max_lat, min_lon, max_lon)
+    if mapped is not None:
+        mapped[landcover_class_grid() < 0] = -1  # switched-off areas
+        mapped_out["classes"] = mapped
+        mapped_out["bounds"] = (min_lat, min_lon, max_lat, max_lon)
 
     obj = _build_reference_plane(
         SATELLITE_PLANE_NAME,

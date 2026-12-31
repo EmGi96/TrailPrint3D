@@ -763,19 +763,75 @@ def test_bottom_mark_long_name_stays_on_the_map():
     session.dispose()
 
 
-def test_dovetails_small_map_gets_no_connectors():
-    """Maps of 75 mm or less get smaller dovetails, which no connector in
-    connectors.blend fits: the cut still happens, with a warning."""
-    a = _terrain_map("SmallTile", size=60.0)
-    _select([a])
-    session = _session([a])
-    result = session.apply(bpy.context, "dovetails", {"sides": {"SmallTile": [0]}})
-    assert result["messages"][0]["level"] == "INFO", _messages_text(result)
-    assert bpy.data.objects["SmallTile"].get("Dovetail")
-    assert any(m["level"] == "WARNING" and "75 mm" in m["text"] for m in result["messages"]), \
-        _messages_text(result)
-    assert not [o for o in bpy.context.scene.objects if o.get("Object type") == "CONNECTOR"]
+def test_dovetails_reach_every_edge_of_a_rectangle():
+    """On a 100 x 40 map the cuts for the long sides sit at the long sides,
+    not 50 mm from the center."""
+    from TrailPrint3D.operators import dovetail_cutout, dovetail_reaches
+    from TrailPrint3D.utils.magnet_layout import dovetail_footprints
+    from TrailPrint3D.utils.primitives import create_rectangle
+
+    _clear_scene()
+    m = create_rectangle(100.0, 40.0, 3)
+    m["Shape"] = "SQUARE"
+    m["objSize"] = 100.0
+    m["shapeRotation"] = 0
+    m["map_polygon_wkt"] = "POLYGON ((-50 -20, 50 -20, 50 20, -50 20, -50 -20))"
+    m.location = (30.0, 10.0, 0.0)
+    bpy.context.view_layer.update()
+    assert [round(r, 3) for r in dovetail_reaches(m)] == [50, 20, 50, 20]
+    mesh = bmesh.new()
+    mesh.from_mesh(m.data)
+    top = bmesh.ops.extrude_face_region(mesh, geom=mesh.faces[:])
+    bmesh.ops.translate(mesh, vec=(0, 0, 8), verts=[v for v in top["geom"] if isinstance(v, bmesh.types.BMVert)])
+    bmesh.ops.recalc_face_normals(mesh, faces=mesh.faces[:])
+    mesh.to_mesh(m.data)
+    mesh.free()
+    bpy.context.view_layer.update()
+    assert dovetail_cutout(m, sides={1}, obj_size=50)
+    cut = [v.co for v in m.data.vertices if 2.5 < v.co.z < 3.1]
+    assert cut and min(c.y for c in cut) > 10, sorted(round(c.y, 1) for c in cut)[:4]
+    area = dovetail_footprints(50, "SQUARE", 0.0, [50, 20, 50, 20])
+    assert area.bounds[3] < 25
+
+
+def test_dovetails_small_maps_get_connectors_that_fit():
+    """Maps up to 50 mm get 5 mm dovetails, up to 75 mm 10 mm ones, bigger
+    ones 15 mm: each map gets the connectors of its own size, side by side
+    in one block."""
+    a = _terrain_map("SmallTile", size=50.0)
+    b = _terrain_map("MediumTile", size=75.0, offset=(80.0, 0.0))
+    c = _terrain_map("LargeTile", size=100.0, offset=(180.0, 0.0))
+    _select([a, b, c])
+    session = _session([a, b, c])
+    result = session.apply(bpy.context, "dovetails", {
+        "sides": {"SmallTile": [0, 1], "MediumTile": [2], "LargeTile": [0]}})
+    assert [m["level"] for m in result["messages"]] == ["INFO"], _messages_text(result)
+    connectors = [o for o in bpy.context.scene.objects if o.get("Object type") == "CONNECTOR"]
+    got = sorted((o["PARENT"].name, o.name.split(".")[0], round(o.dimensions.x)) for o in connectors)
+    assert got == [
+        ("LargeTile", "MapConnector0mm", 27),
+        ("MediumTile", "MapConnectorMedium0mm", 18),
+        ("SmallTile", "MapConnectorSmall0mm", 9),
+        ("SmallTile", "MapConnectorSmall0mm", 9),
+    ], got
+    boxes = [_world_box(o) for o in connectors]
+    assert all(abs(box[2]) < 1e-4 for box in boxes), boxes
+    for i, p in enumerate(boxes):
+        for q in boxes[:i]:
+            assert p[3] < q[0] or q[3] < p[0] or p[4] < q[1] or q[4] < p[1], (p, q)
     session.dispose()
+
+
+def test_every_map_connector_is_in_the_library():
+    from TrailPrint3D.operators import CONNECTOR_PREFIXES, add_map_connectors
+
+    a = _terrain_map("TileA")
+    for size, prefix in CONNECTOR_PREFIXES.items():
+        for spacing in range(11 if size == 15 else 6):
+            made = add_map_connectors([a], 1, spacing, sizes=[size])
+            assert [o.name for o in made] == [f"{prefix}{spacing}mm"], (size, spacing, made)
+    # Without sizes: the 15 mm ones, as the Multi Tile Generator calls it.
+    assert [o.name.split(".")[0] for o in add_map_connectors([a], 2, 3)] == ["MapConnector3mm"] * 2
 
 
 def _world_box(obj):
@@ -858,7 +914,7 @@ def _backplate_map(name="PlateMap", offset=(30.0, 20.0), shape="SQUARE"):
 
 
 _BACKPLATE_SETTINGS = {
-    "plateThickness": 4.0, "outerBorderSize": 20, "plateInsertValue": 1.5, "plateBevel": 0.0,
+    "plateThickness": 4.0, "plateBorder": 10, "plateInsertValue": 1.5, "plateBevel": 0.0,
     "textFont": "", "textSize": 5, "textSizeTitle": 0, "textPlacement": False,
     "titlefield": "Hello", "titleIcon": "no",
     "textfield1": "", "textfield2": "", "textfield3": "",
@@ -2548,7 +2604,7 @@ def test_text_cut_in_over_bottom_recess_keeps_a_floor():
 
 
 def test_text_cut_in_at_map_edge_keeps_a_wall():
-    """"Cut in" text running off the map's edge leaves a 0.5 mm wall
+    """"Cut in" text running off the map's edge leaves a 1 mm wall
     standing there instead of opening up the side."""
     from mathutils import Vector
 
@@ -2576,7 +2632,7 @@ def test_text_cut_in_at_map_edge_keeps_a_wall():
     assert cut_found, "text did not cut near the edge"
     # Rows through gaps between letters see a thicker wall; the thinnest is
     # where a letter runs off the edge.
-    assert 0.45 < min(walls) < 0.55, walls
+    assert 0.95 < min(walls) < 1.05, walls
     session.dispose()
 
 
@@ -2865,7 +2921,7 @@ def test_trees_preview_changes_nothing_and_matches_apply():
     kept = [i for i in range(entry["count"]) if i not in skipped]
     pines = sum(1 for i in kept if flat[i * stride + 5] == 1)
     rounds = len(kept) - pines
-    assert len(tree.data.vertices) == pines * 9 + rounds * 41, (len(tree.data.vertices), pines, rounds)
+    assert len(tree.data.vertices) == pines * 57 + rounds * 41, (len(tree.data.vertices), pines, rounds)
     # No tree stands where a skipped one was.
     xy = [(tree.matrix_world @ v.co).xy for v in tree.data.vertices]
     for i in skipped:
@@ -2894,6 +2950,86 @@ def test_trees_preview_changes_nothing_and_matches_apply():
     assert len(trees) == 2, trees
     second = next(t for t in trees if t != first)
     assert second.data.materials[0] == first.data.materials[0]
+
+
+def test_real_trees_stand_where_they_are_mapped():
+    """Trees and tree rows from OpenStreetMap: planted on their spot at their
+    own width, on any ground, without a second one next to them."""
+    import json
+
+    from TrailPrint3D.utils.osm import trees as osm_trees
+
+    m = _terrain_map("RealTrees")
+    m["Horizontal Scale"], m["latitude"] = 1000.0, 0.0
+    m[osm_trees.TREES_DATA_PROP] = json.dumps({
+        "trees": [[-30, 30, 6, 0, 1], [-30, 30.5, 6, 0, 1], [30, 30, 0, 10, 2], [500, 0, 5, 0, 0]],
+        "rows": [[1, [[-40, -40], [40, -40]]]]})
+    m.location = (3.0, 0.0, 0.0)
+    bpy.context.view_layer.update()
+    session = _session([m])
+    info = session.info(bpy.context)["maps"][0]
+    assert info["realTrees"] == {"trees": 4, "rows": 1, "status": None}, info["realTrees"]
+    params = {"size": 8, "spacing": 12, "shape": "mixed"}
+    preview = session.handle(bpy.context, {"kind": "preview", "action": "trees", "params": params})["preview"]
+    entry, stride = preview["trees"][0], preview["stride"]
+    flat = entry["trees"]
+    planted = [flat[i:i + stride] for i in range(0, len(flat), stride)]
+    assert entry["real"] == entry["mapped"] == len(planted) == 12, (entry["real"], entry["mapped"], len(planted))
+    assert all(t[9] == post_process.TREE_REAL for t in planted)
+    single = [t for t in planted if t[8] == 0]
+    assert [(round(t[0], 2), round(t[1], 2), round(2 * t[4], 2), bool(t[5])) for t in single] == [
+        (-27.0, 30.0, 6.0, False), (33.0, 30.0, 4.0, True)], single
+
+    off = session.handle(bpy.context, {"kind": "preview", "action": "trees",
+                                       "params": dict(params, osm=False)})["preview"]["trees"][0]
+    assert not off["trees"]
+    result = session.handle(bpy.context, {"kind": "apply", "action": "trees", "params": params})
+    assert "12 of 12 real trees" in _messages_text(result), _messages_text(result)
+    assert len(_trees_of(m)) == 1 and _all_manifold(_trees_of(m)[0])
+    # Planted: they don't come a second time.
+    again = session.handle(bpy.context, {"kind": "preview", "action": "trees", "params": params})["preview"]
+    assert not again["trees"][0]["trees"]
+
+
+def test_real_trees_beside_the_forest_and_roads():
+    import json
+
+    from TrailPrint3D.utils.osm import trees as osm_trees
+
+    m = _tree_map("RealForest")
+    mesh = m.data
+    mesh.materials.append(_material("ROADS", (0.1, 0.1, 0.1)))
+    for poly in mesh.polygons:
+        if poly.normal.z > 0.5 and 20 < poly.center.x < 25:
+            poly.material_index = 2
+    road = [mesh.vertices[v].co.x for p in mesh.polygons if p.material_index == 2 for v in p.vertices]
+    beside, middle = min(road) - 2.6, (min(road) + max(road)) / 2
+    m[osm_trees.TREES_DATA_PROP] = json.dumps({
+        "trees": [[-20, 20, 10, 0, 1], [beside, 20, 8, 0, 1], [middle, -20, 8, 0, 1]], "rows": []})
+    session = _session([m])
+    entry = session.handle(bpy.context, {"kind": "preview", "action": "trees", "params": {
+        "size": 8, "spacing": 12, "shape": "mixed"}})["preview"]
+    stride, entry = entry["stride"], entry["trees"][0]
+    flat = entry["trees"]
+    planted = [flat[i:i + stride] for i in range(0, len(flat), stride)]
+    real = [t for t in planted if t[9] == post_process.TREE_REAL]
+    # The street tree keeps its full crown over the road; the one in the
+    # middle of the road is left out.
+    assert entry["mapped"] == 3 and [round(2 * t[4], 1) for t in real] == [10.0, 8.0], (entry["mapped"], real)
+    forest = [t for t in planted if t[9] != post_process.TREE_REAL]
+    assert forest, "no forest around the real trees"
+    assert min(math.hypot(t[0] + 20, t[1] - 20) for t in forest) > 6.0
+    keys = [post_process.tree_key(t) for t in planted]
+    assert len(set(keys)) == len(keys)
+
+
+def test_real_trees_status():
+    from TrailPrint3D.utils.osm import trees as osm_trees
+
+    m = _terrain_map("NoRealTrees")
+    m[osm_trees.TREES_STATUS_PROP] = "too-big"
+    info = _session([m]).info(bpy.context)["maps"][0]["realTrees"]
+    assert info["trees"] == 0 and "6 km" in info["status"], info
 
 
 def test_trees_fill_thin_forest_strips():
@@ -2945,6 +3081,57 @@ def test_trees_placed_by_hand():
     xs = [(tree.matrix_world @ v.co).x for v in tree.data.vertices]
     # Every other tree stays on the forest half (x < 0).
     assert any(x > 15.0 for x in xs) and max(xs) < 25.0, max(xs)
+
+
+def _hand_trees(m, points):
+    """(placed, rejected) world points of trees placed by hand on *m*."""
+    session = _session([m])
+    preview = session.handle(bpy.context, {"kind": "preview", "action": "trees", "params": {
+        "size": 4, "spacing": 8, "shape": "pine", "add": {m.name: points}}})["preview"]
+    entry, stride = preview["trees"][0], preview["stride"]
+    flat = entry["trees"]
+    trees = [flat[i:i + stride] for i in range(0, len(flat), stride)]
+    session.dispose()
+    return trees, entry.get("rejected") or []
+
+
+def test_trees_keep_off_painted_roads_and_trails():
+    m = _tree_map("LineTrees")
+    mesh = m.data
+    mesh.materials.append(_material("ROADS", (0.1, 0.1, 0.1)))
+    mesh.materials.append(_material("TRAIL", (1.0, 0.0, 0.0)))
+    for poly in mesh.polygons:
+        if poly.normal.z > 0.5 and poly.center.x > 0:
+            poly.material_index = 2 if poly.center.y > 0 else 3
+    xs = [mesh.vertices[v].co.x for p in mesh.polygons if p.material_index in (2, 3) for v in p.vertices]
+    left = min(xs)
+    trees, rejected = _hand_trees(m, [[left + 15.0, 15.0], [left + 15.0, -15.0], [-20.0, 10.0]])
+    assert len(rejected) == 2, rejected
+    assert sum(t[9] == post_process.TREE_HAND for t in trees) == 1
+    assert all(t[0] < left for t in trees)
+
+
+def test_trees_keep_off_lines_painted_in_a_texture():
+    from TrailPrint3D.utils.color_styles import COLOR_ROLES_PROP
+
+    m = _terrain_map("TexLineTrees")
+    m["Horizontal Scale"], m["latitude"] = 1000.0, 0.0
+    mesh = m.data
+    uv = mesh.uv_layers.new(name="UVMap")
+    for loop in mesh.loops:
+        co = mesh.vertices[loop.vertex_index].co
+        uv.data[loop.index].uv = ((co.x + 50) / 100, (co.y + 50) / 100)
+    image = bpy.data.images.new(f"{mesh.name}_MMU_Paint", width=4, height=1)
+    colors = {"BASE": (200, 200, 200), "ROADS": (20, 20, 20), "TRAIL": (250, 0, 0), "FOREST": (30, 90, 30)}
+    image.pixels.foreach_set([v for r in ("BASE", "ROADS", "TRAIL", "BASE")
+                              for v in (*(c / 255 for c in colors[r]), 1.0)])
+    mesh["3mf_is_paint_texture"] = True
+    mesh[COLOR_ROLES_PROP] = json.dumps({r: "#%02x%02x%02x" % c for r, c in colors.items()})
+    # No forest pixels at all: only trees placed by hand. The columns are
+    # 25 mm wide each: base, road, trail, base.
+    trees, rejected = _hand_trees(m, [[-37.0, 5.0], [-12.0, 5.0], [12.0, 5.0], [37.0, 5.0]])
+    assert sorted(round(t[0]) for t in trees) == [-37, 37], trees
+    assert sorted(round(p[0]) for p in rejected) == [-12, 12], rejected
 
 
 def _geo_tree_map(name="TreeMap", offset=(0.0, 0.0)):
@@ -3078,7 +3265,7 @@ def test_trees_remembered_elsewhere_stay_put():
 
 
 def test_trees_planted_with_thin_crown_warning():
-    m = _tree_map("TreeMapThin", scale_mm_per_km=20.0)  # 1:50,000; 8 m crowns are under 0.8 mm
+    m = _tree_map("TreeMapThin", scale_mm_per_km=20.0)  # 1:50,000; 8 m crowns are under 1 mm
     session = _session([m])
     assert session.info(bpy.context)["maps"][0]["treesReason"] is None
     params = {"size": 8, "spacing": 12, "shape": "mixed"}
@@ -3086,10 +3273,9 @@ def test_trees_planted_with_thin_crown_warning():
     assert preview["trees"][0]["count"] > 0
     result = session.handle(bpy.context, {"kind": "apply", "action": "trees", "params": params})
     assert _trees_of(m)
-    assert "Trees may be too thin for printing" in _messages_text(result)
     assert any(message["level"] == "WARNING"
-               and message["text"] == "Trees may be too thin for printing"
-               for message in result["messages"])
+               and "narrower than 1 mm" in message["text"] and "at least 50 m" in message["text"]
+               for message in result["messages"]), _messages_text(result)
     assert "Planted " in _messages_text(result)
 
 
@@ -3380,6 +3566,10 @@ def test_snow_on_multi_extruder_map_and_its_shells():
     forest, under_forest = _mem_shell(m, "MemSnow_FOREST", "FOREST", (0.05, 0.3, 0.05), (-14, 2), (-10, 10))
     water, under_water = _mem_shell(m, "MemSnow_WATER", "WATER", (0.1, 0.3, 0.8), (4, 14), (-6, 6))
 
+    # A road on part of the forest: the shell's top under it can't be seen.
+    _box_piece("MemSnow_Road", "ROADS", m.location.x - 15, m.location.x - 5, m.location.y - 11, m.location.y + 11,
+               max(v.co.z for v in m.data.vertices) + 2.0, elementMode="MULTI_EXTRUDER")
+
     session = _session([m])
     entry = session.info(bpy.context)["maps"][0]
     assert entry["recessReason"] and entry["snowReason"] is None, entry
@@ -3392,6 +3582,7 @@ def test_snow_on_multi_extruder_map_and_its_shells():
     assert _snow_faces(m), "no snow on the terrain"
     snowed_forest = _snow_faces(forest)
     assert snowed_forest, "no snow on the forest shell"
+    assert not [p for p in snowed_forest if (forest.matrix_world @ p.center).x < -6], "snow under the road"
     assert all(p.normal.z > 0 for p in snowed_forest), "snow only on the shell's top"
     assert not _snow_faces(water), "snow painted over a water shell"
     snowed_map = {p.index for p in _snow_faces(m)}

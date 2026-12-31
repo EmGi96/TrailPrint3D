@@ -114,7 +114,7 @@ def test_scene_colors_drive_materials():
 
 
 def test_built_in_styles_are_complete():
-    expected = {"FOREST", "URBAN", "DESERT", "SNOW", "AUTUMN", "NIGHT", "ARCHITECT"}
+    expected = {"FOREST", "URBAN", "WARMCITY", "DESERT", "SNOW", "AUTUMN", "NIGHT", "ARCHITECT"}
     assert set(color_styles.BUILT_IN_STYLES) == expected
     for _label, _description, colors in color_styles.BUILT_IN_STYLES.values():
         assert set(colors) == set(color_styles.PALETTE_ROLE_NAMES)

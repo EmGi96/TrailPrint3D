@@ -1,0 +1,405 @@
+/* The new look: colors, type, corners and buttons for all generator pages.
+   Written into every page after its own styles (picker_server.py), so it can
+   win without touching them. Layout stays the pages' business here.
+
+   Green is for main actions (Generate, Export, a tool's Apply) and for on/off
+   switches that are on. What is selected is gray with white text, Save is white. --accent is the "selected" gray: the addon's
+   styles use it for selections, so places where it colors text, icons or a
+   main button are set again below. */
+:root {
+  --surface-base: #0e0f10;
+  --surface-panel: #17181a;
+  --surface-field: #222427;
+  --surface-raised: #2c2f32;
+  --surface-hover: #383c40;
+  --text-primary: #f2f3f3;
+  --text-secondary: #b9bcc0;
+  --text-muted: #a1a5a9;
+  --border: #35383c;
+  --accent: #4b5056;
+  --accent-hover: #5a6067;
+  --focus: #8fe6b4;
+  --success: #86cf9b;
+  --warning: #f0c770;
+  --danger: #ff9a95;
+  --send-action: #3fcf7f;
+  --send-action-hover: #62dc98;
+  --radius-control: 8px;
+  --radius-panel: 14px;
+
+  /* New names, only used in this file. */
+  --on-action: #04190c;
+  --line-strong: #6a7077;
+  --float: #17181a;
+  --shadow: 0 0 0 1px rgba(0,0,0,.3), 0 8px 28px rgba(0,0,0,.35);
+}
+
+/* ---- Type */
+body, .leaflet-container { font-family: 'Hanken Grotesk', 'Segoe UI', system-ui, sans-serif; }
+body { font-variant-numeric: tabular-nums; }
+.leaflet-container { font-size: 12px; }
+:is(.icon-picker-heading, .settings-section h3) { text-transform: none; letter-spacing: 0; }
+.brand-link { letter-spacing: -.01em; font-weight: 600; }
+
+/* ---- Focus: one ring everywhere */
+:is(a, button, input, select, textarea, summary, [tabindex]):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+:is(input:not([type=checkbox]):not([type=radio]):not([type=range]), select, textarea):focus-visible { border-color: var(--line-strong); outline-offset: 0; }
+
+/* ---- Main actions: green with dark text */
+#sidebar .btn-send, .btn-send, #exportBtn, #updateAction, .export-format-btn, .apply-btn {
+  background: var(--send-action); color: var(--on-action); border-radius: 12px; font-weight: 600; transition: background .12s; }
+:is(#sidebar .btn-send, .btn-send, #exportBtn, #updateAction, .export-format-btn, .apply-btn):hover:not(:disabled) { background: var(--send-action-hover); }
+:is(#sidebar .btn-send, .btn-send, #exportBtn, #updateAction, .export-format-btn, .apply-btn):disabled { background: var(--surface-raised); color: var(--text-muted); opacity: 1; }
+
+/* A panel's own action: white */
+.save-btn:not(.saved), .small-btn.primary, .tp3d-tut-btn:not(.secondary) {
+  background: var(--text-primary); border-color: transparent; color: #141516; border-radius: 10px; font-weight: 600; }
+:is(.save-btn:not(.saved), .small-btn.primary, .tp3d-tut-btn:not(.secondary)):hover:not(:disabled) { background: #fff; }
+
+/* ---- Other buttons: filled, no outline */
+:is(.btn-import, .btn-clear, .small-btn:not(.primary), #undoBtn, .restore-btn, .settings-gear-btn, .guide-toggle-btn, .tutorial-btn, .prefetch-bar-btn,
+  .palette-open-btn, .palette-edit-btn, .palette-icon-btn, .profile-icon-btn, .btn-plate-settings, .backplate-open-btn, #exportAsBtn, .maps-toggle, .icon-chip,
+  .tp3d-tut-btn.secondary, .ch-add) {
+  background: var(--surface-raised); border-color: transparent; color: var(--text-primary); border-radius: 10px; font-weight: 500; transition: background .12s; }
+:is(.btn-import, .btn-clear, .small-btn:not(.primary), #undoBtn, .restore-btn, .settings-gear-btn, .guide-toggle-btn, .tutorial-btn, .prefetch-bar-btn,
+  .palette-open-btn, .palette-edit-btn, .palette-icon-btn, .profile-icon-btn, .btn-plate-settings, .backplate-open-btn, #exportAsBtn, .maps-toggle, .icon-chip,
+  .tp3d-tut-btn.secondary, .ch-add):hover:not(:disabled) { background: var(--surface-hover); border-color: transparent; color: #fff; }
+:is(.palette-icon-btn, .profile-icon-btn).danger:hover:not(:disabled) { background: #4a2a2b; color: var(--danger); }
+#sidebar > .btn-clear { background: #35282a; color: var(--danger); }
+.btn-clear:hover:not(:disabled), #sidebar > .btn-clear:hover:not(:disabled) { background: #4a2a2b; color: #ffc0bc; }
+
+/* Imported files: a row with what it is, its name and a "-" to remove it */
+:is(#gpxList, #geojsonList, #svgShapeList) .gpx-item { min-height: 38px; box-sizing: border-box; gap: 9px; padding: 3px 5px 3px 11px; border-radius: 10px; background: var(--surface-field); box-shadow: inset 0 0 0 1px var(--line-strong); }
+:is(#gpxList, #geojsonList, #svgShapeList) .gpx-item + .gpx-item { margin-top: 5px; }
+:is(#gpxList, #geojsonList, #svgShapeList) .gpx-item::before { content: ''; flex: none; width: 17px; height: 17px; background: var(--focus); mask: var(--file-icon) center / contain no-repeat; }
+#gpxList .gpx-item { --file-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='4.5' cy='15.5' r='2'/%3E%3Ccircle cx='15.5' cy='4.5' r='2'/%3E%3Cpath d='M6.5 15.5h6a3 3 0 0 0 0-6h-5a2.5 2.5 0 0 1 0-5h6'/%3E%3C/svg%3E"); }
+:is(#geojsonList, #svgShapeList) .gpx-item { --file-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 5l7-2 6 6-3 8H5L2.5 11z'/%3E%3C/svg%3E"); }
+/* A trail's icon is a button: it hides the trail's line on the map (trail_lines.js) */
+#gpxList .gpx-item { padding-left: 2px; gap: 2px; --trail-color: #ff5b52; }
+#gpxList .gpx-item.second-color { --trail-color: #ffcc00; }
+#gpxList .gpx-item::before { content: none; }
+#gpxList .gpx-show-btn { position: relative; flex: none; width: 34px; height: 32px; padding: 0; border: 0; border-radius: 8px; background: none; cursor: pointer; }
+#gpxList .gpx-show-btn::before { content: ''; position: absolute; inset: 0; margin: auto; width: 17px; height: 17px; background: var(--trail-color); mask: var(--file-icon) center / contain no-repeat; }
+#gpxList .gpx-show-btn:is(:hover, :focus-visible) { background: var(--surface-raised); }
+#gpxList .gpx-show-btn:focus-visible { outline-offset: -2px; }
+#gpxList .trail-hidden .gpx-show-btn::before { background: var(--text-muted); }
+#gpxList .trail-hidden .gpx-show-btn::after { content: ''; position: absolute; inset: 0; margin: auto; width: 24px; height: 2px; border-radius: 1px; background: var(--text-primary); transform: rotate(-45deg); }
+#gpxList .trail-hidden .gpx-item-name { color: var(--text-muted); }
+#gpxList .trail-hidden .gpx-item-name::after { content: 'Hidden, still in the model'; display: block; font-size: 11px; font-weight: 500; line-height: 1.3; }
+:is(#gpxList, #geojsonList, #svgShapeList) .gpx-item-name { color: var(--text-primary); font-size: 13.5px; font-weight: 600; line-height: 1.4; }
+:is(#gpxList, #geojsonList, #svgShapeList) .gpx-remove-btn { width: 28px; height: 28px; border-color: transparent; border-radius: 8px; background: var(--surface-raised); color: var(--text-primary); font-size: 17px; font-weight: 500; }
+:is(#gpxList, #geojsonList, #svgShapeList) .gpx-remove-btn:is(:hover, :focus-visible) { background: #4a2a2b; border-color: transparent; color: var(--danger); }
+:is(#gpxList, #geojsonList) details { border-color: var(--line-strong); border-radius: 10px; }
+:is(#gpxList, #geojsonList) summary { color: var(--text-primary); font-weight: 600; }
+.import-hint { margin-top: 6px; color: var(--text-muted); font-size: 12px; line-height: 1.45; }
+.save-btn.saved { background: var(--float); color: var(--text-secondary); border-color: transparent; border-radius: 10px; }
+
+/* ---- Choices: gray when selected */
+:is(.shape-btn, .shape-toggle-btn, .element-mode-btn, .icon-tile, .se-icon-btn, .ch-icon) { border-color: transparent; border-radius: var(--radius-control); font-weight: 500; }
+:is(.shape-btn, .shape-toggle-btn, .element-mode-btn, .icon-tile, .icon-chip, .ch-icon):is(.active, [aria-pressed="true"]) { background: var(--accent); border-color: transparent; color: #fff; }
+.element-mode-btn:hover:not(:disabled):not(.active) { background: var(--surface-hover); border-color: transparent; }
+:is(.element-mode-btn, .adv-field-row, .element-chip):is(:disabled, .disabled, .locked, .premium-locked, .premium-locked:hover) { color: var(--text-muted); }
+.adv-field-row.locked :is(input, select), .settings-section .adv-field-row.locked, .element-flyout label.locked { color: #8f9397; }
+.source-switch-btn { color: var(--text-secondary); }
+.tp3d-mode-switch button.active, .source-switch-btn.active { background: var(--accent); }
+
+/* Ticked, slid: light. On/off switches: green when on, as gray against gray is easy to miss */
+:root input, :root select { accent-color: #e4e6e7; }
+:is(.settings-modal-box :is(input.tp3d-switch, .field-row > input)[type=checkbox], .ch-switch, .export-auto input[type=checkbox]):checked { background: var(--send-action); border-color: var(--send-action); }
+:is(.settings-modal-box :is(input.tp3d-switch, .field-row > input)[type=checkbox], .ch-switch, .export-auto input[type=checkbox]):checked::before { background: var(--on-action); }
+
+/* Where --accent colored text or an icon */
+.upgrade-table :is(.upgrade-premium-col, .upgrade-yes), .api-summary > div.active dt, .api-summary dt a:hover, .backplate-open-btn.backplate-on .backplate-btn-summary,
+.palette-edit-btn[aria-expanded="true"], #viewTools button[aria-pressed="true"], #totalSizeInfo .tp3d-scale-edit:is(:hover, :focus-visible) { color: #fff; }
+.tp3d-generator-switch svg, .tp3d-generator-tile.current svg, .tp3d-generator-tile:is(:hover:not(:disabled), :focus-visible) svg { color: var(--text-primary); }
+.settings-modal-tabs #settings-tab-puzzle:is(:hover, .active) { color: var(--text-primary); }
+
+/* A selected card or option: a light outline */
+.settings-modal-box { --set-input-bg: #101112; --set-input-border: #44484d; --set-accent-tint: #33363a; }
+:is(.trail-option.active, .settings-modal-box :is(.element-mode-switch .element-mode-btn, .picture-select .element-mode-btn).active,
+  .tp3d-generator-tile.current, .palette-mine-item.current, #profileList li.current) { border-color: var(--text-secondary); box-shadow: none; }
+.ramp-seg.selected { box-shadow: inset 0 0 0 2px #fff; }
+
+/* ---- Fields */
+:is(.field-row, .settings-section, .coord-row, .export-name, .adv-field-row) :is(input[type=number], input[type=text], select) { border-radius: var(--radius-control); }
+#status { border-radius: 10px; }
+.sidebar-divider { border-top-color: transparent; }
+
+/* ---- Floating over the map or model: one panel color, no outline */
+:is(#legend, #coordSearchBody, #drawActions, .leaflet-control-scale-line, #viewTools, #exportDock, #infoPanel, .maps-panel, .tool-panel, #coordLabel, #hint, #updateBanner, #busy,
+  .compare-label, #compareChoice, #printPreviewBar, .help-tip, #prefetchTip, #dimsLabel) { background: var(--float); border-color: transparent; border-radius: 12px; box-shadow: var(--shadow); }
+#map .leaflet-control-layers { background: var(--float) !important; border-color: transparent; border-radius: 12px; box-shadow: var(--shadow); }
+:is(#dimsLabel, .compare-label, .leaflet-control-scale-line, .help-tip, #prefetchTip) { border-radius: 8px; }
+#map :is(.map-tutorial-btn, .map-dem-center-btn, .map-trail-center-btn), .view-tutorial-btn, .maps-toggle, .upgrade-btn {
+  background: var(--float); border-color: transparent; color: var(--text-primary); border-radius: 10px; box-shadow: var(--shadow); font-weight: 500; }
+:is(#map :is(.map-tutorial-btn, .map-dem-center-btn, .map-trail-center-btn), .view-tutorial-btn, .maps-toggle, .upgrade-btn):is(:hover, :focus-visible) {
+  background: var(--surface-raised); border-color: transparent; color: #fff; }
+/* Upgrade: dark like its neighbors, with gold text and a fine gold outline; plain once Premium is active */
+.upgrade-btn:not(.premium-badge) { color: #f5d384; font-weight: 600; box-shadow: inset 0 0 0 1.5px rgba(240,199,112,.6), var(--shadow); }
+.upgrade-btn:not(.premium-badge, #map):is(:hover, :focus-visible) { background: #2f2a1e; color: #ffe2a0; box-shadow: inset 0 0 0 1.5px #f0c770, var(--shadow); }
+#viewTools button { border-color: transparent; border-radius: 9px; }
+#viewTools button[aria-pressed="true"] { background: var(--accent); border-color: transparent; }
+#compareSplit :is(.compare-line, .compare-handle) { background: #fff; color: #141516; }
+#compareSplit .compare-handle { border-color: #fff; }
+
+/* ---- Lists and tiles */
+.tool { border-color: transparent; border-radius: 12px; background: var(--surface-field); }
+.tool.open { background: var(--accent); border-color: transparent; }
+.tool-tiles .tool-badge.done { background: #22382a; }
+:is(.history-entry, .tp3d-library-tile, .tp3d-generator-tile, .tp3d-generator-switch, #profileList li, .palette-mine-item, .tp3d-tut-menu-item, .settings-subsection) { border-radius: 12px; }
+:is(.history-entry, .tp3d-library-tile, .tp3d-generator-switch, .tp3d-tut-menu-item, #profileList li):hover { border-color: var(--line-strong); }
+.tp3d-tut-menu-item:hover:not(:disabled) { background: var(--surface-raised); }
+.history-toggle-btn { background: var(--float); border-color: transparent; border-radius: 10px 0 0 10px; font-weight: 600; letter-spacing: 0; }
+.history-toggle-btn:hover { background: var(--surface-raised); }
+:is(#historyPanel, #sidebar) { border-color: transparent; }
+
+/* Element chips: green meant "on"; now a filled chip does, like other choices */
+.element-chip { border-radius: 10px; }
+.element-chip.enabled { color: var(--text-primary); }
+.element-chip .element-icon { border-color: transparent; border-radius: 9px; background: var(--surface-field); box-shadow: none; }
+.element-chip.enabled .element-icon { background: var(--accent); border-color: transparent; color: #fff; }
+.element-chip:hover .element-icon { background: var(--accent-hover); border-color: transparent; color: #fff; }
+
+/* ---- Dialogs */
+.tp3d-modal { background: rgba(8,9,10,.7); }
+.tp3d-modal-box, .tp3d-tut-pop, .element-flyout, .tp3d-img-popover {
+  border-color: transparent; border-radius: var(--radius-panel); box-shadow: 0 0 0 1px #2c2f32, 0 16px 48px rgba(0,0,0,.5); }
+.tp3d-modal-box .modal-header span { font-size: 16px; font-weight: 600; }
+.tp3d-toast, #prefetchToast { background: var(--float); border-color: transparent; border-radius: 12px; box-shadow: var(--shadow); }
+.tp3d-tut-ring { border-color: var(--send-action); box-shadow: 0 0 0 4px rgba(63,207,127,.25); }
+:is(.settings-modal-box .preview-wrap, #sidebar, .trail-option) > .preview-btn, #sidebar .preview-btn { border-color: var(--line-strong); }
+
+/* Notices keep their meaning, in the new colors */
+.tp3d-tut-menu-check, .tp3d-tut-menu-item.done .tp3d-tut-menu-num, .tp3d-tut-menu-progress.all-done, .history-entry-elem-icon { color: var(--success); }
+.tp3d-tut-menu-item.done { background: #1c2a20; border-color: transparent; }
+
+/* ---- Scrollbars */
+* { scrollbar-color: #4b5056 transparent; scrollbar-width: thin; }
+
+/* ---- Settings: neutral cards, and "?" that can be read */
+.settings-modal-box { --set-section-bg: #1e2022; --set-section-border: transparent; }
+/* Why the trail's print mode is locked */
+.trail-forced-note { margin: 0; padding: 9px 12px; border-left: 3px solid var(--warning); border-radius: 8px; background: rgba(240,199,112,.12); color: var(--warning); font-size: 13px; line-height: 1.45; }
+.trail-forced-note[hidden] { display: none; }
+.trail-forced-note button { padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; }
+/* The tabs sit on the framed page they open; the selected one is part of it */
+.settings-modal-box { --set-page: #1d1f21; --set-frame: #55595f; background: #0f1011; }
+.settings-panel-host { --set-section-bg: #282b2e; box-sizing: border-box; padding: 16px; border: 1px solid var(--set-frame); border-radius: 0 12px 12px 12px; background: var(--set-page); }
+.settings-panel-host .adv-field-row > .element-mode-btn:not(:disabled, .active) { background: var(--surface-hover); }
+.settings-modal-tabs { position: relative; z-index: 1; gap: 4px; margin-bottom: -1px; border-bottom: 0; }
+.settings-modal-tabs .settings-modal-tab-btn { min-width: 92px; min-height: 42px; margin: 0; padding: 0 18px; border: 1px solid transparent; border-bottom-color: var(--set-frame);
+  border-radius: 10px 10px 0 0; background: var(--surface-field); color: var(--text-secondary); font-size: 15px; }
+.settings-modal-tabs .settings-modal-tab-btn:hover:not(.active) { background: var(--surface-hover); }
+.settings-modal-tabs .settings-modal-tab-btn:is(.active, #settings-tab-puzzle.active) { border-color: var(--set-frame) var(--set-frame) var(--set-page); background: var(--set-page); color: #fff; box-shadow: inset 0 3px 0 var(--send-action); }
+.settings-modal-tabs .settings-modal-tab-btn:focus-visible { outline-offset: -4px; }
+:is(.settings-modal-box, .tp3d-modal-box):is(.settings-modal-box, .tp3d-modal-box) :is(.preview-wrap, .trail-option, *) > .preview-btn { opacity: 1; color: var(--text-secondary); }
+.tp3d-draw-hint svg { color: #fff; }
+
+/* Switched off, but readable */
+/* Picture choices: the chosen one gets a green outline, a green tint and a filled check */
+.seg-pics .element-mode-btn { box-shadow: inset 0 0 0 1px transparent; transition: background .12s, box-shadow .12s; }
+.seg-pics .element-mode-btn.active { background: #23392d; box-shadow: inset 0 0 0 2px var(--send-action); color: #fff; font-weight: 600; }
+.seg-pics .element-mode-btn.active::after { top: 7px; right: 7px; width: 20px; height: 20px; background: var(--send-action); border-color: transparent; color: var(--on-action); font-size: 12px; font-weight: 700; line-height: 20px; }
+
+.element-mode-btn:disabled, .trail-option.disabled .trail-option-btn, .settings-section.section-locked { opacity: .65; }
+.element-mode-btn.premium-locked:hover { opacity: .65; }
+:is(#undoBtn, .small-btn, .prefetch-bar-btn, .ch-icon, .ch-add, .palette-icon-btn, .tp3d-library-pager button):disabled { opacity: .6; }
+.tool.unavailable .tool-head > :not(.tool-note) { opacity: .65; }
+
+/* Small headings in normal letters */
+:is(.icon-picker-group, .bp-view-label, .palette-group-head, .palette-mine-head, .size-cell > span:first-child, .tool-body *, .tool-panel *, #palettePanel *) { text-transform: none; letter-spacing: 0; }
+.ramp { background: repeating-linear-gradient(135deg, #26282b 0 6px, #313438 6px 12px); }
+#tp3dGenStats { opacity: .8; }
+
+/* ==== Polish: same structure, one rhythm. Desktop widths only where sizes
+   change. */
+.resolution-slider { appearance: none; height: 24px; min-height: 24px; margin: 0; background: none; cursor: pointer; }
+.resolution-slider::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: #4b5056; }
+.resolution-slider::-webkit-slider-thumb { appearance: none; width: 16px; height: 16px; margin-top: -6px; border-radius: 50%; background: var(--text-primary); }
+.resolution-slider::-moz-range-track { height: 4px; border-radius: 2px; background: #4b5056; }
+.resolution-slider::-moz-range-thumb { width: 16px; height: 16px; border: 0; background: var(--text-primary); }
+
+/* No export folder yet: the button that asks for one, in Generate's place */
+#sidebar .btn-send.export-folder-pick, .send-panel .btn-send.export-folder-pick { background: #b04a47; color: #fff; }
+:is(#sidebar, .send-panel) .btn-send.export-folder-pick:hover:not(:disabled) { background: #c05854; }
+
+/* Generate, with the line that says why it is disabled and the export folder,
+   stays in view at the bottom of the sidebar. */
+.tp3d-send-bar { display: flex; flex-direction: column; gap: var(--space-3); margin-top: auto; }
+.tp3d-send-bar .btn-send { margin-top: 0; }
+#sidebar .tp3d-3mf-install-btn { margin-top: auto; }
+#sidebar .tp3d-3mf-install-btn + .tp3d-send-bar { margin-top: 0; }
+.tp3d-send-bar > .export-folder-row { margin-top: -6px; }
+/* The copy button (map_file.js), at the right end of Generate's row, or of the
+   button that asks for an export folder. */
+#tp3dCopyLink { display: grid; place-items: center; width: 46px; height: 46px; padding: 0; border: 0; border-radius: 10px;
+  background: var(--surface-raised); color: var(--text-primary); cursor: pointer; }
+#tp3dCopyLink:is(:hover, :focus-visible) { background: var(--surface-hover); color: #fff; }
+#tp3dCopyLink.copied { color: var(--send-action); }
+.tp3d-send-bar > .btn-send:has(+ #tp3dCopyLink), .tp3d-send-bar:has(> #tp3dCopyLink) > #exportFolderSlot > .btn-send { margin-right: 54px; }
+.tp3d-send-bar > #tp3dCopyLink { align-self: flex-end; margin-top: calc(-46px - var(--space-3)); }
+#sidebar > .tp3d-send-bar {
+  position: sticky; bottom: calc(-1 * var(--sidebar-pad, var(--space-4))); z-index: 2; background: var(--surface-panel);
+  padding-bottom: var(--sidebar-pad, var(--space-4)); margin-bottom: calc(-1 * var(--sidebar-pad, var(--space-4))); }
+/* Settings scrolling under it fade out: a sign that there is more. */
+#sidebar > .tp3d-send-bar::before { content: ''; position: absolute; inset: auto 0 100%; height: 14px;
+  background: linear-gradient(to top, var(--surface-panel), transparent); pointer-events: none; }
+/* A field reached with the Tab key stops above the bar, not behind it. */
+#sidebar:has(> .tp3d-send-bar) { scroll-padding-bottom: 110px; }
+
+/* Shapes: one control, not five boxes */
+#shapeToggle { gap: 2px; padding: 3px; border-radius: 10px; background: var(--surface-base); }
+#shapeToggle .shape-btn.icon-btn { height: 32px; border: 0; border-radius: 8px; background: transparent; color: var(--text-secondary); }
+#shapeToggle .shape-btn.icon-btn:hover { background: var(--surface-field); color: #fff; }
+#shapeToggle .shape-btn.icon-btn.active { background: var(--accent); color: #fff; }
+
+/* State and size: one card */
+#status { background: var(--surface-field); text-align: left; padding: 10px 12px; font-size: 13px; font-weight: 500; }
+#sidebar > #status:has(+ #totalSizeInfo:not(:empty)) { border-radius: 10px 10px 0 0; padding-bottom: 4px; }
+#sidebar > #totalSizeInfo { margin-top: calc(-1 * var(--space-3)); padding: 0 12px 10px; border-radius: 0 0 10px 10px; background: var(--surface-field); text-align: left; font-size: 12px; line-height: 1.6; }
+
+@media (min-width: 761px) {
+  #sidebar { --sidebar-pad: 12px; width: 300px; box-sizing: border-box; padding: 12px 8px 12px 16px; background: var(--surface-panel); }
+  #sidebar > .sidebar-divider { margin: 2px 0; }
+
+  /* Heading: the page name fits */
+  .tp3d-generator-row { gap: 6px; }
+  .tp3d-generator-switch { min-height: 40px; height: 40px; padding: 0 30px 0 10px; gap: 8px; font-size: 14px; border-color: transparent; border-radius: 10px; }
+  .tp3d-generator-switch svg { width: 20px; height: 20px; }
+  .tp3d-generator-switch::after { right: 10px; }
+  #sidebar .tp3d-mode-switch { width: 100%; margin: 0; padding: 3px; gap: 2px; border: 0; border-radius: 10px; background: var(--surface-base); }
+  #sidebar .tp3d-mode-switch button { height: 32px; padding: 0 8px; border-radius: 8px; font-weight: 500; }
+
+  /* Rows and buttons share heights and edges */
+  #sidebar > .field-row, #sidebar > div:has(> .tp3d-res-col) { min-height: 36px; }
+  #sidebar .field-row input[type=number] { height: 36px; box-sizing: border-box; padding: 0 10px; background: #101112; border-color: #3c4044; }
+  #sidebar .field-row input[type=number]:hover { border-color: var(--line-strong); }
+  #sidebar > .btn-import { height: 38px; padding: 0 12px; font-size: 13.5px; }
+  #sidebar > .btn-clear { height: 34px; padding: 0 12px; font-size: 13px; }
+  #shapeImportRow { gap: 6px; }
+  #shapeImportRow .shape-btn { height: 36px; font-size: 13px; }
+  .section-label { color: var(--text-primary); font-size: 13.5px; }
+  :is(.tp3d-send-bar, #exportFolderSlot) > .btn-send { height: 46px; padding: 0; font-size: 15px; }
+  .tp3d-send-bar > .send-hint { margin: 0; }
+
+  /* Element bar: always one row (tighter steps for narrower windows below) */
+  #elementStatus { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; gap: 6px; padding: 10px 12px; border-bottom-color: transparent; background: var(--surface-panel); }
+  .settings-gear-btn, .prefetch-bar-btn { height: 36px; padding: 0 14px; font-size: 13px; }
+  .element-source-switch-compact { height: 36px; box-sizing: border-box; padding: 3px; gap: 2px; border: 0; border-radius: 10px; background: var(--surface-base); }
+  .source-switch-btn { height: 30px; padding: 0 12px; border-radius: 8px; font-weight: 500; }
+  .element-chip { height: 36px; box-sizing: border-box; padding: 0 12px 0 5px; gap: 8px; border-radius: 10px; }
+  .element-chip .element-label { font-size: 13px; }
+  .element-chip.enabled { background: var(--surface-field); }
+  .element-chip.enabled:hover { background: var(--surface-raised); }
+
+  /* Map: tools and buttons */
+  #map div#drawActions { top: 12px; left: 12px; grid-template-columns: repeat(2, 40px); gap: 2px; padding: 4px; border-radius: 14px; }
+  #map #drawModeToggle { gap: 2px; padding: 4px 0; margin: 2px 0; }
+  #map #drawActions button:is(.icon-btn, #coordSearchToggle) { width: 40px; height: 40px; border-radius: 10px; }
+  #map #drawActions button svg { width: 19px; height: 19px; }
+  #map .map-top-actions { top: 12px; gap: 6px; }
+  #map .map-top-actions button { height: 36px; padding: 0 14px; font-size: 13px; }
+  #legend { right: 12px; bottom: 28px; padding: 10px 12px; gap: 6px; font-size: 12px; }
+  .history-toggle-btn { padding: 14px 8px; font-size: 13px; font-weight: 500; border-radius: 12px 0 0 12px; box-shadow: var(--shadow); }
+}
+/* Element colors on what is switched on */
+.element-chip.enabled .element-icon { background: var(--tile, var(--accent)); color: #141516; }
+.element-chip.enabled:hover .element-icon { background: var(--tile, var(--accent)); color: #141516; filter: brightness(1.08); }
+.element-chip[data-element-toggle="water"] { --tile: #6aaede; }
+.element-chip[data-element-toggle="forest"] { --tile: #7fb579; }
+.element-chip:is([data-element-toggle="scree"], [data-element-toggle="mountain"]) { --tile: #c4b8a8; }
+.element-chip[data-element-toggle="city"] { --tile: #c3a0c3; }
+.element-chip[data-element-toggle="greenspace"] { --tile: #a5cc7b; }
+.element-chip[data-element-toggle="farmland"] { --tile: #dcc977; }
+.element-chip[data-element-toggle="glacier"] { --tile: #dfeaf0; }
+.element-chip[data-element-toggle="buildings"] { --tile: #e6caaa; }
+.element-chip[data-element-toggle="roads"] { --tile: #a9aeb3; }
+.element-chip[data-element-toggle="extras"] { --tile: #dd9a7e; }
+
+/* ---- Post-processing: the warnings in the header of Model info, which starts closed */
+#infoToggle .info-count.has-warn { display: flex; align-items: center; white-space: pre; }
+#infoToggle .info-warn { flex: none; width: 16px; height: 16px; margin-right: 5px; border-radius: 50%; background: #f2bf1a; color: #1a1a1a; font-size: 10.5px; font-weight: 700; line-height: 16px; text-align: center; }
+
+/* ---- Post-processing: the 3D view's own controls on one line, one height */
+@media (min-width: 761px) {
+  #viewTools { top: 12px; left: 12px; gap: 2px; padding: 4px; }
+  #viewTools button { height: 28px; padding: 0 9px; background: transparent; color: var(--text-secondary); font-size: 13px; font-weight: 500; }
+  #viewTools button:hover { background: var(--surface-raised); color: #fff; }
+  #viewTools button[aria-pressed="true"] { background: var(--accent); color: #fff; }
+  .view-top-actions { top: 12px; gap: 6px; }
+  .view-top-actions button { height: 36px; padding: 0 14px; font-size: 13px; }
+  .maps-box { top: 12px; right: 54px; }
+  .maps-bar { gap: 6px; }
+  .save-btn, .maps-toggle { height: 36px; padding: 0 14px; font-size: 13px; }
+  .maps-toggle { background: var(--float); }
+  #infoPanel { top: 56px; right: 12px; }
+  #exportDock { right: 12px; bottom: 12px; padding: 12px; gap: 8px; min-width: 210px; border-radius: 14px; }
+  #exportDock .export-name { gap: 6px; font-size: 12.5px; }
+  #exportDock .export-name input { height: 36px; padding: 0 10px; background: #101112; border-color: #3c4044; font-size: 13px; }
+  #exportDock :is(#exportBtn, #exportAsBtn) { height: 40px; padding-block: 0; }
+  #dimsLabel { left: 12px; bottom: 12px; }
+  .tool-panel { top: 56px; left: 12px; border-radius: 14px; }
+  .apply-btn { height: 40px; padding-block: 0; }
+  .tool-panel :is(input[type=number], input[type=text], select) { min-height: 32px; box-sizing: border-box; background: #101112; border-color: #3c4044; }
+  #undoBtn { height: 38px; padding: 0 12px; font-size: 13px; }
+}
+/* Not enough room between the view buttons and Save: Tutorials and Upgrade
+   move to the free middle of the bottom edge instead of under the buttons. */
+@media (min-width: 761px) and (max-width: 1559px) {
+  .view-top-actions { top: auto; bottom: 12px; }
+}
+@media (min-width: 761px) {
+  #toolPanel .field-row :is(input[type=number], input[type=text], select) { min-height: 32px; box-sizing: border-box; background: #101112; border-color: #3c4044; }
+  .help-wrap { top: 12px; right: 12px; }
+  .help-icon { width: 36px; height: 36px; box-sizing: border-box; border-radius: 10px; border-color: transparent; background: var(--float); box-shadow: var(--shadow); }
+}
+@media (min-width: 761px) and (max-width: 1120px) {
+  #viewTools { gap: 0; }
+  #viewTools button { padding: 0 6px; font-size: 12px; }
+}
+
+/* ---- Element bar on one row: names beside the icons where they fit, then
+   below them, then icons only (their tooltips name them). Still too narrow:
+   it scrolls sideways. */
+#elementStatus > :is(.settings-gear-btn, .element-source-switch-compact) { flex-shrink: 0; }
+@media (min-width: 761px) and (max-width: 1859px) {
+  #elementStatus { gap: 2px; }
+  #elementStatus > .element-source-switch-compact { margin: 0 6px; }
+  .source-switch-btn { padding: 0 9px; }
+  .element-chip { padding: 0 8px 0 5px; gap: 6px; }
+  .element-chip .element-label { font-size: 12.5px; }
+}
+@media (min-width: 761px) and (max-width: 1679px) {
+  #elementStatus { padding-block: 6px; }
+  .element-chip { flex-direction: column; justify-content: center; height: 48px; padding: 0 6px; gap: 3px; }
+  .element-chip .element-label { font-size: 11px; line-height: 1.2; }
+}
+@media (min-width: 761px) and (max-width: 1299px) {
+  #elementStatus { padding-block: 8px; }
+  .element-chip { height: 36px; padding: 0 4px; }
+  .element-chip .element-label { display: none; }
+  .settings-gear-btn, .prefetch-bar-btn { padding: 0 10px; }
+}
+@media (min-width: 761px) and (max-width: 1099px) {
+  #elementStatus .prefetch-bar { position: sticky; right: 0; z-index: 1; border-radius: 10px; background: var(--surface-panel); box-shadow: -8px 0 8px var(--surface-panel), 12px 0 0 var(--surface-panel); }
+}
+
+/* A long page name ("Jigsaw Puzzle Generator") takes two lines instead of "…" */
+.tp3d-generator-switch span { white-space: normal; line-height: 1.15; text-align: left; }
+/* While fetching, the button gives way before the elements do */
+#elementStatus .prefetch-bar.busy { min-width: 120px; }
+
+/* ---- Multi Tile Generator: its script shows the tools as "flex", which
+   breaks their two columns; Draw / Extend is one switch */
+#map div#drawActions[style*="flex"] { display: grid !important; }
+#sidebar .control-row:has(> .mode-choice) { gap: 2px; padding: 3px; border-radius: 10px; background: var(--surface-base); }
+#sidebar .mode-choice { height: 32px; padding: 0 8px; border: 0; border-radius: 8px; background: transparent; color: var(--text-secondary); font-size: 13px; }
+#sidebar .mode-choice.active { background: var(--accent); color: #fff; }
+
+/* ---- Dialogs */
+.settings-modal-tabs #settings-tab-puzzle { color: var(--text-secondary); }
+.tp3d-gen-progress iframe { background: transparent; }
+.tp3d-modal-box .modal-header button { border-radius: 8px; }
+
+/* Fields under a slider's name look like the other fields */
+.slider-row .slider-top input[type=number] { width: 70px; min-height: 32px; box-sizing: border-box; border-radius: var(--radius-control); background: #101112; border-color: #3c4044; }

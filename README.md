@@ -12,6 +12,9 @@ A Blender addon that turns GPS trails and geographic data into 3D-printable mini
 
 ### Generator Pages
 Most of the work happens in browser-based Generator pages that open from the **Quick Access** buttons in Blender's top bar. You draw the map area on a 2D map, adjust the settings and click **Generate**.
+
+Use the language selector above the generator menu to switch between English, Simplified Chinese and Spanish. The picker remembers your selection across sessions. Browsers with built-in translation may offer additional languages.
+
 - **Map Generator** — a single map around one GPX/IGC trail, or around several trails <sup>_Premium_</sup>
 - **Multi Tile Generator** <sup>_Premium_</sup> — arrange several map tiles side by side; import a GeoJSON border to build multi-tile maps with custom outlines, such as a country
 - **Puzzle Configurator** — turn a map into an interlocking jigsaw puzzle with configurable rows and columns; hexagonal and concentric-ring pieces <sup>_Premium_</sup>
@@ -19,6 +22,7 @@ Most of the work happens in browser-based Generator pages that open from the **Q
 - **Medal Holder Generator** and **Backplate Generator** — accessories built to fit your maps
 - **Post-processing page** — a 3D view of your existing maps with every post-processing tool (see below)
 - Location search (city or lat/lon), several map backgrounds, a generation history, built-in tutorials and a Settings menu on every page
+- A copy button beside Generate on the Map Generator: a link that opens the same area, shape and settings in the web app
 
 ### Map Generation
 - Import trails from **GPX** and **IGC** files
@@ -57,6 +61,7 @@ All tools are on the **Post-processing page**. It has a 3D preview of your maps,
 - **Pin** — places a pin at GPS coordinates, with an optional socket cut into the terrain; pin on city name <sup>_Premium_</sup>
 - **Backplate** — a backplate with text, made for your map
 - **2D Heightmap** <sup>_Premium_</sup> — imports a 2D image as a heightmap
+- **Map files** — *Save map file* makes a small `.tp3d` file with everything needed to build the map again, including the post-processing. Open it with *Open map file* in the menu (☰), here or in the web app
 
 ### Export
 - Export to **STL**, **OBJ** and **3MF** (3MF uses the [3MF Addon by Clonephaze](https://github.com/Clonephaze/3MF-Blender-Add-on---Maintained))
@@ -107,8 +112,7 @@ TrailPrint3D downloads data from the following services. Please credit them when
 | --- | --- | --- |
 | [OpenStreetMap](https://www.openstreetmap.org/copyright) tiles | "OpenStreetMap" background | © OpenStreetMap contributors |
 | [OpenTopoMap](https://opentopomap.org) | "Topographic" background | Map data © OpenStreetMap contributors, SRTM · Style © OpenTopoMap, [CC BY-SA](https://creativecommons.org/licenses/by-sa/3.0/) |
-| [Esri World Imagery](https://www.arcgis.com/home/item.html?id=10df2279f9684e4a9f6a7f08febac2a9) | "Satellite" background | Tiles © Esri — Source: Esri, Maxar, Earthstar Geographics, and the GIS User Community |
-| [Esri World Topo Map](https://www.arcgis.com/home/item.html?id=30e5fe3149c34df1ba922e6f5bbf808f) | "Esri Topo" background | Tiles © Esri — Esri and the GIS User Community |
+| [Mapterhorn](https://mapterhorn.com/) | "Satellite" background | [© Mapterhorn](https://mapterhorn.com/attribution) · Contains modified Copernicus Sentinel data · © swisstopo · NASA Blue Marble |
 | [Nominatim](https://nominatim.org/) | Location search | © OpenStreetMap contributors, [usage policy](https://operations.osmfoundation.org/policies/nominatim/) |
 
 ### Libraries & Assets

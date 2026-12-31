@@ -840,11 +840,26 @@ def get_elevation_openTopography(coords, lenv=0, pointsDone=0, progress_cb=None)
 
     lats  = [c[0] for c in coords]
     lons  = [c[1] for c in coords]
+    # A map across the 180 degree meridian: the API only knows -180..180, so
+    # one request per side.
+    from .geo import unbroken_lon_cut  # deferred to avoid circular import at load time
+
+    if max(lons) - min(lons) > 180.0 and (cut := unbroken_lon_cut(lons)) is not None:
+        elevations = [0.0] * len(coords)
+        for side in (
+            [i for i, lon in enumerate(lons) if lon >= cut],
+            [i for i, lon in enumerate(lons) if lon < cut],
+        ):
+            values = get_elevation_openTopography([coords[i] for i in side], lenv, pointsDone, progress_cb)
+            for i, value in zip(side, values):
+                elevations[i] = value
+        return elevations
+
     pad   = 0.005          # small padding so border verts don't fall outside the grid
     south = min(lats) - pad
     north = max(lats) + pad
-    west  = min(lons) - pad
-    east  = max(lons) + pad
+    west  = max(-180.0, min(lons) - pad)
+    east  = min(180.0, max(lons) + pad)
 
     if progress_cb:
         progress_cb(5)
@@ -872,7 +887,7 @@ def get_elevation_openTopography(coords, lenv=0, pointsDone=0, progress_cb=None)
         if response.status_code == 401:
             _progress.WarningsOverlay.add_warning(
                 _rpt("OpenTopography: invalid or missing API key (401). "
-                "Get a free key at portal.opentopography.org", "error"))
+                "Get a free key at portal.opentopography.org, or choose Mapterhorn as the elevation source: it needs no key.", "error"))
             return [0.0] * len(coords)
         response.raise_for_status()
     except requests.exceptions.RequestException as e:

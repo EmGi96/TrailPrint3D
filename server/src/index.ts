@@ -1,4 +1,4 @@
-// TrailPrint3D Premium for Blender: Patreon login and the Premium download.
+// TrailPrint3D Premium for Blender: Patreon and Thangs login, and the Premium download.
 // A Worker of its own (premium.trailprint3d.com), independent of the web app.
 // The addon side is TrailPrint3D/patreon_login.py and updater.py.
 //
@@ -14,6 +14,7 @@
 //    login link can send a token nowhere but the visitor's own computer.
 // 4. With the token, /download hands out the newest Premium zip from the
 //    private R2 bucket (premium/latest.json names it; scripts/upload.mjs).
+// The Thangs login (/thangs/start, /thangs/check) is described in thangs.ts.
 //
 // Usage counts (D1, see migrations/): daily totals per event, nothing about
 // the person: no IP address, no Patreon ID, no token. `npm run stats` reads them.
@@ -24,14 +25,18 @@
 //   PATREON_TIER_IDS                          tier ids that include Premium, comma-separated
 //   PATREON_OWNER_ID                          optional: your own Patreon user id
 //   SESSION_SECRET                            a long random string that signs the tokens
+//   THANGS_API_KEY                            the key from Thangs ("Delegated auth" and "Plans")
+//   THANGS_OWNER_ID                           optional: your own Thangs user id
 //
 // LOCAL_DEV_UNLOCK_PREMIUM=1 is set only by `npm run dev` on the command line
 // (Patreon can't redirect to this computer): the login then succeeds at once.
 
+import { checkThangs, startThangs, type ThangsEnv } from './thangs.ts';
+
 interface R2Object { body: ReadableStream; size: number; text(): Promise<string> }
 interface D1Statement { run(): Promise<unknown> }
 
-export interface Env {
+export interface Env extends ThangsEnv {
   PATREON_CLIENT_ID?: string;
   PATREON_CLIENT_SECRET?: string;
   PATREON_CAMPAIGN_ID?: string;
@@ -40,6 +45,8 @@ export interface Env {
   SESSION_SECRET?: string;
   LOCAL_DEV_UNLOCK_PREMIUM?: string | number;
   FILES?: { get(key: string): Promise<R2Object | null> };
+  /** Workers rate limiter for /thangs/*, where each request makes one to Thangs. */
+  LOGIN_LIMITER?: { limit(options: { key: string }): Promise<{ success: boolean }> };
   STATS?: { prepare(sql: string): { bind(...values: unknown[]): D1Statement } };
 }
 
@@ -257,6 +264,40 @@ async function callback(request: Request, url: URL, env: Env, ctx: Ctx): Promise
   return backToBlender(target, { result: 'ok', token: await makeToken(env) }, clear);
 }
 
+/** /thangs/start and /thangs/check, asked by Blender itself (patreon_login.py), not by a browser. */
+async function thangs(request: Request, url: URL, env: Env, ctx: Ctx): Promise<Response> {
+  const answer = (body: unknown, status = 200) => Response.json(body, { status, headers: NO_STORE });
+  if (request.method !== 'POST') return answer({ result: 'error' }, 405);
+  if (request.headers.get('Origin')) return answer({ result: 'error' }, 403); // a website
+  if (!devUnlock(env) && !(env.THANGS_API_KEY && env.SESSION_SECRET && env.SESSION_SECRET.length >= 32)) {
+    return answer({ result: 'error' }, 503);
+  }
+  const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+  const key = b64url(await crypto.subtle.digest('SHA-256', enc.encode(ip)));
+  if (env.LOGIN_LIMITER && !(await env.LOGIN_LIMITER.limit({ key })).success) return answer({ result: 'waiting' }, 429);
+  const edition = EDITION_CODES[url.searchParams.get('edition')?.[0] ?? ''] ?? 'unknown';
+  try {
+    if (url.pathname === '/thangs/start') {
+      count(env, ctx, 'thangs_start', edition);
+      return answer(devUnlock(env) ? { url: `${url.origin}/privacy`, code: 'local-dev' } : await startThangs(env));
+    }
+    let code: unknown;
+    try {
+      code = (await request.json() as { code?: unknown }).code;
+    } catch { /* no JSON */ }
+    if (typeof code !== 'string' || !code || code.length > 1000) return answer({ result: 'error' }, 400);
+    const result = devUnlock(env) ? 'ok' : await checkThangs(code, env);
+    if (result === 'waiting') return answer({ result });
+    count(env, ctx, result === 'ok' ? 'thangs_ok' : 'thangs_not_member', edition);
+    if (result !== 'ok') return answer({ result });
+    return answer({ result, token: devUnlock(env) ? 'a1.9999999999.local-dev-unlock-premium' : await makeToken(env) });
+  } catch (err) {
+    console.error('thangs login failed', err instanceof Error ? err.message : 'unknown');
+    count(env, ctx, 'thangs_error', edition);
+    return answer({ result: 'error' }, 502);
+  }
+}
+
 async function download(request: Request, env: Env, ctx: Ctx): Promise<Response> {
   if (request.method !== 'GET') return new Response('Method not allowed', { status: 405 });
   if (!(await tokenValid(request, env))) return new Response('Forbidden', { status: 403, headers: NO_STORE });
@@ -289,7 +330,7 @@ const PRIVACY = `<!doctype html><html lang="en"><head><meta charset="utf-8"><tit
 <style>body{margin:0 auto;max-width:44rem;padding:2rem 1rem;background:#1b1d21;color:#e6e9ee;font:15px/1.6 'Segoe UI',system-ui,sans-serif}a{color:#6cb6ff}</style>
 </head><body>
 <h1>TrailPrint3D Premium for Blender: Privacy</h1>
-<p>This service lets Premium members on Patreon install and update the TrailPrint3D Blender addon from within Blender.
+<p>This service lets Premium members on Patreon and paying members on Thangs install and update the TrailPrint3D Blender addon from within Blender.
 Logging in is optional; the free addon works without it.</p>
 <ul>
 <li><em>Log in with Patreon</em> in Blender opens Patreon's own login page in your browser. You log in there, not with us;
@@ -298,19 +339,28 @@ we never see your Patreon password. Patreon asks you to allow us to read your id
 for your Patreon user ID and the status and tier of your memberships. We do not request your name or email address.
 From this we only determine whether you have an active Premium membership. Right afterwards, the access token, your
 user ID and the membership details are discarded. Nothing of it is stored in a database or log.</li>
+<li><em>Log in with Thangs</em>: our server asks Thangs for a one-time login address and code, and your browser opens Thangs'
+own page. You log in there, not with us; we never see your Thangs password. Once you have clicked <em>Allow</em>, our server
+gets your Thangs user ID and an access token from Thangs and asks for your memberships with us: the plan, its status and its
+dates. We do not request your name or email address. From this we only determine whether you have an active paid membership.
+Right afterwards, the access token, your user ID and the membership details are discarded. Nothing of it is stored in a
+database or log. To withdraw the permission, use your Thangs account or contact Thangs.</li>
+<li>To protect the Thangs login against abuse, Cloudflare counts requests for a minute under a hash of your IP address.</li>
 <li>If you are a Premium member, our server sends a login token back to Blender on your own computer (127.0.0.1). It
 contains only its expiry date (7 days) and a cryptographic signature, no identifier. The addon keeps it in a file in
 Blender's settings folder and uses it to download the latest Premium version from our server. <em>Log out</em> in the
 addon deletes the file.</li>
-<li>During the login, a cookie (<code>__Host-tp3d_blender_oauth</code>) holds a random value for up to 10 minutes to
+<li>During the Patreon login, a cookie (<code>__Host-tp3d_blender_oauth</code>) holds a random value for up to 10 minutes to
 protect the login against forgery.</li>
 <li>We count logins and downloads as daily totals (for example "12 logins on 21 December, 9 of them from the free addon",
-or "30 downloads of version 4.1.0"). The counts contain no IP address, no Patreon ID, no token and nothing else that
+or "30 downloads of version 4.1.0"). The counts contain no IP address, no Patreon or Thangs ID, no token and nothing else that
 relates to you.</li>
 <li>The service runs on Cloudflare (Cloudflare, Inc., 101 Townsend St, San Francisco, CA 94107, USA), which processes
 technical connection data such as your IP address to deliver it and protect it against attacks. We do not store this
 data ourselves. See <a href="https://www.cloudflare.com/privacypolicy/">Cloudflare's privacy policy</a>. Patreon processes
-your login under its own responsibility; see <a href="https://www.patreon.com/policy/privacy">Patreon's privacy policy</a>.</li>
+your login under its own responsibility; see <a href="https://www.patreon.com/policy/privacy">Patreon's privacy policy</a>.
+The same goes for Thangs (Thangs 3D, Inc., 228 East 45th Street, 9E, New York, NY 10017, USA); see
+<a href="https://thangs.com/resources/legal/privacy-policy">Thangs' privacy policy</a>.</li>
 </ul>
 <p>Legal basis is Art. 6(1)(b) GDPR (providing the Premium download you request as a member); the daily totals are based on
 our legitimate interest in knowing how the service is used (Art. 6(1)(f) GDPR). You can remove the access in your
@@ -324,6 +374,8 @@ export default {
     switch (url.pathname) {
       case '/login': return login(url, env, ctx);
       case '/callback': return callback(request, url, env, ctx);
+      case '/thangs/start':
+      case '/thangs/check': return thangs(request, url, env, ctx);
       case '/download': return download(request, env, ctx);
       case '/privacy':
         return new Response(PRIVACY, { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'public, max-age=3600' } });

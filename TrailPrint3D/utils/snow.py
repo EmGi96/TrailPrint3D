@@ -81,7 +81,8 @@ class SnowSurface:
         map, i the i-th shell). *covers*: every piece lying on or in the
         map (shells, roads, buildings, the trail...): map faces right
         under one of them -- recess floors, ground under a road -- can't
-        be seen and get no snow."""
+        be seen and get no snow, nor do shell faces under a road, building
+        or the trail."""
         self.name = map_obj.name
         self.origin = np.array(map_obj.matrix_world.translation, dtype=np.float64)
         objects = [map_obj, *shells]
@@ -140,7 +141,11 @@ class SnowSurface:
         # Terrain: the upward-facing surface, without the side walls.
         self.terrain = ~self.wall & (normals[:, 2] > 0.0)
         if covers:
-            self.terrain &= ~self._covered_by(covers, depsgraph)
+            # The upright sides of the recesses aren't ground either.
+            self.terrain &= normals[:, 2] >= WALL_NORMAL_Z
+            lids = [o for o in covers if o not in shells]
+            self.terrain &= ~self._covered_by(covers, depsgraph, self.owner == 0)
+            self.terrain &= ~self._covered_by(lids, depsgraph, self.owner != 0)
         # Smoothing when none is given: a few of the terrain's own
         # triangles wide (sqrt(2 * area) ~ the grid spacing).
         spacing = float(np.sqrt(2.0 * np.median(self.areas[self.terrain]))) if self.terrain.any() else 1.0
@@ -159,9 +164,10 @@ class SnowSurface:
 
     # -- grid blur (smoothing, hollows) -----------------------------------
 
-    def _covered_by(self, covers, depsgraph, reach=20.0):
-        """Map terrain faces with one of *covers* right above them (within
-        *reach* mm): hidden under a shell, road or building."""
+    def _covered_by(self, covers, depsgraph, faces_of, reach=20.0):
+        """Terrain faces (of those in *faces_of*) with one of *covers* right
+        above them (within *reach* mm): hidden under a shell, road or
+        building."""
         from mathutils import Vector  # type: ignore
         from mathutils.bvhtree import BVHTree  # type: ignore
 
@@ -185,7 +191,7 @@ class SnowSurface:
         xy = np.array([(v.x, v.y) for v in verts])
         lo, hi = xy.min(axis=0) - 1e-3, xy.max(axis=0) + 1e-3
         c = self.centroids
-        candidates = (self.terrain & (self.owner == 0)
+        candidates = (self.terrain & faces_of
                       & (c[:, 0] >= lo[0]) & (c[:, 0] <= hi[0]) & (c[:, 1] >= lo[1]) & (c[:, 1] <= hi[1]))
         up = Vector((0.0, 0.0, 1.0))
         for face in np.nonzero(candidates)[0].tolist():

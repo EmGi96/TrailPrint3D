@@ -14,6 +14,10 @@ import os
 import bpy  # type: ignore
 
 from .. import constants as const
+from . import own_modes as _own_modes
+from .element_defaults import ROAD_TYPES_ON, turn_off_missing
+from .min_area import keep_old_areas
+from .plate_settings import keep_old_border
 from .osm import extras as _extras
 
 
@@ -307,7 +311,7 @@ def apply_element_toggle(tp3d, key):
     custom property (shown greyed out while off, see
     build_composite_remembered_state); toggling ON with no sub-flag ticked
     ticks the category's default sub-flags (Ponds & Lakes for water, Major +
-    Minor Roads for roads).
+    Minor Roads for roads, none for extras).
 
     ESA WorldCover (tp3d.elementSource == "WORLDCOVER") has none of the OSM
     composites -- every _LANDCOVER_SINGLE_FLAGS category is a plain
@@ -411,10 +415,11 @@ _SETTINGS_ROW_FIELDS = {
     "iconText7Mdi": ("iconText7Mdi", str),
     "textPlacement": ("textPlacement", bool),
     "plateThickness": ("plateThickness", float),
-    "outerBorderSize": ("outerBorderSize", int),
+    "plateBorder": ("plateBorder", float),
     "plateInsertValue": ("plateInsertValue", float),
     "plateBevel": ("plateBevel", float),
     "shellWallThickness": ("shellWallThickness", float),
+    "shellExtraHeight": ("shellExtraHeight", float),
     "handleStyle": ("handleStyle", str),
     "ribbonSlots": ("ribbonSlots", bool),
     "ribbonCutoutWidth": ("ribbonCutoutWidth", float),
@@ -449,6 +454,8 @@ def build_settings_row_state(tp3d=None):
         key: getattr(tp3d, attr) for key, (attr, _) in _SETTINGS_ROW_FIELDS.items()
     }
     state["has3mf"] = temp.has3mf
+    # Only whether there is one: this state also goes into the history.
+    state["openTopographyKeySet"] = bool(_openTopography_key())
     state.update(build_online_access_state())
     return state
 
@@ -488,6 +495,24 @@ def _apply_export_folder(value):
     return True
 
 
+def _openTopography_key():
+    from ..addon_preferences import get_prefs  # deferred to avoid circular import at load time
+
+    try:
+        return get_prefs().openTopographyApiKey
+    except (KeyError, AttributeError):
+        return ""
+
+
+def _apply_openTopography_key(value):
+    """The key typed into a generator page's Settings goes to the Add-on
+    Preferences, never into the scene or the page's saved settings."""
+    from ..addon_preferences import get_prefs  # deferred to avoid circular import at load time
+
+    get_prefs().openTopographyApiKey = str(value or "").strip()
+    bpy.context.preferences.is_dirty = True  # saved with Blender's own on exit
+
+
 def _redraw_all_areas():
     """Property changes made from a modal timer don't redraw the sidebar on
     their own -- without this it keeps showing the old value (e.g. ESA
@@ -511,12 +536,15 @@ def apply_setting_update(tp3d, key, value):
     *key* is checked against the _SETTINGS_ROW_FIELDS whitelist -- silently
     ignored if unrecognized -- rather than setattr'ing whatever name the
     page sent, since the request body is client-controlled. The extra keys
-    are 'exportFolder' (see _apply_export_folder) and 'clearCache' (the
+    are 'exportFolder' (see _apply_export_folder), 'openTopographyApiKey'
+    (see _apply_openTopography_key) and 'clearCache' (the
     Other tab's Clear Cache button, *value* ignored).
     """
     if key == "exportFolder":
         if not _apply_export_folder(value):
             return
+    elif key == "openTopographyApiKey":
+        _apply_openTopography_key(value)
     elif key == "clearCache":
         from .elevation import (
             clear_api_cache,
@@ -616,6 +644,8 @@ _ADVANCED_SETTINGS_FIELDS = [
         "type": float,
         "group": "OSM",
     },
+    {"key": "elKeepEdge", "attr": "el_keepEdge", "type": bool, "group": "OSM"},
+    {"key": "elMinPartWidth", "attr": "el_minPartWidth", "type": float, "group": "OSM"},
     {
         "key": "elementShellThickness",
         "attr": "elementShellThickness",
@@ -713,8 +743,6 @@ _ADVANCED_SETTINGS_FIELDS = [
     {"key": "elSPathActive", "road_id": "path", "type": bool, "group": "Roads"},
     {"key": "elSRacewayActive", "road_id": "raceway", "type": bool, "group": "Roads"},
     {"key": "elSRailwayActive", "attr": "el_sRailwayActive", "type": bool, "group": "Roads"},
-    {"key": "elSRailwayWidth", "attr": "el_sRailwayWidth", "type": float, "group": "Roads"},
-    {"key": "elSRailwayHeight", "attr": "el_sRailwayHeight", "type": float, "group": "Roads"},
     {"key": "elSMultiplier", "attr": "el_sMultiplier", "type": float, "group": "Roads"},
     {
         "key": "elSEnforceMinWidth",
@@ -723,6 +751,7 @@ _ADVANCED_SETTINGS_FIELDS = [
         "group": "Roads",
     },
     {"key": "elSHeight", "attr": "el_sHeight", "type": float, "group": "Roads"},
+    {"key": "elSFlush", "attr": "el_sFlush", "type": bool, "group": "Roads"},
     {
         "key": "elSCutTolerance",
         "attr": "el_sCutTolerance",
@@ -735,27 +764,38 @@ _ADVANCED_SETTINGS_FIELDS = [
         "type": float,
         "group": "Roads",
     },
-    {
-        "key": "texIncludeRoads",
-        "attr": "tex_include_roads",
-        "type": bool,
-        "group": "Roads",
-    },
     {"key": "elXSkiActive", "attr": "el_xSkiActive", "type": bool, "group": "Extras"},
     {"key": "elXSkiDifficulty", "attr": "el_xSkiDifficulty", "type": bool, "group": "Extras"},
-    {"key": "elXSingleExtruder", "attr": "el_xSingleExtruder", "type": bool, "group": "Extras"},
+    {"key": "elXSkiUnion", "attr": "el_xSkiUnion", "type": bool, "group": "Extras"},
+    {"key": "elXSkiGaps", "attr": "el_xSkiGaps", "type": bool, "group": "Extras"},
     {"key": "elXSkiAreaActive", "attr": "el_xSkiAreaActive", "type": bool, "group": "Extras"},
+    {"key": "elXPlazaActive", "attr": "el_xPlazaActive", "type": bool, "group": "Extras"},
     {"key": "elXBeachActive", "attr": "el_xBeachActive", "type": bool, "group": "Extras"},
     {"key": "elXGolfActive", "attr": "el_xGolfActive", "type": bool, "group": "Extras"},
     {"key": "elXRunwayActive", "attr": "el_xRunwayActive", "type": bool, "group": "Extras"},
     {"key": "elXSportsActive", "attr": "el_xSportsActive", "type": bool, "group": "Extras"},
     {"key": "elXCityWallActive", "attr": "el_xCityWallActive", "type": bool, "group": "Extras"},
     {"key": "elXCustomActive", "attr": "el_xCustomActive", "type": bool, "group": "Extras"},
-    {"key": "elXLineWidth", "attr": "el_xLineWidth", "type": float, "group": "Extras"},
-    {"key": "elXLineHeight", "attr": "el_xLineHeight", "type": float, "group": "Extras"},
+    {"key": "elXWallMultiplier", "attr": "el_xWallMultiplier", "type": float, "group": "Extras"},
     {"key": "elXArea", "attr": "el_xArea", "type": float, "group": "Extras"},
+    {"key": "elTActive", "attr": "el_tActive", "type": bool, "group": "Forest"},
+    # In this order: editing the first clears the second.
+    {"key": "elMinArea", "attr": "el_minArea", "type": float, "group": "Elements"},
+    {"key": "elMinAreaOwn", "attr": "el_minAreaOwn", "type": bool, "group": "Elements"},
+    # The elements' own print modes and sizes: same names on both sides.
+    *(
+        {"key": attr, "attr": attr, "type": type(default), "group": "Elements"}
+        for attr, default in _own_modes.DEFAULTS.items()
+    ),
 ]
 _ADVANCED_SETTINGS_BY_KEY = {f["key"]: f for f in _ADVANCED_SETTINGS_FIELDS}
+# Only in settings from before those (own_modes.upgrade): still read, never saved.
+_OLD_ADVANCED_FIELDS = {
+    "texIncludeRoads": {"attr": "tex_include_roads", "type": bool},
+    "elXSingleExtruder": {"attr": "el_xSingleExtruder", "type": bool},
+    "elXLineWidth": {"attr": "el_xLineWidth", "type": float},
+    "elXLineHeight": {"attr": "el_xLineHeight", "type": float},
+}
 _ATTR_TO_ADVANCED_KEY = {
     f["attr"]: f["key"] for f in _ADVANCED_SETTINGS_FIELDS if "attr" in f
 }
@@ -864,7 +904,13 @@ def apply_advanced_setting_update(tp3d, key, value):
     if key == CUSTOM_OSM_STATE_KEY:
         apply_custom_osm_update(tp3d, value)
         return
-    field = _ADVANCED_SETTINGS_BY_KEY.get(key)
+    if key == OLD_AREAS_KEY:
+        keep_old_areas(tp3d, always=True)
+        return
+    if key == OLD_PRINT_MODES_KEY:
+        _own_modes.upgrade(tp3d)
+        return
+    field = _ADVANCED_SETTINGS_BY_KEY.get(key) or _OLD_ADVANCED_FIELDS.get(key)
     if not field:
         return
     _write_advanced_field(tp3d, field, value)
@@ -877,6 +923,10 @@ def apply_advanced_setting_update(tp3d, key, value):
 # /update_advanced_setting with key "_customOsm" (apply_custom_osm_update).
 # ---------------------------------------------------------------------------
 CUSTOM_OSM_STATE_KEY = "_customOsm"
+# Sent last by history_panel.js for an entry from before the shared Smallest area.
+OLD_AREAS_KEY = "_oldAreas"
+# The same for one from before the elements' own print modes.
+OLD_PRINT_MODES_KEY = "_oldPrintModes"
 _CUSTOM_OSM_DEFAULTS = {
     "enabled": True,
     "name": "",
@@ -884,6 +934,7 @@ _CUSTOM_OSM_DEFAULTS = {
     "tags": "",
     "width": 0.6,
     "area": 1.0,
+    **_own_modes.CUSTOM_DEFAULTS,
 }
 _CUSTOM_OSM_CASTS = {
     "enabled": bool,
@@ -892,6 +943,10 @@ _CUSTOM_OSM_CASTS = {
     "tags": lambda v: str(v)[:2000],
     "width": float,
     "area": float,
+    "mode": lambda v: v if v in _own_modes.CUSTOM_MODES else _own_modes.SHARED,
+    "gap": float,
+    "thick": float,
+    "height": float,
 }
 
 
@@ -912,6 +967,10 @@ def _read_custom_slot(tp3d, index):
         "tags": item.tags,
         "width": float(item.width),
         "area": float(item.area),
+        "mode": item.mode,
+        "gap": float(item.gap),
+        "thick": float(item.thick),
+        "height": float(item.height),
         "color": color_styles.srgb_to_hex(
             color_styles.color_to_srgb(getattr(tp3d, _custom_color_attr(index)))
         ),
@@ -1071,18 +1130,34 @@ def apply_generator_settings_snapshot(tp3d, data):
         field = _SETTINGS_ROW_FIELDS.get(key)
         if field:
             assign(field[0], value, field[1])
+    if "outerBorderSize" in data.get("settings", {}):
+        assign("outerBorderSize", data["settings"]["outerBorderSize"], int)
+        keep_old_border(tp3d)
     for key, value in data.get("advanced", {}).items():
-        field = _ADVANCED_SETTINGS_BY_KEY.get(key)
+        field = _ADVANCED_SETTINGS_BY_KEY.get(key) or _OLD_ADVANCED_FIELDS.get(key)
         if field:
             _write_advanced_field(tp3d, field, value)
     for attr, value in data.get("elements", {}).items():
         if attr in _GENERATOR_ELEMENT_ATTRS:
             assign(attr, value)
+    if data.get("elements"):
+        saved = [f for f in _ADVANCED_SETTINGS_FIELDS if f["key"] in data.get("advanced", {})]
+        turn_off_missing(
+            tp3d,
+            {*data["elements"], *(f["attr"] for f in saved if "attr" in f)},
+            {f["road_id"] for f in saved if "road_id" in f},
+        )
     for key, values in data.get("remembered", {}).items():
         if key in _COMPOSITE_MASTER_FLAGS:
             tp3d[f"_toggle_remember_{key}"] = [bool(v) for v in values]
     if isinstance(data.get("customOsm"), dict):
         apply_custom_osm_update(tp3d, data["customOsm"])
+    if data.get("advanced") and "elMinArea" not in data["advanced"]:
+        keep_old_areas(tp3d)
+    if data.get("advanced") and "ownRoadsMode" not in data["advanced"]:
+        _own_modes.upgrade(tp3d)
+    if data.get("advanced") and "elMinPartWidth" not in data["advanced"]:
+        tp3d.el_minPartWidth = 0.0  # as maps were made before it
     if data.get("colorStyle"):
         assign("color_style", data["colorStyle"])
     if data.get("colors"):
@@ -1097,15 +1172,10 @@ def apply_generator_settings_snapshot(tp3d, data):
 
 
 # _SETTINGS_ROW_FIELDS keys the Settings popup's "Reset All Settings" button
-# (reset_generator_settings) leaves alone: the page's own fields -- Size,
-# Resolution and Shape Rotation live on the page itself, which keeps and sends
-# its own values -- and the Shape Extras "Text Settings" popup, whose titles
-# and texts are the user's content rather than settings.
+# (reset_generator_settings) leaves alone: the Shape Extras "Text Settings"
+# popup, whose titles and texts are the user's content rather than settings.
 _RESET_SKIPPED_SETTINGS = frozenset(
     {
-        "objSize",
-        "resolution",
-        "shapeRotation",
         "textFont",
         "textSize",
         "textSizeTitle",
@@ -1117,10 +1187,11 @@ _RESET_SKIPPED_SETTINGS = frozenset(
         *(f"iconText{i}Mdi" for i in range(1, 8)),
         "textPlacement",
         "plateThickness",
-        "outerBorderSize",
+        "plateBorder",
         "plateInsertValue",
         "plateBevel",
         "shellWallThickness",
+        "shellExtraHeight",
         "handleStyle",
         "ribbonSlots",
         "ribbonCutoutWidth",
@@ -1168,7 +1239,7 @@ def reset_generator_settings(tp3d):
         _reset_property(tp3d, attr)
     for field in _ADVANCED_SETTINGS_FIELDS:
         if "road_id" in field:
-            _write_advanced_field(tp3d, field, False)  # new tiers start unticked (props.ensure_road_types)
+            _write_advanced_field(tp3d, field, field["road_id"] in ROAD_TYPES_ON)
         else:
             _reset_property(tp3d, field["attr"])
     for attr in _GENERATOR_ELEMENT_ATTRS:
@@ -1197,6 +1268,20 @@ def _generator_settings_path(generator):
     return os.path.join(const.generator_settings_dir, f"{generator}.json")
 
 
+# Written into every settings file since these two defaults changed (water no
+# longer flattened, ski slopes colored by difficulty). A file from before holds
+# every setting, so it would keep the old defaults forever: they are left out of
+# it once. What is picked after that stays.
+_SETTINGS_FILE_DEFAULTS = 1
+_CHANGED_DEFAULTS = ("colWFlattenTop", "elXSkiDifficulty")
+
+
+def _drop_old_defaults(data):
+    if data.get("defaults") != _SETTINGS_FILE_DEFAULTS and isinstance(data.get("advanced"), dict):
+        for key in _CHANGED_DEFAULTS:
+            data["advanced"].pop(key, None)
+
+
 def save_generator_settings(tp3d):
     """Write the scene's generator settings to the open generator's file, for
     restore_generator_settings in the next session. Written to a temp file
@@ -1208,7 +1293,11 @@ def save_generator_settings(tp3d):
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(tmp_path, "w", encoding="utf-8") as f:
-            json.dump(build_generator_settings_snapshot(tp3d), f, indent=1)
+            json.dump(
+                {**build_generator_settings_snapshot(tp3d), "defaults": _SETTINGS_FILE_DEFAULTS},
+                f,
+                indent=1,
+            )
         os.replace(tmp_path, path)
     except OSError as e:
         print(f"[TP3D] Failed to write {path}: {e}")
@@ -1343,6 +1432,7 @@ def restore_generator_settings(tp3d, generator):
         print(f"[TP3D] Could not read {path}: {e}")
         return
     if isinstance(data, dict):
+        _drop_old_defaults(data)
         with _suppress_slicer_profile_save():
             apply_generator_settings_snapshot(tp3d, data)
         _redraw_all_areas()

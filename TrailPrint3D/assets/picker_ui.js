@@ -21,16 +21,36 @@ function tp3dAlert(message, title) {
     modal.classList.add('open');
 }
 
+// An example picture for a button (assets/pictures/<folder>/<name>.webp),
+// 256 x 200 unless *height* says otherwise.
+function tp3dPicture(name, height) {
+    var img = document.createElement('img');
+    img.src = tp3dPictureUrl(name);
+    img.alt = '';
+    img.width = 256;
+    img.height = height || 200;
+    return img;
+}
+
+function tp3dPictureUrl(name) { return 'http://127.0.0.1:' + PORT + '/picture/' + name; }
+
 // Parses an imported trail file's text into a GPX DOM Document, so every
 // page's GPX drawing code (trkseg / trkpt lookups) handles IGC flight logs
 // too. XML text is parsed as-is; anything else is read as IGC, whose B
 // records (BHHMMSS DDMMmmmN DDDMMmmmE ...) become one <trkseg>, matching
 // utils/io_gpx.read_igc. Text that is neither yields a document containing
 // <parsererror>, the same failure check callers already use for bad GPX.
+// Routes (planned tours, <rte>) become a <trkseg> too, as in read_gpx, and a
+// trail across the 180 degree meridian gets unbroken longitudes. Throws for a
+// file without a track or route.
 function tp3dParseTrailDoc(text) {
     text = String(text || '');
     if (text.replace(/^﻿/, '').trim().charAt(0) === '<') {
-        return new DOMParser().parseFromString(text, 'text/xml');
+        var doc = new DOMParser().parseFromString(text, 'text/xml');
+        if (doc.getElementsByTagName('parsererror').length) return doc;
+        tp3dRoutesToSegments(doc);
+        tp3dUnbreakTrail(doc);
+        return doc;
     }
     var trkpts = [];
     text.split(/\r?\n/).forEach(function(line) {
@@ -45,7 +65,115 @@ function tp3dParseTrailDoc(text) {
     var xml = trkpts.length
         ? '<gpx><trk><trkseg>' + trkpts.join('') + '</trkseg></trk></gpx>'
         : '<gpx><parsererror/></gpx>';
-    return new DOMParser().parseFromString(xml, 'text/xml');
+    var igc = new DOMParser().parseFromString(xml, 'text/xml');
+    tp3dUnbreakTrail(igc);
+    return igc;
+}
+
+function tp3dRoutesToSegments(doc) {
+    Array.from(doc.getElementsByTagName('rte')).forEach(function(rte) {
+        var seg = doc.createElementNS(rte.namespaceURI, 'trkseg');
+        Array.from(rte.getElementsByTagName('rtept')).forEach(function(p) {
+            var pt = doc.createElementNS(rte.namespaceURI, 'trkpt');
+            pt.setAttribute('lat', p.getAttribute('lat'));
+            pt.setAttribute('lon', p.getAttribute('lon'));
+            seg.appendChild(pt);
+        });
+        doc.documentElement.appendChild(seg);
+    });
+    var usable = function(p) {
+        return isFinite(parseFloat(p.getAttribute('lat'))) && isFinite(parseFloat(p.getAttribute('lon')));
+    };
+    if (!Array.from(doc.getElementsByTagName('trkseg')).some(function(seg) {
+        return Array.from(seg.getElementsByTagName('trkpt')).filter(usable).length > 1;
+    })) {
+        // Callers show it as "Error importing GPX: ...".
+        throw new Error('This file has no track or route in it. Export it again as a GPX track.');
+    }
+}
+
+// Longitudes on both sides of the 180 degree meridian (Fiji, Chukotka): the
+// value below which each belongs 360 degrees further east, so the shape is in
+// one piece instead of around the whole world. null when they are fine as they
+// are. Mirrors utils/geo.unbroken_lon_cut.
+function tp3dUnbrokenLonCut(lons) {
+    var sorted = lons.filter(isFinite).sort(function(a, b) { return a - b; });
+    if (!sorted.length || sorted[sorted.length - 1] - sorted[0] <= 180) return null;
+    var gap = 0, cut = null;
+    for (var i = 1; i < sorted.length; i++) {
+        if (sorted[i] - sorted[i - 1] >= gap) { gap = sorted[i] - sorted[i - 1]; cut = sorted[i]; }
+    }
+    return gap >= 160 ? cut : null;
+}
+
+function tp3dUnbreakTrail(doc) {
+    var points = Array.from(doc.getElementsByTagName('trkpt'));
+    var lonOf = function(p) { return parseFloat(p.getAttribute('lon')); };
+    var cut = tp3dUnbrokenLonCut(points.map(lonOf));
+    if (cut === null) return;
+    points.forEach(function(p) {
+        if (lonOf(p) < cut) p.setAttribute('lon', String(lonOf(p) + 360));
+    });
+}
+
+// The same for a parsed GeoJSON file: *json* itself when there is nothing to
+// join, else a copy with unbroken longitudes (io_geojson does its own).
+function tp3dUnbrokenGeojson(json) {
+    var lons = [];
+    function walk(v, on) {
+        if (!Array.isArray(v)) return v;
+        return typeof v[0] === 'number' ? on(v) : v.map(function(x) { return walk(x, on); });
+    }
+    function each(v, on) {
+        if (Array.isArray(v)) return v.map(function(x) { return each(x, on); });
+        if (!v || typeof v !== 'object') return v;
+        var out = {};
+        Object.keys(v).forEach(function(k) {
+            out[k] = k === 'properties' ? v[k] : k === 'coordinates' ? walk(v[k], on) : each(v[k], on);
+        });
+        return out;
+    }
+    each(json, function(p) { lons.push(p[0]); return p; });
+    var cut = tp3dUnbrokenLonCut(lons);
+    if (cut === null) return json;
+    return each(json, function(p) { return p[0] < cut ? [p[0] + 360].concat(p.slice(1)) : p; });
+}
+
+// Files picked together are read and stored one after the other, so the list,
+// the colors on the map and the model (1st, 3rd ... / 2nd, 4th ...) all keep
+// their order. The page's reader.onload sets tp3dTrailStored to a promise that
+// is done once the file is in the list.
+var tp3dTrailStored = null, tp3dTrailQueue = Promise.resolve();
+function tp3dReadTrail(reader, file) {
+    tp3dTrailQueue = tp3dTrailQueue.then(function() {
+        return new Promise(function(done) {
+            tp3dTrailStored = null;
+            reader.onloadend = function() { Promise.resolve(tp3dTrailStored).then(done, done); };
+            reader.readAsText(file);
+        });
+    });
+}
+
+// The name in the trail list for the file just stored at *path*: another file
+// of the same name makes it "name (2).gpx", the same file again keeps its name.
+function tp3dTrailName(name, path, names, paths) {
+    var dot = name.lastIndexOf('.');
+    if (dot < 1) dot = name.length;
+    for (var n = 1; ; n++) {
+        var candidate = n === 1 ? name : name.slice(0, dot) + ' (' + n + ')' + name.slice(dot);
+        if (!names.some(function(other, i) { return other === candidate && paths[i] !== path; })) return candidate;
+    }
+}
+
+// One imported file in the sidebar: its name (a click shows it on the map) and a
+// "-" to remove it. A trail also gets a button that hides its line on the map
+// (trail_lines.js names it).
+function tp3dFileRow(name, index, what) {
+    var text = tp3dEscapeHtml(name), idx = ' data-idx="' + (index || 0) + '"';
+    what = what || 'trail';
+    return '<div class="gpx-item">' + (what === 'trail' ? '<button type="button" class="gpx-show-btn"' + idx + '></button>' : '')
+        + '<span class="gpx-item-name"' + idx + ' title="' + text + '">' + text + '</span>'
+        + '<button type="button" class="gpx-remove-btn"' + idx + ' title="Remove this ' + what + '" aria-label="Remove ' + text + '">&minus;</button></div>';
 }
 
 // Two-choice dialog. Resolves true for the yes button, false for the no
@@ -253,7 +381,7 @@ function tp3dPieceIcons(names) {
 var TP3D_UPGRADE_IMAGE_BASE = 'https://trailprint3d.com/images/howto/';
 var TP3D_UPGRADE_ROWS = [
     ['GPX trails per map', '1', 'Multiple', 'PR_MultipleGPX.webp'],
-    ['Shell, text icons & medal handles', false, true, 'PR_Plate.webp'],
+    ['Shell & medal handles', false, true, 'PR_Plate.webp'],
     ['Jigsaw Puzzle Generator', tp3dPieceIcons(['square']), tp3dPieceIcons(['square', 'hex', 'radial']), 'PR_Jigzaw.webp'],
     ['Multi Tile Generator', false, true, 'PR_Multitile.webp'],
     ['Sliding Puzzle Generator', false, true, 'PR_Sliding.webp']
@@ -293,7 +421,13 @@ function tp3dShowUpgradePanel(mapsGenerated, owned) {
             + TP3D_UPGRADE_LINKS.map(function(link) {
                 return '<a class="btn-send upgrade-link" href="' + link.url + '" target="_blank" rel="noopener">' + link.label + '</a>';
             }).join('')
-            + '</div></div></div>';
+            + '</div></div>'
+            + '<div class="upgrade-login" hidden><div class="upgrade-login-row"><span class="upgrade-login-msg ok">★ Premium active</span>'
+            + '<button type="button" class="btn-import">Log out</button></div>'
+            + '<p class="upgrade-login-msg upgrade-login-note" role="status" hidden></p></div></div>';
+        modal.querySelector('.upgrade-login .btn-import').addEventListener('click', function() {
+            tp3dPremiumLogin(modal, this.dataset.action);
+        });
         modal.querySelector('.tp3d-modal-close-btn').addEventListener('click', function() { modal.classList.remove('open'); });
         modal.addEventListener('click', function(event) {
             if (event.target === modal) modal.classList.remove('open');
@@ -305,6 +439,7 @@ function tp3dShowUpgradePanel(mapsGenerated, owned) {
         ? 'Premium is active: every generator and tool in TrailPrint3D is unlocked. Thank you for supporting its development!'
         : 'Premium unlocks every generator and tool in TrailPrint3D, and supports its development.';
     modal.querySelector('.upgrade-get').hidden = !!owned;
+    tp3dPremiumLogin(modal);
     var thanks = modal.querySelector('.upgrade-thanks');
     thanks.hidden = !mapsGenerated;
     if (mapsGenerated) {
@@ -313,6 +448,44 @@ function tp3dShowUpgradePanel(mapsGenerated, owned) {
             + 'If you\'d like to support its development, getting Premium is the best way to do it.';
     }
     modal.classList.add('open');
+}
+// Log out in the window behind "✓ Premium", as in the web app -- and, once
+// logged out, the way back (premium_switch.py). Blender picks the version when
+// it starts, so both count from its next start on. *action*: 'logout' |
+// 'turn_on', or nothing to only show the current state.
+function tp3dPremiumLogin(modal, action) {
+    if (typeof PORT === 'undefined') return;
+    var box = modal.querySelector('.upgrade-login');
+    var active = box.querySelector('.upgrade-login-msg.ok');
+    var button = box.querySelector('.btn-import');
+    var note = box.querySelector('.upgrade-login-note');
+    function show(text, isError) {
+        note.textContent = text;
+        note.hidden = !text;
+        note.classList.toggle('error', !!isError);
+    }
+    button.disabled = true;
+    fetch('http://127.0.0.1:' + PORT + '/premium_state', action
+        ? { method: 'POST', body: JSON.stringify({ action: action }) }
+        : { cache: 'no-store' })
+        .then(function(r) { return r.json(); })
+        .then(function(state) {
+            box.hidden = !state.installed;
+            button.disabled = false;
+            active.hidden = !(state.running && !state.loggedOut);
+            button.hidden = !state.running && !state.loggedOut;
+            button.dataset.action = state.loggedOut ? 'turn_on' : 'logout';
+            button.textContent = state.loggedOut ? 'Turn Premium back on' : 'Log out';
+            if (state.error) show('That did not work. Please try again.', true);
+            else if (state.running && state.loggedOut) show('Logged out. Premium features stay available until Blender is restarted.');
+            else if (state.loggedOut) show('Premium is installed, but you are logged out.');
+            else if (!state.running) show('Premium is switched on when Blender is restarted.');
+            else show('');
+        })
+        .catch(function() {
+            button.disabled = false;
+            if (action) show('That did not work. Please try again.', true);
+        });
 }
 document.addEventListener('click', function(event) {
     if (!event.target.closest) return;
@@ -621,6 +794,14 @@ document.addEventListener('keydown', function(event) {
     }
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
     else init();
+
+    // macOS keeps the browser running in the Dock after its last window closes.
+    var pickerPage = document.querySelector('meta[name="tp3d-picker-page"]');
+    if (pickerPage && navigator.sendBeacon) {
+        window.addEventListener('pagehide', function(event) {
+            if (!event.persisted) navigator.sendBeacon('http://127.0.0.1:' + pickerPage.dataset.port + '/', pickerPage.content);
+        });
+    }
 })();
 
 // Generator switcher: the header's generator name ("Map Generator", ...)
@@ -1083,13 +1264,12 @@ var TP3D_GENERATOR_ICONS = (function() {
                     var here = panel.querySelector('.tp3d-generator-tile.current') || panel.querySelector('.tp3d-generator-tile');
                     if (here) here.focus();
                 });
-                // The button is the heading now: drop the "TrailPrint3D" brand
-                // line above it (and its line break).
+                // The row above the switch (site_menu.js) replaces the page's own
+                // "TrailPrint3D" line (and its line break).
                 var heading = label.parentElement;
                 if (heading) {
                     heading.querySelectorAll(':scope > .brand-link, :scope > br').forEach(function(el) { el.remove(); });
                 }
-                // The Discord invite sits to the right of the switch.
                 var row = document.createElement('div');
                 row.className = 'tp3d-generator-row';
                 var discord = document.createElement('a');
@@ -1100,8 +1280,9 @@ var TP3D_GENERATOR_ICONS = (function() {
                 discord.title = 'Join the TrailPrint3D Discord';
                 discord.setAttribute('aria-label', 'Join the TrailPrint3D Discord');
                 discord.innerHTML = TP3D_DISCORD_ICON;
-                row.append(button, discord);
+                row.append(button);
                 label.replaceWith(row);
+                row.before(tp3dSiteRow(discord));
                 if (heading) buildModeSwitch(heading, menu);
             })
             .catch(function() {});
@@ -1599,7 +1780,8 @@ function tp3dSetSendState(ready, reason) {
         hint.id = 'sendHint';
         hint.className = 'send-hint';
         hint.setAttribute('aria-live', 'polite');
-        btn.parentNode.insertBefore(hint, btn.nextSibling);
+        // The copy button (map_file.js) shares the button's row.
+        (document.getElementById('tp3dCopyLink') || btn).after(hint);
         btn.setAttribute('aria-describedby', 'sendHint');
     }
     var text = ready ? '' : (reason || '');
@@ -1615,6 +1797,10 @@ function tp3dSetSendState(ready, reason) {
 // typing in a field, while a dialog is open, or during a tutorial.
 var TP3D_SHORTCUTS = [
     { keys: ['D'], label: 'Draw an area', target: '#drawBtn' },
+    // Only listed: no key press has the code 'hold'.
+    { keys: ['Shift'], code: 'hold', label: 'Hold while drawing or resizing: round size in km or m', target: '#drawBtn' },
+    { keys: ['Ctrl'], code: 'hold', label: 'Hold while drawing or resizing: round print scale', target: '#drawBtn' },
+    { keys: ['Alt'], code: 'hold', label: 'Hold while drawing or resizing: keep it square', target: '#drawBtn' },
     { keys: ['Del'], code: 'Delete', label: 'Delete the area and imported files', target: '#deleteBtn', confirm: true },
     { keys: ['I'], label: 'Import a GPX trail', target: '#importGpx' },
     { keys: ['L'], label: 'Go to a location', target: '#coordSearchToggle' },

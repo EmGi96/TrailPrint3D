@@ -61,8 +61,16 @@ __COMMON_CSS__
         .tool-head svg { flex-shrink: 0; color: var(--text-secondary); }
         .tool.open .tool-head svg { color: var(--focus); }
         .tool-head .tool-title { flex: 1; }
-        /* A tool these maps can't take (Contour Lines / Trees / Snow on Single or Multi Extruder maps). */
-        .tool.unavailable .tool-head { opacity: 0.45; cursor: not-allowed; }
+        /* A tool these maps can't take: greyed out, but not the "!" with the reason (updateToolNotes). */
+        .tool.unavailable .tool-head { cursor: not-allowed; }
+        .tool.unavailable .tool-head > :not(.tool-note) { opacity: 0.45; }
+        .tool-note { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 16px; height: 16px;
+            box-sizing: border-box; border: 1.5px solid currentColor; border-radius: 50%; color: var(--warning);
+            font-size: 10px; font-weight: 700; line-height: 1; cursor: help; }
+        .tool-note-tip { position: fixed; z-index: 10000; max-width: 260px; padding: 6px 9px; border-radius: 6px; background: #111317;
+            border: 1px solid var(--border); color: var(--text-primary); font-size: 12px; line-height: 1.4; white-space: pre-line;
+            pointer-events: none; box-shadow: 0 4px 14px rgba(0,0,0,0.45); }
+        .tool-note-tip[hidden] { display: none; }
         .tool.unavailable .tool-head:hover { background: none; }
         .tool-badge { font-size: 10px; font-weight: 600; padding: 1px 7px; border-radius: 9px; background: var(--surface-raised);
             color: var(--text-secondary); white-space: nowrap; }
@@ -164,7 +172,6 @@ __COMMON_CSS__
         .ch-link:hover { text-decoration: underline; }
         /* Color palette row + its edit panel (above the tool cards). */
         .palette-row { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-secondary); margin-bottom: 6px; }
-        .palette-row select { flex: 1; min-width: 0; }
         .palette-edit-btn { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 26px; padding: 0;
             background: var(--surface-raised); color: var(--text-primary); border: 1px solid var(--border); border-radius: 4px; cursor: pointer; }
         .palette-edit-btn[aria-expanded="true"] { border-color: var(--accent); color: var(--accent); }
@@ -214,6 +221,43 @@ __COMMON_CSS__
         .seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; }
         .seg .element-mode-btn { font-size: 11px; padding: 5px 4px; }
         .seg-narrow { width: 150px; }
+        /* A choice of pictures: its name above it (Trees' Shape, Pin's Style). */
+        .pic-field { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--text-secondary); }
+        .pl-type.seg-pics { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        /* Always in reach, also where the settings are longer than the panel. */
+        .tool-panel .tool-body > .apply-btn { position: sticky; bottom: 10px; z-index: 1; box-shadow: 0 12px 0 #17181a; }
+        /* What the tool adds to the map, beside its introduction. */
+        .tool-top { display: flex; align-items: center; gap: 10px; }
+        .tool-top img { width: 112px; height: auto; flex: none; }
+        .tool-top > :nth-child(2) { flex: 1; min-width: 0; }
+        .tool-top img:only-child { width: 150px; margin: 0 auto; }
+        /* The tool list as a grid of pictures ("Show tools as"). */
+        .tool-view { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--text-secondary); scroll-margin-bottom: 110px; }
+        .tool-view .seg { flex: 1; }
+        .tool-tile { display: none; }
+        #tools.tool-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        .tool-tiles .tool.tool-sub { margin-left: 0; }
+        .tool-tiles .tool-head { position: relative; height: 100%; flex-direction: column; justify-content: flex-start; gap: 3px; padding: 5px 5px 7px; font-size: 12px; line-height: 1.25; text-align: center; }
+        .tool-tiles .tool-tile { display: block; width: 100%; height: auto; aspect-ratio: 256 / 200; object-fit: contain; pointer-events: none; }
+        .tool-tiles .tool-tile ~ svg { display: none; }
+        .tool-tiles .tool-head > svg { width: 100%; height: auto; aspect-ratio: 256 / 200; padding: 18%; }
+        .tool-tiles .tool-head .tool-title { flex: none; }
+        /* On the picture's corners, on a solid ground so they stay readable. */
+        .tool-tiles .tool-badge { position: absolute; top: 5px; right: 5px; }
+        .tool-tiles .tool-note { position: absolute; top: 6px; left: 6px; background: var(--surface-panel); }
+        .tool-tiles .tool-badge.done { background: #26382c; }
+        .tool-tiles .tool-badge.locked { background: #3b3425; }
+        .palette-open-btn { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 3px 8px 3px 4px; text-align: left;
+            background: var(--surface-raised); color: var(--text-primary); border: 1px solid var(--border); border-radius: 6px; cursor: pointer; font: inherit; }
+        .palette-open-btn canvas { width: 48px; height: auto; flex: none; }
+        .palette-open-btn span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .palette-open-btn svg { flex: none; transition: transform 0.15s; }
+        .palette-open-btn[aria-expanded="true"] svg { transform: rotate(180deg); }
+        .palette-gallery { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 8px; }
+        .palette-gallery[hidden] { display: none; }
+        .palette-gallery canvas { display: block; width: 100%; height: auto; pointer-events: none; }
+        .palette-gallery .element-mode-btn { min-width: 0; }
+        .palette-gallery .element-mode-btn span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .pos-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
         .pos-field { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; color: var(--text-secondary); }
         .pos-field span { font-weight: 600; width: 10px; flex-shrink: 0; }
@@ -359,6 +403,9 @@ __COMMON_CSS__
         .profile-hint { font-size: 11.5px; color: var(--text-secondary); line-height: 1.4; }
         .profile-hint.error { color: #ff8a80; }
         .export-dialog-actions { display: flex; gap: 8px; justify-content: flex-end; }
+        .map-file-clean { display: flex; align-items: flex-start; gap: 8px; margin: 12px 0 2px; font-size: 13px; cursor: pointer; }
+        .map-file-hint { margin: 0 0 12px 24px; color: var(--text-secondary); font-size: 12px; line-height: 1.45; }
+        :is(.map-file-clean, .map-file-hint)[hidden] { display: none; }
         .export-format-btn { min-width: 70px; padding: 7px 14px; background: var(--send-action); color: #fff; border: none;
             border-radius: 4px; cursor: pointer; font: inherit; font-size: 13px; font-weight: 600; }
         .export-format-btn:hover { background: var(--send-action-hover); filter: brightness(1.1); }
@@ -383,6 +430,15 @@ __COMMON_CSS__
         #compareSplit .compare-handle:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
         #compareSplit .compare-label { position: absolute; top: calc(50% + 26px); padding: 3px 10px; background: rgba(26,26,26,0.88);
             border: 1px solid var(--border); border-radius: 4px; font-size: 12px; color: var(--text-primary); white-space: nowrap; }
+        #compareChoice { position: absolute; top: 56px; left: 12px; z-index: 10; display: flex; align-items: center; gap: 6px;
+            padding: 4px 6px 4px 10px; background: rgba(26,26,26,0.88); border: 1px solid var(--border); border-radius: 8px;
+            font-size: 12px; color: var(--text-secondary); white-space: nowrap; }
+        #compareChoice[hidden] { display: none; }
+        #compareChoice button { padding: 4px 10px; background: transparent; color: var(--text-secondary); border: 1px solid transparent; border-radius: 6px;
+            cursor: pointer; font: inherit; }
+        #compareChoice button:hover:not(:disabled) { background: var(--surface-raised); color: var(--text-primary); }
+        #compareChoice button[aria-pressed="true"] { background: var(--accent); color: #fff; }
+        #compareChoice button:disabled { opacity: 0.45; cursor: default; }
         #compareSplit .compare-before { right: calc(100% - var(--split) + 10px); }
         #compareSplit .compare-after { left: calc(var(--split) + 10px); }
         /* Tutorials (+ Upgrade in the free version), top centre of the 3D
@@ -401,19 +457,24 @@ __COMMON_CSS__
            picker_server.refresh_update_state). The hint moves below it. */
         #updateBanner { position: absolute; top: 52px; left: 50%; transform: translateX(-50%); z-index: 10; display: flex;
             align-items: center; gap: 10px; background: rgba(26,26,26,0.94); border: 1px solid var(--accent); border-radius: 8px;
-            padding: 6px 8px 6px 14px; font-size: 12.5px; color: var(--text-primary); white-space: nowrap;
+            padding: 6px 8px 6px 14px; font-size: 12.5px; color: var(--text-primary); white-space: nowrap; width: max-content; max-width: calc(100% - 24px);
             box-shadow: 0 4px 18px rgba(0,0,0,0.45); }
         #updateBanner[hidden] { display: none; }
         #updateBanner .update-sub { color: var(--text-secondary); }
-        #updateAction { padding: 5px 12px; background: var(--send-action); color: #fff; border: none; border-radius: 4px;
+        #updateBanner .update-once { padding: 0; background: none; border: none; font: inherit; color: var(--text-secondary); text-decoration: underline; text-align: left; cursor: pointer; }
+        #updateBanner .update-once:hover { color: var(--text-primary); }
+        #updateBanner .update-line { display: block; white-space: normal; }
+        #updateAction, #updateRenew, #updateThangs { flex: none; padding: 5px 12px; background: var(--send-action); color: #fff; border: none; border-radius: 4px;
             cursor: pointer; font: inherit; font-size: 12px; font-weight: 600; }
-        #updateAction:hover:not(:disabled) { filter: brightness(1.1); }
+        #updateAction:hover:not(:disabled), #updateRenew:hover, #updateThangs:hover { filter: brightness(1.1); }
         #updateAction:disabled { opacity: 0.6; cursor: default; }
-        #updateAction[hidden] { display: none; }
-        #updateClose { width: 24px; height: 24px; padding: 0; background: none; border: 1px solid transparent; border-radius: 4px;
+        #updateAction[hidden], #updateRenew[hidden], #updateThangs[hidden] { display: none; }
+        #updateClose { flex: none; width: 24px; height: 24px; padding: 0; background: none; border: 1px solid transparent; border-radius: 4px;
             color: var(--text-secondary); cursor: pointer; font-size: 16px; line-height: 1; }
         #updateClose:hover { border-color: var(--accent); color: var(--text-primary); }
         body:has(#updateBanner:not([hidden])) #hint { top: 94px; }
+        body:has(#updateBanner:not([hidden]) .update-line) #hint { top: 112px; }
+        body:has(#updateBanner:not([hidden]) #updateRenew:not([hidden])) #hint { top: 128px; }
         #dimsLabel { position: absolute; bottom: 10px; left: 10px; z-index: 10; background: rgba(26,26,26,0.85);
             border: 1px solid var(--border); border-radius: 4px; padding: 6px 10px; font-size: 12px; color: var(--text-secondary);
             font-variant-numeric: tabular-nums; pointer-events: none; }
@@ -442,7 +503,8 @@ __COMMON_CSS__
         #infoToggle:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
         #infoToggle .info-title { flex: 1; }
         #infoToggle .info-count { font-weight: 600; font-variant-numeric: tabular-nums; color: var(--text-secondary); }
-        #infoToggle .info-count.has-warn { color: #f2bf1a; }
+        #infoToggle .info-count.has-warn { color: #f2bf1a; display: flex; align-items: center; white-space: pre; }
+        #infoToggle .info-warn { flex: none; width: 16px; height: 16px; margin-right: 5px; border-radius: 50%; background: #f2bf1a; color: #1a1a1a; font-size: 10.5px; font-weight: 700; line-height: 16px; text-align: center; }
         #infoToggle .maps-chevron { transition: transform 0.15s; }
         #infoToggle[aria-expanded="false"] .maps-chevron { transform: rotate(-90deg); }
         #infoList { list-style: none; margin: 0; padding: 2px 10px 8px; overflow-y: auto;
@@ -485,13 +547,19 @@ __COMMON_CSS__
              the palette editor in the floating panel over the 3D view, like
              a tool: edit colors, save, rename and delete palettes. -->
         <div class="palette-row">
-            <label for="paletteSelect">Colors</label>
-            <select id="paletteSelect" title="Recolor the map with a palette"></select>
+            <span id="paletteLabel">Colors</span>
+            <select id="paletteSelect" hidden></select>
+            <button type="button" class="palette-open-btn" id="paletteOpen" aria-expanded="false" aria-controls="paletteGallery"
+                    aria-labelledby="paletteLabel paletteNowName" title="Recolor the map with a palette">
+                <canvas id="paletteNow" width="256" height="200" aria-hidden="true"></canvas><span id="paletteNowName"></span>
+                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5"/></svg>
+            </button>
             <button type="button" class="palette-edit-btn" id="paletteEdit" aria-expanded="false" aria-controls="toolPanel"
                     title="Edit the colors, or save, rename and delete palettes">
                 <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M13.5 3.5l3 3L7 16H4v-3z"/><path d="M11.5 5.5l3 3"/></svg>
             </button>
         </div>
+        <div class="palette-gallery seg-pics" id="paletteGallery" role="group" aria-label="Color palettes" hidden></div>
         <div class="palette-panel" id="palettePanel" hidden>
             <div class="palette-groups" id="paletteSwatches"></div>
             <div class="palette-save">
@@ -551,10 +619,10 @@ __COMMON_CSS__
 
                     <!-- Only on uncolored maps: an already colored one can only be painted. -->
                     <div class="ch-heading" id="ch_modeHeading"><span>Print as</span></div>
-                    <div class="seg" id="ch_mode">
-                        <button type="button" class="element-mode-btn active" data-mode="paint" title="Recolors the faces above the threshold">Paint</button>
-                        <button type="button" class="element-mode-btn" data-mode="SEM" title="Builds the colored part as its own piece with a tolerance gap (Single Extruder)">Single Extr.</button>
-                        <button type="button" class="element-mode-btn" data-mode="MEM" title="Builds the colored part as a thin shell seated in a recess (Multi Extruder)">Multi Extr.</button>
+                    <div class="seg seg-pics" id="ch_mode">
+                        <button type="button" class="element-mode-btn active" data-mode="paint" title="Recolors the faces above the threshold"><img data-picture="mode/paint" alt="" width="256" height="200">Paint</button>
+                        <button type="button" class="element-mode-btn" data-mode="SEM" title="Builds the colored part as its own piece with a tolerance gap (Single Extruder)"><img data-picture="mode/single" alt="" width="256" height="200">Single Extr.</button>
+                        <button type="button" class="element-mode-btn" data-mode="MEM" title="Builds the colored part as a thin shell seated in a recess (Multi Extruder)"><img data-picture="mode/multi" alt="" width="256" height="200">Multi Extr.</button>
                     </div>
                     <div class="sub-fields" id="ch_sem_fields" hidden>
                         <div class="field-row"><label for="ch_tolerance">Tolerance (mm)</label><input type="number" id="ch_tolerance" min="0" max="2" step="0.05" value="0.2"></div>
@@ -596,24 +664,27 @@ __COMMON_CSS__
                     <span class="tool-title">Trees</span><span class="tool-badge" id="badge_trees"></span>
                 </button>
                 <div class="tool-body">
-                    <div class="field-row"><span>Shape</span>
-                        <div class="seg" id="tr_shape">
-                            <button type="button" class="element-mode-btn" data-shape="pine" title="Conifers: pointed cones">Pine</button>
-                            <button type="button" class="element-mode-btn" data-shape="round" title="Broadleaf trees: rounded crowns">Round</button>
-                            <button type="button" class="element-mode-btn active" data-shape="mixed" title="Half pine, half round">Mixed</button>
+                    <div class="pic-field"><span id="tr_shapeLabel">Shape</span>
+                        <div class="seg seg-pics" id="tr_shape" role="group" aria-labelledby="tr_shapeLabel">
+                            <button type="button" class="element-mode-btn" data-shape="pine" title="Conifers: firs with three tiers"><img data-picture="tree/pine" alt="" width="256" height="256">Pine</button>
+                            <button type="button" class="element-mode-btn" data-shape="round" title="Broadleaf trees: rounded crowns"><img data-picture="tree/round" alt="" width="256" height="256">Round</button>
+                            <button type="button" class="element-mode-btn active" data-shape="mixed" title="Half pine, half round"><img data-picture="tree/mixed" alt="" width="256" height="256">Mixed</button>
                         </div>
                     </div>
                     <div class="slider-row">
                         <div class="slider-top"><label for="tr_size">Crown width (m)</label>
-                            <input type="number" id="tr_size" min="2" max="5000" step="0.5" value="8" aria-label="Crown width in meters"></div>
+                            <input type="number" id="tr_size" min="2" max="5000" step="0.5" value="18" aria-label="Crown width in meters"></div>
                     </div>
                     <div class="slider-row">
                         <div class="slider-top"><label for="tr_spacing">Spacing (m)</label>
-                            <input type="number" id="tr_spacing" min="1" max="20000" step="1" value="12" aria-label="Spacing between trees in meters"></div>
+                            <input type="number" id="tr_spacing" min="1" max="20000" step="1" value="18" aria-label="Spacing between trees in meters"></div>
                     </div>
                     <div class="field-row" title="Another seed shuffles where each tree stands, its size and shape. Drag left/right to change it (Shift: slower), or click to type.">
                         <label for="tr_seed">Seed</label>
                         <input type="number" id="tr_seed" min="0" max="9999" step="1" value="0" aria-label="Random seed"></div>
+                    <label class="field-row" id="tr_realRow" hidden title="Plants the trees and tree rows mapped in OpenStreetMap where they stand, as wide as they are there. The forest is filled around them.">
+                        <span>Real trees (OpenStreetMap)</span>
+                        <input type="checkbox" id="tr_real" checked></label>
                     <!-- What the preview plants: scale, tree size, spacing, count
                          (updateTreeStats), then warnings, the per-map list only
                          when it says more than "will get trees", and the hint. -->
@@ -730,8 +801,8 @@ __COMMON_CSS__
 
             <!-- Holder: a click on the card adds it right away (no settings),
                  the stand from assets/holder.blend that fits the map's shape
-                 and size, beside the map. Greyed out with the reason as
-                 tooltip when no map can take one (updateHolderUI). -->
+                 and size, beside the map. Greyed out when no map can
+                 take one (updateToolNotes). -->
             <section class="tool" data-tool="holder">
                 <button class="tool-head" type="button">
                     <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M6 15 9 3h6l-2.5 12"/><path d="M2 17.5h16M4 15h12"/></svg>
@@ -788,10 +859,10 @@ __COMMON_CSS__
                     <span class="tool-title">Pin</span><span class="tool-badge" id="badge_pin"></span>
                 </button>
                 <div class="tool-body">
-                    <div class="field-row"><span>Style</span>
-                        <div class="seg seg-narrow" id="pn_style">
-                            <button type="button" class="element-mode-btn active" data-style="cone" title="The sidebar's cone pin">Pin</button>
-                            <button type="button" class="element-mode-btn" data-style="flag" title="A pole with a triangular flag on top — turn it with Rotation">Flag</button>
+                    <div class="pic-field"><span id="pn_styleLabel">Style</span>
+                        <div class="seg seg-pics" id="pn_style" role="group" aria-labelledby="pn_styleLabel">
+                            <button type="button" class="element-mode-btn active" data-style="cone" title="The sidebar's cone pin"><img data-picture="shape/pin" alt="" width="256" height="200">Pin</button>
+                            <button type="button" class="element-mode-btn" data-style="flag" title="A pole with a triangular flag on top — turn it with Rotation"><img data-picture="shape/flag" alt="" width="256" height="200">Flag</button>
                         </div>
                     </div>
                     <label class="field-row clickable-label" title="Also cut a matching socket into the map and its elements, so the printed pin can be pushed in afterwards"><span>Cut a socket for the pin</span><input type="checkbox" id="pn_cutout"></label>
@@ -838,6 +909,14 @@ __COMMON_CSS__
             </section>
         </div>
 
+        <div class="tool-view" id="toolView" role="group" aria-label="Show the tools as">
+            <span>Show tools as</span>
+            <div class="seg">
+                <button type="button" class="element-mode-btn" data-view="pictures">Pictures</button>
+                <button type="button" class="element-mode-btn" data-view="list">List</button>
+            </div>
+        </div>
+
         <div id="footer">
             <div id="status" role="status" aria-live="polite">Loading…</div>
             <div class="footer-row">
@@ -849,9 +928,14 @@ __COMMON_CSS__
 
     <div id="viewportColumn" role="main" tabindex="-1" aria-label="3D view">
         <div id="viewport"></div>
+        <div id="compareChoice" role="group" aria-label="Compare with" hidden>
+            <span>Compare with</span>
+            <button type="button" id="compareWithOriginal" aria-pressed="false" title="The map as it was before you used a tool">Original</button>
+            <button type="button" id="compareWithPainted" aria-pressed="false" title="The same map with every mapped area in its color: shows what Single Extruder Mode changed or left out">Painted</button>
+        </div>
         <div id="compareSplit" hidden>
             <div class="compare-line"></div>
-            <button type="button" class="compare-handle" id="compareHandle" aria-label="Move the original/now split (arrow keys)"
+            <button type="button" class="compare-handle" id="compareHandle" aria-label="Move the split (arrow keys)"
                     title="Drag to move the split">⇔</button>
             <span class="compare-label compare-before">Original</span>
             <span class="compare-label compare-after">Now</span>
@@ -901,7 +985,7 @@ __COMMON_CSS__
             <button type="button" id="viewFit" title="Fit everything in view">Fit</button>
             <button type="button" id="viewRotate" aria-pressed="false" title="Slowly turn the map around its center">Rotate</button>
             <button type="button" id="viewExplode" aria-pressed="false" title="Lift the parts apart to see each piece -- the lower a part starts, the lower it stays" hidden>Explode</button>
-            <button type="button" id="viewCompare" aria-pressed="false" title="Split view: the original map (as this page opened it, before post-processing) on the left, as it is now on the right" hidden>Compare</button>
+            <button type="button" id="viewCompare" aria-pressed="false" title="Split view: compare the map with its original (before post-processing) or, in Single Extruder Mode, with its painted colors" hidden>Compare</button>
             <button type="button" id="frameToggle" title="Show or hide the puzzle frame" hidden>Hide frame</button>
             <button type="button" id="backplateToggle" title="Show or hide the backplate. While it's hidden, Text, SVG and Bottom Mark on the underside go into the map instead of the backplate" hidden>Hide Backplate</button>
             <button type="button" id="dimToggle" title="Show or hide the map's width dimension and scale" hidden>Hide label</button>
@@ -909,14 +993,16 @@ __COMMON_CSS__
         <div id="hint"></div>
         <div id="updateBanner" role="status" hidden>
             <span id="updateText"></span>
+            <button type="button" id="updateRenew" title="Open the membership page to renew" hidden>Renew on Patreon</button>
             <button type="button" id="updateAction"></button>
+            <button type="button" id="updateThangs" title="Log in with your Thangs account in the browser to install Premium updates. For members of a paid plan" hidden>Log in with Thangs</button>
             <button type="button" id="updateClose" title="Hide this notice until the next version" aria-label="Dismiss">×</button>
         </div>
         <div class="help-wrap">
             <span class="help-icon" tabindex="0" aria-label="3D view help">?</span>
             <div class="help-tip" role="tooltip">
                 <div><b>Rotate:</b> drag with the left mouse button. <b>Pan:</b> right button. <b>Zoom:</b> mouse wheel.</div>
-                <div><b>Compare:</b> after applying a step, shows the original map (as this page opened it, e.g. right after generating) on the left and as it is now on the right. Drag the round handle to move the split.</div>
+                <div><b>Compare:</b> after applying a step, shows the original map (as this page opened it, e.g. right after generating) on the left and as it is now on the right. Maps with Single Extruder pieces can also be compared with their painted colors, right after generating. Drag the round handle to move the split.</div>
                 <div><b>Keyboard:</b> press <b>?</b> for the shortcuts.</div>
                 <div><b>Text, SVG, Heightmap, Pin:</b> click on the map to place, drag the preview to move it. For exact placement, type the X/Y position (mm from the map center, marked by the blue cross).</div>
                 <div><b>Dovetails:</b> click the balls on the tile edges to switch a side on or off.</div>
@@ -927,7 +1013,7 @@ __COMMON_CSS__
         <!-- Model info: what the end-of-generation popup said, empty
              elements, and settings that change the look (generation_notes). -->
         <div id="infoPanel" hidden>
-            <button type="button" id="infoToggle" aria-expanded="true" aria-controls="infoList"
+            <button type="button" id="infoToggle" aria-expanded="false" aria-controls="infoList"
                     title="How this map was generated -- things that may explain why it looks the way it does">
                 <span class="info-title">Model info</span>
                 <span class="info-count" id="infoCount"></span>
@@ -956,6 +1042,7 @@ __COMMON_CSS__
                 <span>Auto-export after generating</span>
                 <input type="checkbox" id="autoExportToggle" role="switch"></label>
             <button type="button" id="exportBtn" class="btn-send" title="Export the map and its parts into the export folder">Export</button>
+            <button type="button" id="mapFileBtn" class="small-btn" title="Save a small .tp3d file with everything needed to build this map again">Save map file…</button>
         </div>
         <div id="emptyNote">The map is no longer in the scene.</div>
     </div>
@@ -970,6 +1057,22 @@ __COMMON_CSS__
                 <button type="button" class="small-btn" data-export-close>Cancel</button>
                 <button type="button" class="export-format-btn" data-export-format="obj">OBJ</button>
                 <button type="button" class="export-format-btn" data-export-format="stl">STL</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Map file (map_file.py): the settings to build this map again. -->
+    <div id="mapFileDialog" class="tp3d-modal" role="dialog" aria-modal="true" aria-labelledby="mapFileDialogTitle">
+        <div class="tp3d-modal-box">
+            <div class="modal-header"><span id="mapFileDialogTitle">Save map file</span>
+                <button type="button" class="tp3d-modal-close-btn" data-mapfile-close aria-label="Close">×</button></div>
+            <p class="tp3d-gen-note">A small .tp3d file with everything needed to build this map again: the area, trail, settings, colors and the post-processing you applied. Open it with "Open map file" in the menu (☰), here or in the web app, or share it with others.</p>
+            <label class="map-file-clean" id="mapFileCleanRow"><input type="checkbox" id="mapFileClean" checked>
+                <span>Remove personal data from the trail</span></label>
+            <p class="map-file-hint" id="mapFileCleanHint">Keeps only the route and its elevations. Times, heart rate and device details are removed; the length, climb, duration and date stay for the text codes.</p>
+            <div class="export-dialog-actions">
+                <button type="button" class="small-btn" data-mapfile-close>Cancel</button>
+                <button type="button" class="export-format-btn" id="mapFileSave">Save</button>
             </div>
         </div>
     </div>
@@ -1007,10 +1110,10 @@ __COMMON_CSS__
         </div>
         <div class="pl-type-wrap stack">
             <div class="field-row"><span>Type</span></div>
-            <div class="seg pl-type">
+            <div class="seg seg-pics pl-type" role="group" aria-label="Type">
                 <button type="button" class="element-mode-btn active" data-op="paint" title="Paints the shape onto the surface in its own color">Paint</button>
-                <button type="button" class="element-mode-btn" data-op="singleColorMode_remesh" title="Single Extruder Mode: the shape becomes its own part, sitting in a recess with a small gap around it (the Elements tolerance from the settings) -- print it separately in another color and press it in">SEM</button>
-                <button type="button" class="element-mode-btn" data-op="multiExtruder" title="Multi Extruder Mode: the shape becomes its own part, sitting in a recess that fits it exactly (no gap) -- print it together with the model on a multi-color printer">MEM</button>
+                <button type="button" class="element-mode-btn" data-op="singleColorMode_remesh" title="Single Extruder Mode: the shape becomes its own part, sitting in a recess with a small gap around it (the Elements tolerance from the settings) -- print it separately in another color and press it in">Single Extr.</button>
+                <button type="button" class="element-mode-btn" data-op="multiExtruder" title="Multi Extruder Mode: the shape becomes its own part, sitting in a recess that fits it exactly (no gap) -- print it together with the model on a multi-color printer">Multi Extr.</button>
                 <button type="button" class="element-mode-btn" data-op="negative" title="Cuts the shape into the surface">Cut in</button>
             </div>
             <div class="field-row pl-color-row"><label>Color</label><input type="color" class="pl-color" value="#ffffff"></div>
@@ -1082,8 +1185,19 @@ __COMMON_CSS__
         const container = $('viewport');
         const renderer = new THREE.WebGLRenderer({ antialias: true });
         renderer.setPixelRatio(window.devicePixelRatio);
-        renderer.toneMapping = THREE.ACESFilmicToneMapping;
-        renderer.toneMappingExposure = 0.95;
+        // Only compresses highlights (like Khronos PBR Neutral, without its dark
+        // offset): ACES shifted the palette's colors.
+        THREE.ShaderChunk.tonemapping_pars_fragment = THREE.ShaderChunk.tonemapping_pars_fragment.replace(
+            'vec3 CustomToneMapping( vec3 color ) { return color; }',
+            'vec3 CustomToneMapping( vec3 color ) {'
+            + ' color *= toneMappingExposure;'
+            + ' float peak = max(color.r, max(color.g, color.b));'
+            + ' if (peak < 0.8) return color;'
+            + ' float newPeak = 1.0 - 0.04 / (peak - 0.6);'
+            + ' color *= newPeak / peak;'
+            + ' return mix(color, vec3(newPeak), 1.0 - 1.0 / (0.15 * (peak - newPeak) + 1.0)); }');
+        renderer.toneMapping = THREE.CustomToneMapping;
+        renderer.toneMappingExposure = 1.0;
         renderer.shadowMap.enabled = true;
         // Plain PCF, not PCFSoft: the soft filter smears the shadow of a
         // 1-2 mm building into nothing.
@@ -1099,7 +1213,7 @@ __COMMON_CSS__
         // and the relief reads; fitSun() aims it and sizes its shadow box to
         // the model.
         const SUN_DIRECTION = new THREE.Vector3(-1, 0.7, -0.25).normalize();
-        const keyLight = new THREE.DirectionalLight(0xfff4e6, 3.4);
+        const keyLight = new THREE.DirectionalLight('#ffe6c4', 3.4);
         keyLight.position.copy(SUN_DIRECTION);
         keyLight.castShadow = true;
         keyLight.shadow.mapSize.set(4096, 4096);
@@ -1110,13 +1224,14 @@ __COMMON_CSS__
         const underLight = new THREE.DirectionalLight(0xffffff, 1.1);
         underLight.position.set(1, -2, -1);
         scene.add(underLight);
-        scene.add(new THREE.HemisphereLight('#c8ccd2', '#3b3b3b', 0.4));
+        scene.add(new THREE.HemisphereLight('#bcd0f2', '#5a5048', 0.9));
         // Fill from the camera, kept soft so it doesn't wash the shadows out.
-        const headLight = new THREE.DirectionalLight(0xffffff, 0.4);
+        const headLight = new THREE.DirectionalLight(0xffffff, 0.15);
         scene.add(headLight);
         scene.add(headLight.target);
 
         const camera = new THREE.PerspectiveCamera(35, 1, 1, 10000);
+        __PREVIEW_LIGHTING_JS__
         // While a placing tool is open (Text, SVG, 2D Heightmap, Pin) the 3D
         // view is orthographic, so a position on screen is the same position
         // on the map wherever it is in the view, also near the edges. The
@@ -1353,63 +1468,98 @@ __COMMON_CSS__
             tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
             return { tex: tex, aspect: w / canvas.height };
         }
+        // The width of a single map, and the other side of a square or
+        // rectangle, both along the map's own edges when it was generated
+        // rotated. dimRoot is centered on the map and turned with it: x runs
+        // along the width, -z to the back.
         function updateDimension() {
             clearDimension();
             updateDimToggle(false);   // shown again once the dimension is built below
             if (!info.maps || info.maps.length !== 1) return;
-            const scale = info.maps[0].groundMmPerMeter;
-            const mapBox = new THREE.Box3();
-            modelRoot.traverse(function(o) {
-                if (o.isMesh && o.userData && o.userData.role === 'map') mapBox.expandByObject(o);
-            });
-            if (mapBox.isEmpty()) return;
-            const all = modelBox();
-            const width = mapBox.max.x - mapBox.min.x;   // three X = Blender X, mm
-            if (!(width > 0)) return;
-            const floorY = all.min.y + 0.02;             // just above the grid
-            const gap = Math.max(4, width * 0.06);       // map edge -> dimension line
-            const lineZ = all.min.z - gap;               // behind the whole model
-            const x0 = mapBox.min.x, x1 = mapBox.max.x;
-            const lineMat = new THREE.LineBasicMaterial({ color: DIM_COLOR });
-            const seg = function(ax, az, bx, bz) {
-                const g = new THREE.BufferGeometry().setFromPoints([
-                    new THREE.Vector3(ax, floorY, az), new THREE.Vector3(bx, floorY, bz)]);
-                dimRoot.add(new THREE.Line(g, lineMat.clone()));
+            const map = info.maps[0];
+            const scale = map.groundMmPerMeter;
+            const footprint = mapBox();
+            if (footprint.isEmpty()) return;
+            // SQUARE is every map with four right angles.
+            const sides = map.shape === 'SQUARE';
+            const step = sides ? 90 : 180;
+            const turned = map.shape === 'CIRCLE' ? 0 : Number(map.shapeRotation) || 0;
+            const angle = THREE.MathUtils.degToRad(turned - Math.round(turned / step) * step);
+            const center = footprint.getCenter(new THREE.Vector3());
+            const floorY = modelBox().min.y + 0.02;      // just above the grid
+            const cos = Math.cos(angle), sin = Math.sin(angle);
+            // Outer edges in dimRoot's directions.
+            const edges = function(onlyMap) {
+                const box = new THREE.Box3(), v = new THREE.Vector3();
+                modelRoot.traverse(function(o) {
+                    if (!o.isMesh || (onlyMap && !(o.userData && o.userData.role === 'map'))) return;
+                    const pos = o.geometry.attributes.position;
+                    if (!pos) return;
+                    o.updateWorldMatrix(true, false);
+                    for (let i = 0; i < pos.count; i++) {
+                        v.fromBufferAttribute(pos, i).applyMatrix4(o.matrixWorld).sub(center);
+                        box.expandByPoint(v.set(v.x * cos - v.z * sin, 0, v.x * sin + v.z * cos));
+                    }
+                });
+                return box;
             };
-            // Extension lines from the map's back edge, a bit past the dimension line.
+            const own = edges(true), all = edges(false);
+            const width = own.max.x - own.min.x;         // mm
+            const depth = own.max.z - own.min.z;
+            if (!(width > 0)) return;
+            dimRoot.position.set(center.x, floorY, center.z);
+            dimRoot.rotation.y = angle;
+            const gap = Math.max(4, width * 0.06);       // map edge -> dimension line
             const over = gap * 0.25;
-            seg(x0, mapBox.min.z - gap * 0.15, x0, lineZ - over);
-            seg(x1, mapBox.min.z - gap * 0.15, x1, lineZ - over);
-            // Dimension line with an arrowhead at each end.
-            seg(x0, lineZ, x1, lineZ);
-            const aLen = Math.min(width * 0.2, Math.max(2, width * 0.025));
-            const aHalf = aLen * 0.35;
-            const arrowMat = new THREE.MeshBasicMaterial({ color: DIM_COLOR, side: THREE.DoubleSide });
-            [[x0, 1], [x1, -1]].forEach(function(a) {
-                const tip = a[0], dir = a[1];
-                const g = new THREE.BufferGeometry().setFromPoints([
-                    new THREE.Vector3(tip, floorY, lineZ),
-                    new THREE.Vector3(tip + dir * aLen, floorY, lineZ - aHalf),
-                    new THREE.Vector3(tip + dir * aLen, floorY, lineZ + aHalf)]);
-                dimRoot.add(new THREE.Mesh(g, arrowMat.clone()));
-            });
-            arrowMat.dispose();
-            lineMat.dispose();
-            // Label: lying flat, readable from the front, just behind the line.
-            let text = width.toFixed(1) + ' mm';
+            const textHeight = Math.max(3, width * 0.045);
+            const add = function(object, turn, x, z) {
+                object.rotation.y = turn;
+                object.position.set(x, 0, z);
+                dimRoot.add(object);
+            };
+            // One dimension, built as if it were the width and turned into place:
+            // *length* long, its line *reach* behind the map's edge.
+            const dimension = function(length, reach, text, turn, x, z) {
+                const half = length / 2;
+                const line = function(points) {
+                    const g = new THREE.BufferGeometry().setFromPoints(points.map(function(p) { return new THREE.Vector3(p[0], 0, p[1]); }));
+                    add(new THREE.Line(g, new THREE.LineBasicMaterial({ color: DIM_COLOR })), turn, x, z);
+                };
+                // Extension lines from the map's edge, a bit past the dimension line.
+                line([[-half, -gap * 0.15], [-half, -reach - over]]);
+                line([[half, -gap * 0.15], [half, -reach - over]]);
+                line([[-half, -reach], [half, -reach]]);
+                const aLen = Math.min(length * 0.2, Math.max(2, width * 0.025)), aHalf = aLen * 0.35;
+                [1, -1].forEach(function(dir) {
+                    const g = new THREE.BufferGeometry().setFromPoints([
+                        new THREE.Vector3(-dir * half, 0, -reach),
+                        new THREE.Vector3(-dir * (half - aLen), 0, -reach - aHalf),
+                        new THREE.Vector3(-dir * (half - aLen), 0, -reach + aHalf)]);
+                    add(new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: DIM_COLOR, side: THREE.DoubleSide })), turn, x, z);
+                });
+                // Label: lying flat, just behind the line.
+                const label = dimensionLabel(text);
+                const h = textHeight;
+                const g = new THREE.PlaneGeometry(h * label.aspect, h);
+                g.rotateX(-Math.PI / 2);
+                if (turn + angle < -Math.PI / 2 - 0.001) g.rotateY(Math.PI);   // never upside down
+                g.translate(0, 0.01, -reach - h * 0.65);
+                add(new THREE.Mesh(g, new THREE.MeshBasicMaterial({ map: label.tex, transparent: true, depthWrite: false })), turn, x, z);
+            };
+            const size = function(mm) {
+                return mm.toFixed(1) + ' mm' + (scale > 0 ? '  =  ' + formatMeters(mm / scale) : '');
+            };
+            let text = size(width);
             if (scale > 0) {
-                // Scale ratio, rounded to 10 (1:12,340).
-                const ratio = Math.round(1000 / scale / 10) * 10;
-                text += '  =  ' + formatMeters(width / scale) + '   (1:' + ratio.toLocaleString('en-US') + ')';
+                // Scale ratio, rounded to 10 like post_process._scale_text.
+                text += '   (1:' + (Math.round(1000 / scale / 10) * 10).toLocaleString('en-US') + ')';
             }
-            const label = dimensionLabel(text);
-            const h = Math.max(3, width * 0.045);
-            const plane = new THREE.Mesh(
-                new THREE.PlaneGeometry(h * label.aspect, h),
-                new THREE.MeshBasicMaterial({ map: label.tex, transparent: true, depthWrite: false }));
-            plane.rotation.x = -Math.PI / 2;
-            plane.position.set((x0 + x1) / 2, floorY + 0.01, lineZ - h * 0.65);
-            dimRoot.add(plane);
+            // Behind and to the right of the whole model, backplate included: the
+            // default view comes from the right, where the map hides nothing.
+            dimension(width, own.min.z - all.min.z + gap, text, 0, (own.min.x + own.max.x) / 2, own.min.z);
+            if (sides && depth > 0) {
+                dimension(depth, all.max.x - own.max.x + gap, size(depth), -Math.PI / 2, own.max.x, (own.min.z + own.max.z) / 2);
+            }
             updateDimToggle(true);
         }
 
@@ -1418,6 +1568,7 @@ __COMMON_CSS__
         function fitSun(box) {
             const center = box.getCenter(new THREE.Vector3());
             const radius = Math.max(1, box.getSize(new THREE.Vector3()).length() / 2);
+            previewAo.fit(radius);
             keyLight.target.position.copy(center);
             keyLight.position.copy(center).addScaledVector(SUN_DIRECTION, radius * 3);
             const cam = keyLight.shadow.camera;
@@ -1560,6 +1711,7 @@ __COMMON_CSS__
             updateHolderUI();
             if (openTool === 'dovetails') autoSelectDovetailSides();
             updateBackplateTextUI();
+            updateToolNotes();
             refreshPreviews();
         }
 
@@ -1637,6 +1789,7 @@ __COMMON_CSS__
                         }
                     });
                     modelRoot.add(gltf.scene);
+                    paintMaterials(meshes);
                     captureOriginal();
                     updateTileLook();
                     updateFrameLook();
@@ -1709,10 +1862,12 @@ __COMMON_CSS__
         // own: everything printed with the map (ExportGroup 1 -- elements, a
         // pin without a socket...) moves with it as one block, the plate
         // (ExportGroup 2) is one block, and each part printed on its own
-        // (ExportGroup 0, or none recorded) is lifted by itself. A textured
+        // (ExportGroup 0, or none recorded) is lifted by itself, with what is
+        // a part of it (a text on it, the trail on a road). A textured
         // object comes as two nodes with the same name; they move together.
         function explodeUnit(o) {
             const d = o.userData || {};
+            if (d.printsWith) return d.printsWith;
             // role 'map' alone isn't the map: Color by Height's pieces are
             // copies of it (same Object type) -- only the page's own map
             // (userData.map set) is.
@@ -1744,17 +1899,25 @@ __COMMON_CSS__
             const rankOf = new Map(order.map(function(name, i) { return [name, i]; }));
             explodeLevels = order.length;
             const box = modelBox();
-            let step = 0;
+            let gap = 0;
             if (!box.isEmpty()) {
                 const size = box.getSize(new THREE.Vector3());
-                // three Y = Blender Z: one step clears about the model's own
-                // height, but never shrinks to nothing on a flat map.
-                step = Math.max(size.y, Math.max(size.x, size.z) * 0.08, 4);
+                gap = Math.max(Math.max(size.x, size.z) * 0.08, 4);
             }
+            // Each part clears the one below it by the same gap: a part
+            // sunk into that one also rises by how deep it sits in it.
+            const liftOf = new Map();
+            let below = null, lift = 0;
+            order.forEach(function(name) {
+                const p = parts.get(name);
+                if (below) lift += gap + Math.max(0, below.high - p.low);
+                liftOf.set(name, lift);
+                below = p;
+            });
             const top = Math.max(1, order.length - 1);
             meshes.forEach(function(e) {
                 const rank = rankOf.get(e[1]);
-                e[0].userData.explodeDz = rank * step;
+                e[0].userData.explodeDz = liftOf.get(e[1]);
                 // The highest-bound part sets off first, the ones below follow.
                 e[0].userData.explodeDelay = EXPLODE_STAGGER * (top - rank) / top;
             });
@@ -1821,8 +1984,7 @@ __COMMON_CSS__
                 disposeModel();
             }
             modelIsOriginal = false;
-            $('viewCompare').hidden = !originalRoot.children.length;
-            if (!originalRoot.children.length) setCompare(false);
+            updateCompare();
         }
         // After a load: the first model with a map in it is the Original.
         function captureOriginal() {
@@ -1835,7 +1997,7 @@ __COMMON_CSS__
             $('compareSplit').style.setProperty('--split', (compareSplit * 100).toFixed(2) + '%');
         }
         function setCompare(on) {
-            on = !!on && originalRoot.children.length > 0;
+            on = !!on && compareMode() !== null;
             if (on === compareOn) return;
             compareOn = on;
             if (on) {
@@ -1846,6 +2008,7 @@ __COMMON_CSS__
             }
             $('compareSplit').hidden = !on;
             $('viewCompare').setAttribute('aria-pressed', on ? 'true' : 'false');
+            updateCompare();
         }
         $('viewCompare').addEventListener('click', function() { setCompare(!compareOn); });
         (function() {
@@ -1869,6 +2032,138 @@ __COMMON_CSS__
                 else if (e.key === 'Escape') { e.preventDefault(); setCompare(false); $('viewCompare').focus(); }
             });
         })();
+        // Compare with the painted colors (utils/paint_picture.py):
+        // both halves show the same Single Extruder parts, the left one in the
+        // colors Paint would give them, taken from a picture seen from above.
+        // Only faces that point up, and only where a part still has one of the
+        // map's own colors: snow, text or height colors added later stay.
+        // The picture is in memory only while this is on.
+        const PAINT_COLORS = 48;
+        const paintUniforms = {
+            uPaintOn: { value: 0 },
+            uPaintMap: { value: null },
+            uPaintBounds: { value: new THREE.Vector4(0, 0, 1, 1) },
+            uPaintCount: { value: 0 },
+            uPaintColor: { value: Array.from({ length: PAINT_COLORS }, function() { return new THREE.Color(); }) },
+        };
+        let compareWith = null;    // 'original' | 'painted': what was picked, else what there is
+        let paintLoaded = null;    // the shown picture's address
+        let paintTicket = 0;
+        function paintInfo() { return info.paintPicture || null; }
+        function hasOriginal() { return originalRoot.children.length > 0; }
+        function compareMode() {
+            if (compareWith === 'painted' && paintInfo()) return 'painted';
+            if (hasOriginal()) return 'original';
+            return paintInfo() ? 'painted' : null;
+        }
+        function dropPaint() {
+            paintTicket++;
+            paintLoaded = null;
+            const tex = paintUniforms.uPaintMap.value;
+            paintUniforms.uPaintMap.value = null;
+            if (tex) tex.dispose();
+        }
+        function loadPaint(paint) {
+            if (paintLoaded === paint.url) return;
+            dropPaint();
+            paintLoaded = paint.url;
+            const ticket = paintTicket;
+            fetch(BASE + paint.url).then(function(r) {
+                if (!r.ok) throw new Error('HTTP ' + r.status);
+                return r.blob();
+            }).then(function(blob) {
+                return createImageBitmap(blob, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+            }).then(function(image) {
+                if (ticket !== paintTicket) { image.close(); return; }
+                const tex = new THREE.Texture(image);
+                tex.flipY = false;   // north is the picture's first row
+                tex.colorSpace = THREE.SRGBColorSpace;
+                tex.minFilter = THREE.LinearMipmapLinearFilter;
+                tex.magFilter = THREE.LinearFilter;
+                tex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+                tex.onUpdate = function() { image.close(); tex.onUpdate = null; };
+                tex.needsUpdate = true;
+                paintUniforms.uPaintBounds.value.fromArray(paint.bounds);
+                const colors = paint.colors.slice(0, PAINT_COLORS);
+                colors.forEach(function(hex, i) { paintUniforms.uPaintColor.value[i].set(hex); });
+                paintUniforms.uPaintCount.value = colors.length;
+                paintUniforms.uPaintMap.value = tex;
+            }).catch(function(err) {
+                if (ticket !== paintTicket) return;
+                console.error(err);
+                setStatus('Could not load the painted colors.', 'error');
+                setCompare(false);
+            });
+        }
+        // The button, the choice and the labels, after anything they depend on changed.
+        function updateCompare() {
+            const paint = paintInfo(), mode = compareMode();
+            $('viewCompare').hidden = !mode;
+            if (!mode && compareOn) { setCompare(false); return; }
+            // What is being compared stays when a tool or a new palette changes the map.
+            if (compareOn && paint) compareWith = mode;
+            const painted = compareOn && mode === 'painted';
+            if (painted) loadPaint(paint); else dropPaint();
+            $('compareChoice').hidden = !compareOn || !paint;
+            $('compareWithOriginal').disabled = !hasOriginal();
+            $('compareWithOriginal').setAttribute('aria-pressed', mode === 'original' ? 'true' : 'false');
+            $('compareWithPainted').setAttribute('aria-pressed', mode === 'painted' ? 'true' : 'false');
+            document.querySelector('#compareSplit .compare-before').textContent = mode === 'painted' ? 'Painted' : 'Original';
+            document.querySelector('#compareSplit .compare-after').textContent = mode === 'painted' ? 'Single Extruder' : 'Now';
+        }
+        ['Original', 'Painted'].forEach(function(name) {
+            $('compareWith' + name).addEventListener('click', function() {
+                compareWith = name.toLowerCase();
+                updateCompare();
+            });
+        });
+        // Gives the parts that would be paint (userData.paintable) the picture's color.
+        function paintMaterials(meshes) {
+            meshes.forEach(function(m) {
+                if (!m.userData || !m.userData.paintable || !m.material.onBeforeCompile) return;
+                const inner = m.material.onBeforeCompile;
+                m.material.onBeforeCompile = function(shader, gl) {
+                    inner.call(this, shader, gl);
+                    Object.assign(shader.uniforms, paintUniforms);
+                    shader.vertexShader = 'varying vec3 vPaintAt;\n' + shader.vertexShader.replace('#include <begin_vertex>',
+                        '#include <begin_vertex>\n vPaintAt = vec3(position.xy, normal.z);');
+                    shader.fragmentShader = [
+                        'varying vec3 vPaintAt; uniform float uPaintOn; uniform sampler2D uPaintMap; uniform vec4 uPaintBounds;',
+                        'uniform int uPaintCount; uniform vec3 uPaintColor[' + PAINT_COLORS + '];',
+                    ].join('\n') + '\n' + shader.fragmentShader.replace('#include <color_fragment>', [
+                        '#include <color_fragment>',
+                        // Read outside the condition: its mipmap level needs the neighboring pixels.
+                        ' vec2 paintUv = vec2(vPaintAt.x - uPaintBounds.x, uPaintBounds.w - vPaintAt.y) / (uPaintBounds.zw - uPaintBounds.xy);',
+                        ' vec3 paintColor = texture2D(uPaintMap, paintUv).rgb;',
+                        ' if (uPaintOn > 0.5 && vPaintAt.z > 0.01) {',
+                        '  for (int i = 0; i < ' + PAINT_COLORS + '; i++) {',
+                        '   if (i >= uPaintCount) break;',
+                        '   if (distance(diffuseColor.rgb, uPaintColor[i]) < 0.002) { diffuseColor.rgb = paintColor; break; }',
+                        '  }',
+                        ' }',
+                    ].join('\n'));
+                };
+                m.material.customProgramCacheKey = function() { return 'tp3d-paint ' + inner.toString(); };
+            });
+        }
+        // Two passes over the same parts: painted left of the line, as printed right of it.
+        function renderPainted() {
+            const w = container.clientWidth, h = container.clientHeight;
+            const split = Math.round(w * compareSplit);
+            const extras = [overlayRoot, placementRoot, guideRoot, thresholdRoot];
+            const shown = extras.map(function(g) { return g.visible; });
+            extras.forEach(function(g) { g.visible = false; });
+            renderer.setScissorTest(true);
+            renderer.setViewport(0, 0, w, h);
+            paintUniforms.uPaintOn.value = paintUniforms.uPaintMap.value ? 1 : 0;
+            renderer.setScissor(0, 0, split, h);
+            previewAo.draw();
+            paintUniforms.uPaintOn.value = 0;
+            renderer.setScissor(split, 0, w - split, h);
+            previewAo.draw();
+            renderer.setScissorTest(false);
+            extras.forEach(function(g, i) { g.visible = shown[i]; });
+        }
         // Two passes clipped to either side of the line: original, then now.
         function renderCompare() {
             const before = originalRoot;
@@ -1881,10 +2176,10 @@ __COMMON_CSS__
             modelRoot.visible = false; before.visible = true;
             renderer.setScissor(0, 0, split, h);
             renderer.setViewport(0, 0, w, h);
-            renderer.render(scene, camera);
+            previewAo.draw();
             modelRoot.visible = true; before.visible = false;
             renderer.setScissor(split, 0, w - split, h);
-            renderer.render(scene, camera);
+            previewAo.draw();
             renderer.setScissorTest(false);
             extras.forEach(function(g, i) { g.visible = shown[i]; });
         }
@@ -1903,9 +2198,13 @@ __COMMON_CSS__
             if (grid) grid.visible = !fromBelow;
             if (shadowFloor) shadowFloor.visible = !fromBelow;
             headLight.position.copy(camera.position);
+            // For looking at the underside; from above it only brightens shaded walls.
+            underLight.intensity = fromBelow ? 1.1 : 0.2;
+            previewAo.frame();
             headLight.target.position.copy(controls.target);
-            if (compareOn) renderCompare();
-            else renderer.render(scene, camera);
+            if (compareOn && compareMode() === 'painted') renderPainted();
+            else if (compareOn) renderCompare();
+            else previewAo.draw();
         }
         animate();
 
@@ -2029,6 +2328,8 @@ __COMMON_CSS__
         }
 
         function updateSummary() {
+            // One map: the line would only repeat its name.
+            $('targetSummary').style.display = info.maps.length === 1 ? 'none' : '';
             const n = info.maps.length;
             const off = info.maps.filter(function(m) { return !tileEnabled(m.name); }).length;
             if (!n) {
@@ -2147,7 +2448,7 @@ __COMMON_CSS__
         // change the look. Several maps: their notes together, once each.
         const NOTE_ICONS = { error: '✕', warn: '!', info: 'i' };
         const NOTE_ORDER = { error: 0, warn: 1, info: 2 };
-        let infoOpen = true;
+        let infoOpen = false;
         function setInfoOpen(open) {
             infoOpen = open;
             $('infoToggle').setAttribute('aria-expanded', open ? 'true' : 'false');
@@ -2184,9 +2485,10 @@ __COMMON_CSS__
                 list.appendChild(li);
             });
             const problems = notes.filter(function(n) { return n.kind !== 'info'; }).length;
-            $('infoCount').textContent = notes.length;
+            $('infoCount').innerHTML = problems
+                ? '<span class="info-warn" aria-hidden="true">!</span>' + problems + ' warning' + (problems === 1 ? '' : 's')
+                : String(notes.length);
             $('infoCount').classList.toggle('has-warn', problems > 0);
-            $('infoCount').title = problems ? problems + ' warning(s)' : '';
             setInfoOpen(infoOpen);
             updateGenStats();
         }
@@ -2214,6 +2516,7 @@ __COMMON_CSS__
             document.body.classList.toggle('no-map', none);
             ['tools', 'exportDock'].forEach(function(id) { $(id).inert = none; });
             document.querySelector('.palette-row').inert = none;
+            $('paletteGallery').inert = none;
             $('emptyNote').textContent = hadMap ? 'The map is no longer in the scene.'
                 : 'No map loaded. Open a saved map from My Maps (top right), or generate one.';
             if (none && openTool) setOpenTool(null);
@@ -2260,7 +2563,6 @@ __COMMON_CSS__
                     || (b.dataset.apply === 'heightmap' && !heightmapAvailable);
             });
             updateBadges();
-            updateRecessGate();
             updateColorHeightUI();
             updateContourUI();
             updateBottomMarkUI();
@@ -2270,7 +2572,9 @@ __COMMON_CSS__
             updateHolderUI();
             updateBackplateUI();
             updateBackplateTextUI();
+            updateToolNotes();
             renderPalette();
+            updateCompare();
         }
 
         function updateBadges() {
@@ -2296,20 +2600,47 @@ __COMMON_CSS__
         }
 
         // ══ Tool cards ════════════════════════════════════════════════════
+        const TYPE_PICTURES = { paint: 'paint', singleColorMode_remesh: 'single', multiExtruder: 'multi', negative: 'cut' };
         const PLACEMENT_TOOLS = { text: 'tx', svg: 'sv', heightmap: 'hm', pin: 'pn' };
         // Each card's settings, kept by reference: they move into the
         // floating #toolPanel while open and back into the card after.
         const toolBodies = new Map();
+        // The pictures of buttons written in the HTML (the server's address
+        // is only known here).
+        document.querySelectorAll('img[data-picture]').forEach(function(img) { img.src = tp3dPictureUrl(img.dataset.picture); });
+        // The picture at the top of a tool's settings: what it adds to the map.
+        // The others have picture buttons there instead (Backplate: its window).
+        const TOOL_PICTURES = ['color_height', 'contour_lines', 'snow', 'backplate_text', 'magnets', 'dovetails', 'bottom_mark', 'heightmap'];
+        // Its picture in the list. Holder has none and keeps its icon.
+        const TOOL_TILES = { backplate: 'tool/backplate', trees: 'tree/mixed', text: 'shape/text-multi', svg: 'shape/svg-multi', pin: 'shape/pin' };
+        TOOL_PICTURES.forEach(function(name) { TOOL_TILES[name] = 'tool/' + name; });
         document.querySelectorAll('.tool').forEach(function(tool) {
-            toolBodies.set(tool, tool.querySelector('.tool-body'));
+            const body = tool.querySelector('.tool-body');
+            toolBodies.set(tool, body);
             const head = tool.querySelector('.tool-head');
             head.setAttribute('aria-controls', 'toolPanel');
+            if (TOOL_TILES[tool.dataset.tool]) {
+                const tile = tp3dPicture(TOOL_TILES[tool.dataset.tool]);
+                tile.className = 'tool-tile';
+                head.prepend(tile);
+            }
+            if (TOOL_PICTURES.includes(tool.dataset.tool)) {
+                const top = document.createElement('div');
+                top.className = 'tool-top';
+                top.append(tp3dPicture('tool/' + tool.dataset.tool));
+                const intro = body.querySelector(':scope > .tool-intro, :scope > .locked-box');
+                body.prepend(top);
+                if (intro) top.append(intro);
+            }
             // Backplate: straight into its settings popup (shape_extras.js)
             // -- its card body is never shown.
             if (tool.dataset.tool === 'backplate') {
                 head.setAttribute('aria-controls', 'backplateModal');
                 head.setAttribute('aria-haspopup', 'dialog');
-                head.addEventListener('click', openBackplate);
+                head.addEventListener('click', function() {
+                    if (tool.classList.contains('unavailable')) { showToolNote(head); return; }
+                    openBackplate();
+                });
                 return;
             }
             // Holder: the card is the button -- one click adds it.
@@ -2317,17 +2648,37 @@ __COMMON_CSS__
                 head.removeAttribute('aria-controls');
                 head.addEventListener('click', function() {
                     const btn = document.querySelector('[data-apply="holder"]');
-                    if (tool.classList.contains('unavailable') || btn.disabled) return;
+                    if (tool.classList.contains('unavailable')) { showToolNote(head); return; }
+                    if (btn.disabled) return;
                     btn.click();
                 });
                 return;
             }
             head.addEventListener('click', function() {
-                if (tool.classList.contains('unavailable')) return;
+                if (tool.classList.contains('unavailable')) { showToolNote(head); return; }
                 setOpenTool(openTool === tool.dataset.tool ? null : tool.dataset.tool);
             });
         });
         $('toolPanelClose').addEventListener('click', function() { setOpenTool(null); });
+        // The tool list as pictures or as a plain list, remembered in this browser.
+        function setToolView(view) {
+            $('tools').classList.toggle('tool-tiles', view !== 'list');
+            $('toolView').querySelectorAll('button').forEach(function(b) {
+                b.classList.toggle('active', b.dataset.view === view);
+                b.setAttribute('aria-pressed', String(b.dataset.view === view));
+            });
+        }
+        let toolView = null;
+        try { toolView = localStorage.getItem('tp3dToolView'); } catch (e) { /* storage blocked */ }
+        setToolView(toolView === 'list' ? 'list' : 'pictures');
+        $('toolView').addEventListener('click', function(e) {
+            const b = e.target.closest('button');
+            if (!b) return;
+            setToolView(b.dataset.view);
+            try { localStorage.setItem('tp3dToolView', b.dataset.view); } catch (err) { /* only for this visit */ }
+            // The list is much shorter or longer now: keep the switch in view.
+            $('toolView').scrollIntoView({ block: 'nearest' });
+        });
         document.addEventListener('keydown', function(e) {
             if (e.key === 'Escape' && openTool && $('toolPanel').contains(document.activeElement)) setOpenTool(null);
         });
@@ -2854,29 +3205,97 @@ __COMMON_CSS__
             };
         }
 
-        // ── Single / Multi Extruder maps ───────────────────────────────
-        // Their elements sit as pieces in recesses cut into the map, so
-        // Contour Lines doesn't fit them: greyed out when every map
-        // shown was generated that way (post_process.recess_elements_reason).
-        // Snow is greyed out only on Single Extruder maps: on Multi Extruder ones it paints
-        // the terrain and the shells' tops (post_process.snow_reason).
-        // Trees still go on them, standing on the forest pieces.
-        const RECESS_GATED_TOOLS = {contour_lines: 'recessReason', snow: 'snowReason'};
-        function updateRecessGate() {
-            const maps = info.maps;
-            Object.keys(RECESS_GATED_TOOLS).forEach(function(name) {
-                const key = RECESS_GATED_TOOLS[name];
-                const blocked = maps.length > 0 && maps.every(function(m) { return m[key]; });
-                const reason = blocked ? maps[0][key] : '';
-                const tool = document.querySelector('.tool[data-tool="' + name + '"]');
-                tool.classList.toggle('unavailable', blocked);
-                const head = tool.querySelector('.tool-head');
-                head.title = reason;
-                head.setAttribute('aria-disabled', blocked ? 'true' : 'false');
-                if (blocked) document.querySelector('[data-apply="' + name + '"]').disabled = true;
-                if (blocked && openTool === name) setOpenTool(null);
-            });
+        // ── Unavailable tools ──────────────────────────────────────────
+        // A tool none of the switched-on maps can take is greyed out, with a
+        // "!" that shows why. The reasons come with each map (post_process.
+        // map_info): the elements of Single / Multi Extruder maps sit in
+        // recesses cut into the map, so Contour Lines doesn't fit them, and
+        // Snow only fits the Multi Extruder ones; Trees go on both.
+        const NOTE_REASONS = {
+            contour_lines: function(m) { return m.recessReason; },
+            trees: function(m) { return m.treesReason; },
+            snow: function(m) { return m.snowReason; },
+            backplate_text: function(m) { return m.edgeTextReason; },
+            // Has them already: that's the "Added" badge, not a missing option.
+            dovetails: function(m) { return m.dovetail ? null : m.dovetailReason; },
+            bottom_mark: function(m) {
+                return m.bottomMark === null ? 'This map can\'t be marked. Generate it again to add a bottom mark.' : null;
+            },
+            holder: function(m) { return m.holderReason; },
+        };
+        function toolNote(name, maps) {
+            if (!info.maps.length) return '';
+            if (name === 'heightmap') return info.premium ? '' : 'The 2D Heightmap is part of TrailPrint3D Premium.';
+            // Holder has no settings that could say it.
+            if (!maps.length) return name === 'holder' ? 'Every tile is switched off. Click a tile in the 3D view to switch it back on.' : '';
+            if (name === 'backplate') {
+                // One map that can't take it is enough (backplateMaps).
+                if (backplateMaps()) return '';
+                const bad = maps.find(function(m) { return m.backplateReason || !m.outlineSize; });
+                // On lines of their own, so the reason is found by the translation.
+                return (bad.backplateReason || 'This map can\'t take a backplate.') + (maps.length > 1 ? '\n(' + bad.name + ')' : '');
+            }
+            const reasonOf = NOTE_REASONS[name];
+            if (!reasonOf) return '';
+            const reasons = maps.map(reasonOf);
+            if (!reasons.every(Boolean)) return '';
+            return Array.from(new Set(reasons)).join('\n');
         }
+        function updateToolNotes() {
+            const maps = enabledMaps();
+            hideToolNote();
+            document.querySelectorAll('.tool').forEach(function(tool) {
+                const name = tool.dataset.tool;
+                const reason = toolNote(name, maps);
+                // The 2D Heightmap still opens: its settings can be looked at.
+                const blocked = !!reason && name !== 'heightmap';
+                const head = tool.querySelector('.tool-head');
+                tool.classList.toggle('unavailable', blocked);
+                head.setAttribute('aria-disabled', blocked ? 'true' : 'false');
+                if (blocked && openTool === name) setOpenTool(null);
+                let note = head.querySelector('.tool-note');
+                if (!reason) { if (note) note.remove(); return; }
+                if (!note) {
+                    note = document.createElement('span');
+                    note.className = 'tool-note';
+                    note.setAttribute('role', 'img');
+                    note.textContent = '!';
+                    head.querySelector('.tool-title').after(note);
+                }
+                note.setAttribute('aria-label', reason);
+            });
+            document.querySelector('[data-apply="contour_lines"]').disabled = !maps.some(function(m) { return !m.recessReason; });
+        }
+        // The reason, beside the "!": on hover, on keyboard focus, and on a
+        // click on the greyed-out tool.
+        const toolNoteTip = document.createElement('div');
+        toolNoteTip.className = 'tool-note-tip';
+        toolNoteTip.hidden = true;
+        // Filled from the aria-label, which is translated already.
+        toolNoteTip.setAttribute('translate', 'no');
+        toolNoteTip.setAttribute('aria-hidden', 'true');
+        document.body.appendChild(toolNoteTip);
+        function hideToolNote() { toolNoteTip.hidden = true; }
+        function showToolNote(head) {
+            const note = head.querySelector('.tool-note');
+            if (!note) return;
+            toolNoteTip.textContent = note.getAttribute('aria-label');
+            toolNoteTip.hidden = false;
+            const at = note.getBoundingClientRect();
+            const tip = toolNoteTip.getBoundingClientRect();
+            // Right of the "!", or left of it where there's no room.
+            let left = at.right + 8;
+            if (left + tip.width > window.innerWidth - 8) left = Math.max(8, at.left - 8 - tip.width);
+            toolNoteTip.style.left = left + 'px';
+            toolNoteTip.style.top = Math.max(8, Math.min(at.top + at.height / 2 - tip.height / 2, window.innerHeight - tip.height - 8)) + 'px';
+        }
+        document.querySelectorAll('.tool-head').forEach(function(head) {
+            head.addEventListener('mouseenter', function() { showToolNote(head); });
+            head.addEventListener('mouseleave', hideToolNote);
+            head.addEventListener('focus', function() { if (head.matches(':focus-visible')) showToolNote(head); });
+            head.addEventListener('blur', hideToolNote);
+        });
+        document.addEventListener('scroll', hideToolNote, true);
 
         // ── Contour Lines ──────────────────────────────────────────────
         let clUnits = 'm';
@@ -3285,27 +3704,16 @@ __COMMON_CSS__
 
         // ── Holder ─────────────────────────────────────────────────────
         // Greyed out when none of the switched-on maps can take a holder
-        // (post_process.holder_ineligible_reason): wrong shape or rotation,
-        // Multi Tile tiles, or every one has its holder already.
+        // (updateToolNotes, post_process.holder_ineligible_reason): wrong
+        // shape or rotation, Multi Tile tiles, or it has its holder already.
         function updateHolderUI() {
-            const maps = enabledMaps();
-            const able = maps.filter(function(m) { return !m.holderReason; });
-            const blocked = !able.length;
-            const tool = document.querySelector('.tool[data-tool="holder"]');
-            tool.classList.toggle('unavailable', blocked);
-            const head = tool.querySelector('.tool-head');
-            head.setAttribute('aria-disabled', blocked ? 'true' : 'false');
+            const able = enabledMaps().filter(function(m) { return !m.holderReason; });
             // Requests queue up (send), so re-enabling it here while another
             // Apply runs is safe.
-            document.querySelector('[data-apply="holder"]').disabled = blocked;
-            if (blocked) {
-                const reasons = [];
-                maps.forEach(function(m) { if (reasons.indexOf(m.holderReason) < 0) reasons.push(m.holderReason); });
-                head.title = reasons.join('\n');
-            } else {
-                head.title = 'Add the stand that fits ' + (able.length === 1 ? 'the map' : able.length + ' maps')
+            document.querySelector('[data-apply="holder"]').disabled = !able.length;
+            document.querySelector('.tool[data-tool="holder"] .tool-head').title = !able.length ? ''
+                : 'Add the stand that fits ' + (able.length === 1 ? 'the map' : able.length + ' maps')
                     + ', beside it in the 3D view';
-            }
         }
 
         // ══ Backplate (assets/shape_extras.js) ════════════════════════════
@@ -3421,8 +3829,8 @@ __COMMON_CSS__
         const PALETTE_ROLES = ['BASE', 'MOUNTAIN', 'GLACIER', 'WATER', 'FOREST', 'GREENSPACE',
                                'FARMLAND', 'CITY', 'BUILDINGS', 'ROADS', 'TRAIL', 'YELLOW',
                                'SKISLOPE', 'SKINOVICE', 'SKIINTERMEDIATE', 'SKIADVANCED', 'SKIFREERIDE',
-                               'SKILIFT', 'SKINORDIC', 'SKIAREA', 'RAILWAY', 'RUNWAY',
-                               'CITYWALL', 'BEACH', 'GOLF', 'SPORTS'];
+                               'SKILIFT', 'SKINORDIC', 'SKIAREA', 'SKISLOPEAREA', 'RAILWAY', 'RUNWAY',
+                               'CITYWALL', 'PLAZA', 'BEACH', 'GOLF', 'SPORTS'];
         // Custom element slots are not part of a palette (color_styles.CUSTOM_ROLES):
         // their colors are set with the slot and a palette leaves them alone.
         const PALETTE_LABELS = {
@@ -3432,13 +3840,13 @@ __COMMON_CSS__
             SKISLOPE: 'Ski Slopes', SKINOVICE: 'Novice Slopes', SKIINTERMEDIATE: 'Intermediate Slopes',
             SKIADVANCED: 'Advanced / Expert Slopes', SKIFREERIDE: 'Freeride / Extreme Slopes',
             SKILIFT: 'Ski Lifts', SKINORDIC: 'Cross-Country Trails',
-            SKIAREA: 'Ski Area', RAILWAY: 'Railways', RUNWAY: 'Runways', CITYWALL: 'City Walls', BEACH: 'Beach / Sand',
+            SKIAREA: 'Ski Area', SKISLOPEAREA: 'Slope Areas', RAILWAY: 'Railways', RUNWAY: 'Runways', CITYWALL: 'City Walls', PLAZA: 'Squares', BEACH: 'Beach / Sand',
             GOLF: 'Golf Course', SPORTS: 'Sports Pitches',
         };
         // The OSM "Extras" roles only get a swatch on maps that use them.
         const PALETTE_OPTIONAL_ROLES = new Set(['SKISLOPE', 'SKINOVICE', 'SKIINTERMEDIATE',
-                                                'SKIADVANCED', 'SKIFREERIDE', 'SKILIFT', 'SKINORDIC', 'SKIAREA',
-                                                'RAILWAY', 'RUNWAY', 'CITYWALL', 'BEACH', 'GOLF', 'SPORTS']);
+                                                'SKIADVANCED', 'SKIFREERIDE', 'SKILIFT', 'SKINORDIC', 'SKIAREA', 'SKISLOPEAREA',
+                                                'RAILWAY', 'RUNWAY', 'CITYWALL', 'PLAZA', 'BEACH', 'GOLF', 'SPORTS']);
         let paletteTimer = null;
         let paletteEdits = {};   // role -> hex, picked in the panel but not sent yet
         function paletteList() {
@@ -3464,6 +3872,96 @@ __COMMON_CSS__
             });
             return matches.find(function(s) { return s.id === scene; }) || matches[0] || null;
         }
+        // ── Color palette gallery ────────────────────────────────
+        // Pictures of a small map in each palette's colors, in place of the
+        // dropdown. The dropdown stays, hidden: a picture sets it. The sheet
+        // (assets/pictures/palette/parts.webp): the shading of a white
+        // map, then one mask per role (rendered in Blender),
+        // so saved palettes and changed colors get a picture too.
+        const PALETTE_PARTS = ['BASE', 'WATER', 'FOREST', 'MOUNTAIN', 'FARMLAND', 'CITY', 'BUILDINGS', 'ROADS', 'TRAIL'];
+        const PALETTE_W = 256, PALETTE_H = 200;
+        const paletteSheet = new Image();
+        const paletteLayer = document.createElement('canvas');
+        paletteLayer.width = PALETTE_W;
+        paletteLayer.height = PALETTE_H;
+        function drawPalettePicture(canvas, colors) {
+            const out = canvas.getContext('2d');
+            out.clearRect(0, 0, PALETTE_W, PALETTE_H);
+            if (!paletteSheet.naturalWidth) return;
+            const c = paletteLayer.getContext('2d');
+            const part = function(row, mode) {
+                c.globalCompositeOperation = mode;
+                c.drawImage(paletteSheet, 0, row * PALETTE_H, PALETTE_W, PALETTE_H, 0, 0, PALETTE_W, PALETTE_H);
+            };
+            out.globalCompositeOperation = 'lighter';
+            PALETTE_PARTS.forEach(function(role, i) {
+                c.globalCompositeOperation = 'copy';
+                c.fillStyle = colors[role] || '#808080';
+                c.fillRect(0, 0, PALETTE_W, PALETTE_H);
+                part(0, 'multiply');
+                part(i + 1, 'destination-in');
+                out.drawImage(paletteLayer, 0, 0);
+            });
+        }
+        function palettePicture(colors) {
+            const canvas = document.createElement('canvas');
+            canvas.width = PALETTE_W;
+            canvas.height = PALETTE_H;
+            canvas.setAttribute('aria-hidden', 'true');
+            drawPalettePicture(canvas, colors);
+            return canvas;
+        }
+        function renderPaletteGallery(match) {
+            const none = !info.maps.length;
+            const open = $('paletteOpen');
+            const name = match ? match.label : none ? 'No map' : 'Custom colors';
+            $('paletteNowName').textContent = name;
+            open.disabled = none;
+            drawPalettePicture($('paletteNow'), paletteColors());
+            const host = $('paletteGallery');
+            if (none) setPaletteGallery(false);
+            if (host.hidden) return;
+            const focused = host.contains(document.activeElement) ? document.activeElement.dataset.palette : null;
+            const scroll = host.scrollTop;
+            host.innerHTML = '';
+            paletteList().forEach(function(s) {
+                const b = document.createElement('button');
+                b.type = 'button';
+                b.className = 'element-mode-btn' + (match && match.id === s.id ? ' active' : '');
+                b.dataset.palette = s.id;
+                b.title = s.label;
+                b.setAttribute('aria-pressed', match && match.id === s.id ? 'true' : 'false');
+                const label = document.createElement('span');
+                label.textContent = s.label;
+                b.append(palettePicture(s.colors), label);
+                b.addEventListener('click', function() {
+                    if (b.classList.contains('active')) return;
+                    $('paletteSelect').value = s.id;
+                    $('paletteSelect').dispatchEvent(new Event('change'));
+                });
+                host.appendChild(b);
+                if (s.id === focused) b.focus({ preventScroll: true });
+            });
+            host.scrollTop = scroll;
+        }
+        function setPaletteGallery(open) {
+            $('paletteGallery').hidden = !open;
+            $('paletteOpen').setAttribute('aria-expanded', open ? 'true' : 'false');
+        }
+        $('paletteOpen').addEventListener('click', function() {
+            setPaletteGallery($('paletteGallery').hidden);
+            renderPaletteGallery(matchingPalette());
+        });
+        $('paletteGallery').addEventListener('keydown', function(e) {
+            if (e.key !== 'Escape') return;
+            e.stopPropagation();
+            setPaletteGallery(false);
+            $('paletteOpen').focus();
+        });
+        paletteSheet.addEventListener('load', function() { renderPaletteGallery(matchingPalette()); });
+        paletteSheet.crossOrigin = 'anonymous';
+        paletteSheet.src = BASE + '/picture/palette/parts';
+
         function renderPalette() {
             const select = $('paletteSelect');
             const list = paletteList();
@@ -3488,6 +3986,7 @@ __COMMON_CSS__
             if (match && match.user && !$('paletteName').value) $('paletteName').value = match.label;
             renderPaletteSwatches();
             renderPaletteMine(match);
+            renderPaletteGallery(match);
         }
         // Every saved palette, each with Rename and Delete -- independent
         // of the map's colors. *match*: the one the map has, outlined.
@@ -3679,8 +4178,8 @@ __COMMON_CSS__
         // ── Trees ──────────────────────────────────────────────────────
         // Real-world sized: the crown width in meters times each map's
         // print mm per ground meter (groundMmPerMeter).
-        const TREE_MIN_PRINT_MM = 0.8;
-        const TREE_HEIGHT = { pine: 2.4, round: 1.5 };
+        const TREE_MIN_PRINT_MM = 1.0;
+        const TREE_HEIGHT = { pine: 1.8, round: 1.5 };
         let trShape = 'mixed';
         $('tr_shape').querySelectorAll('.element-mode-btn').forEach(function(b) {
             b.addEventListener('click', function() {
@@ -3699,6 +4198,10 @@ __COMMON_CSS__
             scheduleTreePreview(); saveState();
         });
 
+        $('tr_real').addEventListener('change', function() { updateTreesUI(); scheduleTreePreview(); saveState(); });
+        // The map's trees mapped in OpenStreetMap, planted unless switched off.
+        function hasRealTrees(m) { return !!(m.realTrees && (m.realTrees.trees || m.realTrees.rows)); }
+
         // Live preview: Blender works out where Apply would put the trees
         // (nothing in the scene changes) and they're drawn here, one
         // instanced mesh per shape. The ground keeps its forest color until
@@ -3713,7 +4216,7 @@ __COMMON_CSS__
         // sunk into the ground.
         function treeGeometry(pine) {
             const pts = pine
-                ? [[0, 0], [1, 0], [0, 1]]
+                ? [[0, 0], [1, 0], [0.55, 0.32], [0.84, 0.403], [0.42, 0.68], [0.64, 0.745], [0.24, 1], [0, 1]]
                 : [[0, 0], [0.55, 0], [1, 0.3], [0.85, 0.65], [0.45, 0.9], [0, 1]];
             const g = new THREE.LatheGeometry(pts.map(function(p) { return new THREE.Vector2(p[0], p[1]); }), 8);
             g.rotateX(Math.PI / 2);   // lathe axis Y -> Blender Z
@@ -3731,10 +4234,13 @@ __COMMON_CSS__
                 trNotes = [];
                 trShown = {};
                 let noRoom = 0;
+                trReal = { planted: 0, mapped: 0 };
                 const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), pos = new THREE.Vector3(), scl = new THREE.Vector3();
                 const zAxis = new THREE.Vector3(0, 0, 1);
                 (preview.trees || []).forEach(function(entry) {
                     (entry.messages || []).forEach(function(msg) { trNotes.push(msg.text); });
+                    trReal.planted += entry.real || 0;
+                    trReal.mapped += entry.mapped || 0;
                     // Remembered switched-off trees, found again: off once.
                     if (trOffAt[entry.map] && entry.offKeys) {
                         if (!trDisabled[entry.map]) trDisabled[entry.map] = new Set();
@@ -3789,8 +4295,9 @@ __COMMON_CSS__
             });
         }
         // post_process.tree_key: grid trees "i,j", gap fillers "f:i,j",
-        // trees placed by hand "a:index,0" (index into trAdded[map]).
-        const TREE_KEY_PREFIX = ['', 'f:', 'a:'];
+        // trees placed by hand "a:index,0" (index into trAdded[map]), real
+        // ones "o:index,row".
+        const TREE_KEY_PREFIX = ['', 'f:', 'a:', 'o:'];
         function treeKey(flat, o) { return TREE_KEY_PREFIX[flat[o + 9] || 0] + flat[o + 7] + ',' + flat[o + 8]; }
 
         // Trees clicked off in the preview, per map: grid-cell keys ("i,j"
@@ -3827,6 +4334,7 @@ __COMMON_CSS__
         let trColor = {};     // map name -> the trees' print color (last preview)
         let trShown = {};     // map name -> keys of the trees the preview shows
         let trNotes = [];
+        let trReal = { planted: 0, mapped: 0 };   // real trees in the last preview
         // The Trees summary's parts (renderTreeStats).
         let trSize = null, trCounts = null, trWarn = '', trError = '', trPlain = '';
         const TREE_OFF = new THREE.Color(0x9aa3ad);
@@ -3874,7 +4382,6 @@ __COMMON_CSS__
             const map = hit ? tileOfMesh(hit.object) : null;
             const m = map && info.maps.find(function(x) { return x.name === map; });
             if (!m || !tileEnabled(map) || m.treesReason) return false;
-            if (num('tr_size', 8) * m.groundMmPerMeter < TREE_MIN_PRINT_MM) return false;
             (trAdded[map] = trAdded[map] || []).push([hit.point.x, -hit.point.z]);
             showPendingTree(m, hit.point.x, -hit.point.z, hit.point.y);
             updateTreesUI();
@@ -3885,7 +4392,7 @@ __COMMON_CSS__
         // comes back (and clearOverlay drops it), a pulsing see-through
         // tree marks the clicked spot.
         function showPendingTree(m, x, y, z) {
-            const r = num('tr_size', 8) * m.groundMmPerMeter / 2;
+            const r = num('tr_size', 18) * m.groundMmPerMeter / 2;
             const pine = trShape !== 'round';
             const material = new THREE.MeshStandardMaterial({
                 color: trColor[m.name] || '#2f7d32', transparent: true, opacity: 0.6,
@@ -3938,6 +4445,18 @@ __COMMON_CSS__
                                c.added ? c.added.toLocaleString('en-US') + ' by hand' : ''].filter(Boolean).join(', ');
                 rows.push(['Trees', (c.total - c.off).toLocaleString('en-US'), extra]);
             }
+            const fresh = info.maps.filter(function(m) { return tileEnabled(m.name) && !m.treesReason && !m.trees; });
+            if (!trError && fresh.length) {
+                if (!fresh.some(hasRealTrees)) {
+                    const why = fresh.map(function(m) { return m.realTrees && m.realTrees.status; }).filter(Boolean)[0];
+                    if (why) rows.push(['Real trees', why]);
+                } else if (!$('tr_real').checked) rows.push(['Real trees', 'switched off']);
+                else if (trReal.mapped) {
+                    const left = trReal.mapped - trReal.planted;
+                    rows.push(['Real trees', trReal.planted.toLocaleString('en-US') + ' of ' + trReal.mapped.toLocaleString('en-US'),
+                               left ? left.toLocaleString('en-US') + ' left out: on a road, building or steep ground' : '']);
+                }
+            }
             rows.forEach(function(r) {
                 const dt = document.createElement('dt');
                 dt.textContent = r[0];
@@ -3964,7 +4483,8 @@ __COMMON_CSS__
             const list = $('tr_list');
             list.innerHTML = '';
             trSize = null; trWarn = ''; trError = ''; trPlain = '';
-            const size = num('tr_size', 8);
+            const size = num('tr_size', 18);
+            $('tr_realRow').hidden = !info.maps.some(function(m) { return !m.trees && hasRealTrees(m); });
             let todo = 0, thin = false;
             const ratios = [];
             info.maps.forEach(function(m) {
@@ -3987,7 +4507,7 @@ __COMMON_CSS__
                     }
                     ratios.push(m.groundMmPerMeter);
                 }
-                else if (m.treesNoForest && !(trAdded[m.name] || []).length) {
+                else if (m.treesNoForest && !(trAdded[m.name] || []).length && !($('tr_real').checked && hasRealTrees(m))) {
                     // No forest to spread trees over: only clicks plant them.
                     b.textContent = 'no forest — click the map to place trees';
                     ratios.push(m.groundMmPerMeter);
@@ -4013,7 +4533,7 @@ __COMMON_CSS__
                     scale: (Math.round(1000 / mmpm / 10) * 10).toLocaleString('en-US'),
                     w: fmtMm(w),
                     h: heights.map(function(f) { return fmtMm(f * w); }).join('–'),
-                    spacing: fmtMm(num('tr_spacing', 12) * mmpm),
+                    spacing: fmtMm(num('tr_spacing', 18) * mmpm),
                 };
                 // Any map scale takes trees (only their number is capped,
                 // post_process.MAX_TREES): on a large map the crowns must be
@@ -4169,6 +4689,7 @@ __COMMON_CSS__
                 });
             });
             slot.querySelectorAll('.pl-type .element-mode-btn').forEach(function(b) {
+                b.prepend(tp3dPicture((key === 'tx' ? 'shape/text-' : 'shape/svg-') + TYPE_PICTURES[b.dataset.op]));
                 b.addEventListener('click', function() { pl.op = b.dataset.op; syncPlacementControls(key); updatePlacementPreview(); saveState(); });
             });
             slot.querySelector('.pl-color').addEventListener('input', function() { pl.color = this.value; updatePlacementPreview(); saveState(); });
@@ -4494,7 +5015,7 @@ __COMMON_CSS__
 
         function uploadFile(file, endpoint) {
             return file.arrayBuffer().then(function(buf) {
-                return fetch(BASE + endpoint, { method: 'POST', headers: { 'X-Filename': file.name }, body: buf });
+                return fetch(BASE + endpoint, { method: 'POST', headers: { 'X-Filename': encodeURIComponent(file.name) }, body: buf });
             }).then(function(r) {
                 if (!r.ok) throw new Error('upload failed');
                 return r.json();
@@ -4721,8 +5242,9 @@ __COMMON_CSS__
             trees: function() {
                 const skip = {};
                 Object.keys(trDisabled).forEach(function(map) { if (trDisabled[map].size) skip[map] = Array.from(trDisabled[map]); });
-                return { shape: trShape, size: num('tr_size', 8), spacing: num('tr_spacing', 12),
-                         seed: Math.max(0, Math.round(num('tr_seed', 0))), skip: skip, add: trAdded, offAt: trOffAt };
+                return { shape: trShape, size: num('tr_size', 18), spacing: num('tr_spacing', 18),
+                         seed: Math.max(0, Math.round(num('tr_seed', 0))), skip: skip, add: trAdded, offAt: trOffAt,
+                         osm: $('tr_real').checked };
             },
             text: function() {
                 return Object.assign(placementParams('tx'), { text: $('tx_text').value, font: $('tx_font').value, size: num('tx_size', 10) });
@@ -5057,6 +5579,33 @@ __COMMON_CSS__
             if (e.key === 'Escape' && $('exportDialog').classList.contains('open')) closeExportDialog();
         });
 
+        // ── Map file ─────────────────────────────────────────────────────
+        function closeMapFileDialog() { $('mapFileDialog').classList.remove('open'); }
+        $('mapFileBtn').addEventListener('click', function() {
+            const state = info.mapFile || {};
+            if (!state.available) { tp3dAlert(state.reason || 'The map is no longer in the scene.', 'Map file'); return; }
+            $('mapFileCleanRow').hidden = $('mapFileCleanHint').hidden = !state.hasTrail;
+            $('mapFileClean').checked = true;
+            $('mapFileDialog').classList.add('open');
+            $('mapFileSave').focus();
+        });
+        document.querySelectorAll('[data-mapfile-close]').forEach(function(b) { b.addEventListener('click', closeMapFileDialog); });
+        $('mapFileDialog').addEventListener('click', function(e) { if (e.target === $('mapFileDialog')) closeMapFileDialog(); });
+        document.addEventListener('keydown', function(e) {
+            if (e.key === 'Escape' && $('mapFileDialog').classList.contains('open')) closeMapFileDialog();
+        });
+        $('mapFileSave').addEventListener('click', function() {
+            closeMapFileDialog();
+            const name = $('exportName').value.trim() || info.exportName || '';
+            send({ kind: 'map_file', params: { name: name, clean: $('mapFileClean').checked } }, 'Saving the map file…').then(function(result) {
+                const messages = (result && result.messages) || [];
+                showMessages(messages);
+                if (messages.length && typeof tp3dToast === 'function') {
+                    tp3dToast((messages[0].level === 'ERROR' ? '✖ ' : '✔ ') + String(messages[0].text || '').split('\n')[0]);
+                }
+            });
+        });
+
         $('exportBtn').addEventListener('click', function() {
             if (!info.maps.length) { setStatus('The map is no longer in the scene.', 'error'); return; }
             if (!info.colored) {
@@ -5104,7 +5653,7 @@ __COMMON_CSS__
                     svgPath: placements.sv.path, svgName: placements.sv.name, svgScale: num('sv_scale', 1), pinSizes: { cone: pinSizes('cone'), flag: pinSizes('flag') },
                     gpxPath: placements.hm.path, gpxName: placements.hm.name,
                     hmLength: num('hm_length', 50), hmHeight: num('hm_height', 10),
-                    trees: { shape: trShape, size: num('tr_size', 8), spacing: num('tr_spacing', 12), seed: num('tr_seed', 0) },
+                    trees: { shape: trShape, size: num('tr_size', 18), spacing: num('tr_spacing', 18), seed: num('tr_seed', 0), osm: $('tr_real').checked },
                     snow: snowParams(),
                     placements: {},
                 };
@@ -5210,6 +5759,7 @@ __COMMON_CSS__
                 if (t.size > 0) { $('tr_size').value = t.size; }
                 if (t.spacing > 0) { $('tr_spacing').value = t.spacing; }
                 if (t.seed >= 0) $('tr_seed').value = t.seed;
+                if (t.osm === false) $('tr_real').checked = false;
             }
             Object.keys(s.placements || {}).forEach(function(k) {
                 if (!placements[k]) return;
@@ -5228,8 +5778,8 @@ __COMMON_CSS__
         // Same notice as the sidebar's: shown while a newer version is out
         // and not dismissed. Polled until Blender's version check is done.
         (function() {
-            const banner = $('updateBanner'), text = $('updateText'), action = $('updateAction');
-            // What the button does: install, or (Premium without a Patreon
+            const banner = $('updateBanner'), text = $('updateText'), action = $('updateAction'), renew = $('updateRenew'), thangs = $('updateThangs');
+            // What the button does: install, or (Premium without a
             // login, see patreon_login.py) log in first.
             let timer = null, next = 'install';
             function post(a) {
@@ -5245,6 +5795,7 @@ __COMMON_CSS__
                 action.disabled = st !== 'update_available' || (needsLogin && !!u.loginWaiting);
                 action.hidden = st === 'installed';
                 if (st === 'installed') {
+                    renew.hidden = thangs.hidden = true;
                     text.innerHTML = '';
                     text.append('Update to v' + u.version + ' installed. ');
                     const sub = document.createElement('span');
@@ -5254,9 +5805,30 @@ __COMMON_CSS__
                     return;
                 }
                 text.textContent = 'Update available: v' + u.version;
+                // The latest login found no active membership: say so, and
+                // offer to renew. Logging in again stays possible.
+                renew.hidden = !(needsLogin && u.membershipInactive);
+                renew.textContent = u.service === 'Thangs' ? 'Renew on Thangs' : 'Renew on Patreon';
+                if (!renew.hidden) {
+                    const sub = document.createElement('span');
+                    sub.className = 'update-sub update-line';
+                    sub.textContent = "Your Premium membership isn't active. You can keep using your current version.";
+                    text.append(sub);
+                }
+                // Logging in: with Patreon or Thangs. Who bought the addon
+                // once has no membership to log in with.
+                thangs.hidden = !needsLogin || !!u.loginWaiting || st !== 'update_available';
+                if (needsLogin) {
+                    const once = document.createElement('button');
+                    once.type = 'button';
+                    once.className = 'update-once update-line';
+                    once.textContent = 'Bought once on Thangs? Download it there';
+                    once.addEventListener('click', function() { post('bought_once'); });
+                    text.append(once);
+                }
                 action.textContent = st === 'installing' ? 'Installing…'
                     : !needsLogin ? 'Download & Install'
-                    : (u.loginWaiting ? 'Waiting for Patreon login…' : 'Log in with Patreon');
+                    : (u.loginWaiting ? 'Waiting for login…' : 'Log in with Patreon');
                 action.title = needsLogin ? 'Log in with your Patreon account in the browser to install Premium updates'
                     : 'Download and install the new version. Blender must be restarted afterwards.';
             }
@@ -5271,11 +5843,15 @@ __COMMON_CSS__
                     })
                     .catch(function() { timer = setTimeout(poll, 10000); });
             }
-            action.addEventListener('click', function() {
+            function run(what) {
                 action.disabled = true;
-                action.textContent = next === 'install' ? 'Installing…' : 'Waiting for Patreon login…';
-                post(next).then(function() { clearTimeout(timer); timer = setTimeout(poll, 1500); });
-            });
+                thangs.hidden = true;
+                action.textContent = what === 'install' ? 'Installing…' : 'Waiting for login…';
+                post(what).then(function() { clearTimeout(timer); timer = setTimeout(poll, 1500); });
+            }
+            action.addEventListener('click', function() { run(next); });
+            thangs.addEventListener('click', function() { run('login_thangs'); });
+            renew.addEventListener('click', function() { post('renew'); });
             $('updateClose').addEventListener('click', function() {
                 banner.hidden = true;
                 post('dismiss');

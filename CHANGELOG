@@ -1,5 +1,5 @@
 Version 4.1.0
-Upcoming
+21.12.2026
 
 Added: Post-processing page — a 3D view of your maps with every post-processing tool, its own undo, an exploded view, a land-cover reference plane, a Model Info panel with generation notes (generation time, element source and elements disabled in the preview), a "My Maps" library to save and reopen maps, and Text/SVG support for Medal Holder and Backplate plates
 Added: Trees tool — places printable trees on the map's forests or by hand on maps of any scale, in several crown shapes, and warns when crowns get too thin to print
