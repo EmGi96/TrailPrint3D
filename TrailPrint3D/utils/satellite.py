@@ -1674,6 +1674,7 @@ def create_satellite_plane(
     max_lon,
     z_height,
     debug_photo_tiled=None,
+    mapped_out=None,
 ):
     """Create (or replace) a flat, unlit reference plane textured with the
     ESA WorldCover land-cover map.
@@ -1711,8 +1712,13 @@ def create_satellite_plane(
     if landcover_image is None:
         return None
 
+    mapped = landcover_class_grid() if mapped_out is not None else None
     _denoise_landcover_image(landcover_image, corners)
     _apply_landcover_exclusions(landcover_image, min_lat, max_lat, min_lon, max_lon)
+    if mapped is not None:
+        mapped[landcover_class_grid() < 0] = -1  # switched-off areas
+        mapped_out["classes"] = mapped
+        mapped_out["bounds"] = (min_lat, min_lon, max_lat, max_lon)
 
     obj = _build_reference_plane(
         SATELLITE_PLANE_NAME,

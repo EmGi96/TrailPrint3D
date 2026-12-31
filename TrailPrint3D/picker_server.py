@@ -104,6 +104,9 @@ _MODEL_PREVIEW_PATH = pathlib.Path(tempfile.gettempdir()) / 'trailprint_model_pr
 _pending_post_process: 'queue.Queue[dict]' = queue.Queue()
 _post_process_job: dict = {'status': 'idle', 'seq': None, 'version': 0, 'result': None}
 _POST_PROCESS_GLB_PATH = pathlib.Path(tempfile.gettempdir()) / 'trailprint_post_process.glb'
+# The painted picture for the page's Compare (utils/paint_picture.py), taken
+# from the map on the main thread with the page info: GET /post_process_paint.png
+_post_process_paint: dict = {'png': None}
 
 # Every generator page's export-folder button (assets/export_folder.js).
 # 'scene' is the scene's own Export Path and 'default' the Default Export
@@ -685,6 +688,10 @@ def post_process_job() -> dict:
 
 def post_process_glb_path() -> pathlib.Path:
     return _POST_PROCESS_GLB_PATH
+
+
+def set_post_process_paint(png: bytes | None) -> None:
+    _post_process_paint['png'] = png
 
 
 # Update notice on the Post-processing page (GET /update_status, POST
@@ -2298,6 +2305,19 @@ class _Handler(BaseHTTPRequestHandler):
                 return
             self.send_response(200)
             self.send_header('Content-Type', 'model/gltf-binary')
+            self.send_header('Content-Length', str(len(body)))
+            self.send_header('Cache-Control', 'no-store')
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if self.path == '/post_process_paint.png' or self.path.startswith('/post_process_paint.png?'):
+            body = _post_process_paint['png']
+            if body is None:
+                self.send_response(404)
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.send_header('Content-Type', 'image/png')
             self.send_header('Content-Length', str(len(body)))
             self.send_header('Cache-Control', 'no-store')
             self.end_headers()

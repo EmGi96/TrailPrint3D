@@ -474,6 +474,10 @@ def coloring_main(
 
     pos_geoms = []
     neg_geoms = []
+    # For Compare's painted picture (paint_picture.py), which has everything
+    # as it is mapped: also the holes that are too small for this map.
+    _picture = gen.runtime.paintPicture if not planned else None
+    _small_holes = []
     river_lines = []  # their middle lines
     river_geoms = []  # WATER ribbons built from open ways (rivers/streams), tracked separately so smoothing can skip only these
     _dbg_filtered_small = []  # polygons dropped for being below col_Area (debug only)
@@ -659,8 +663,11 @@ def coloring_main(
                 neg_geoms.append(poly)
                 waterCreated += 1
             else:
-                if bpy.app.debug and poly is not None and not poly.is_empty:
-                    _dbg_filtered_small.append(poly)
+                if poly is not None and not poly.is_empty:
+                    if _picture is not None:
+                        _small_holes.append(poly)
+                    if bpy.app.debug:
+                        _dbg_filtered_small.append(poly)
                 waterDeleted += 1
 
         # Process standalone ways: closed → polygon, open → buffered ribbon
@@ -868,6 +875,13 @@ def coloring_main(
             lines_out["polygon"] = _line_geom
             if final_geom is None or final_geom.is_empty:
                 return _COLORING_EMPTY  # nothing left to color
+
+    if _picture is not None and not _picture.has_landcover:
+        _picture.draw(
+            kind,
+            _g2d.subtract(final_geom, _g2d.union(_small_holes)) if _small_holes else final_geom,
+            separate=elementMode == own_modes.SINGLE,
+        )
 
     # DEBUG: dump the exact Shapely geometry at each stage as stacked wireframes so
     # the raw rings (incl. self-intersections / slivers) can be inspected directly.

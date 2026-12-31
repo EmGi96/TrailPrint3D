@@ -9,6 +9,7 @@ from bpy.app.translations import pgettext_rpt as _rpt
 from bpy.app.translations import pgettext_tip as _tip
 
 from .. import constants as const
+from . import paint_picture
 from .color import material_to_srgb, set_material_srgb
 
 COLOR_ROLES = (
@@ -674,6 +675,7 @@ def recolor_object_materials(objects, colors):
                 slot.material = target
             set_material_srgb(target, colors[role])
             changed += 1
+        paint_picture.recolor(obj, colors)
     return changed
 
 

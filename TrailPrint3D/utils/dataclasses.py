@@ -160,6 +160,11 @@ class RuntimeState:
     # the finished map gets when that isn't mapOutline (a rotated shape).
     keepEdge: object = False
     outerEdge: object = None
+    # The map as Paint would color it, for Post-processing's Compare
+    # (paint_picture.PaintCanvas), and WorldCover's classes for it as they are
+    # mapped ({"classes", "bounds"}).
+    paintPicture: object = None
+    landcoverMapped: dict = field(default_factory=dict)
 
 
 @dataclass

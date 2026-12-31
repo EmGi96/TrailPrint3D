@@ -59,6 +59,7 @@ TrailPrint3D/                 - Blender addon package (installed as a Blender ex
     mesh_ops.py                  - bmesh utilities
     metadata.py                  - custom property helpers
     osm.py                       - Overpass / OSM fetching and caching
+    paint_picture.py             - the map as Paint would color it, for Post-processing's Compare
     presets.py                   - CSV preset load/save
     primitives.py                - curve / mesh creation helpers
     scene.py                     - scene-level helpers (show_message_box, etc.)
@@ -88,6 +89,7 @@ tests/                         - standalone test suite, run inside Blender's own
   test_geometry2d.py            - unit tests for utils/geometry2d.py
   test_gpx.py                   - tests for the GPX reader
   test_osm_pipeline.py          - unit/integration tests for the OSM data pipeline
+  test_paint_picture.py         - Compare's painted picture: what is drawn, where, and what the page gets
   test_post_process.py          - Post-processing page backend: targets, apply/undo of every tool, GLB, previews
   test_updater.py               - unit tests for updater.py
   Resources/                    - GPX/GeoJSON fixture files used by the tests above

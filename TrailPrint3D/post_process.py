@@ -41,7 +41,7 @@ from mathutils import Vector  # type: ignore
 
 from . import constants as const
 from . import temp
-from .utils import own_modes
+from .utils import own_modes, paint_picture
 from .utils.osm import trees as osm_trees
 from .utils.plate_settings import keep_old_border, upgrade_built_plate
 from .utils.trail_strips import PART_OF_KEY
@@ -1893,6 +1893,35 @@ def _generation_seconds(map_obj):
     return seconds if math.isfinite(seconds) and seconds > 0 else None
 
 
+def is_paintable(obj) -> bool:
+    """Whether *obj* would be paint on a painted map: the map itself, and the
+    element, road, line and trail pieces cut out of it."""
+    kind = obj.get("Object type")
+    if kind == "MAP":
+        return True
+    if PART_OF_KEY in obj or kind == "BUILDINGS":
+        return False
+    if kind in {"ROADS", "TRAIL"}:
+        return _export_group(obj) == 0
+    return isinstance(obj.get("elementMode"), str)
+
+
+def paint_picture_info(map_obj, companions):
+    """(what the page needs for Compare with the painted colors, its PNG), or
+    (None, None) for a map without the picture (utils/paint_picture.py)."""
+    import zlib
+
+    picture = paint_picture.read(map_obj)
+    bounds = paint_picture.world_bounds(map_obj, picture) if picture else None
+    if bounds is None:
+        return None, None
+    # The colors as the map has them now.
+    now = map_palette(map_obj, companions)
+    colors = [(now.get(role) or old).upper() for role, old in zip(picture["roles"], picture["colors"])]
+    png = paint_picture.png(picture, colors)
+    return {"url": f"/post_process_paint.png?v={zlib.crc32(png):08x}", "bounds": bounds, "colors": colors}, png
+
+
 def map_info(context, map_obj, companions, index, tree_data=None):
     """*tree_data*: utils/tree_memory.load(), read once for every map."""
     from . import operators
@@ -2518,6 +2547,7 @@ class PostProcessSession:
         return picker_server.build_color_styles_state(context.scene.tp3d)
 
     def info(self, context):
+        from . import picker_server
         from .utils import tree_memory
 
         maps, companions = self.page_objects(context)
@@ -2526,7 +2556,12 @@ class PostProcessSession:
                  else map_info(context, m, companions, i, tree_data)
                  for i, m in enumerate(maps)]
         ranges = [i["colorRange"] for i in infos if i["colorRange"]]
+        # Only for one whole map, not tiles or puzzle pieces.
+        paint, png = (paint_picture_info(maps[0], companions)
+                      if len(maps) == 1 and not (self.puzzle or self.accessory) else (None, None))
+        picker_server.set_post_process_paint(png)
         return {
+            "paintPicture": paint,
             "maps": infos,
             "colorRange": [min(r[0] for r in ranges), max(r[1] for r in ranges)] if ranges else None,
             "undo": [s.label for s in self._undo_stack],
@@ -2682,6 +2717,8 @@ class PostProcessSession:
                 # The piece printed apart from the map it is a part of.
                 "printsWith": obj.get(PART_OF_KEY) if obj.get(PART_OF_KEY) in names else None,
                 "backplate": obj.name in backplate,
+                # Compare with the painted colors recolors these.
+                "paintable": is_paintable(obj),
             }))
         parts.extend(_satellite_preview_parts(context, maps, bool(bpy.app.debug)))
         return write_scene_glb(path, parts, context.evaluated_depsgraph_get())
