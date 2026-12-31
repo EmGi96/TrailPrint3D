@@ -20,6 +20,7 @@ import time
 import uuid
 from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 from typing import cast
+from urllib.parse import unquote
 
 from . import constants as const
 
@@ -2589,7 +2590,6 @@ class _Handler(BaseHTTPRequestHandler):
                          '/delete_slicer_profile', '/rename_slicer_profile'):
             # Answered once the main thread has handled the request
             # (process_slicer_profile_requests): {ok, message, state}.
-            from urllib.parse import unquote
 
             length = int(self.headers.get('Content-Length', 0))
             body = self.rfile.read(length)
@@ -2878,8 +2878,11 @@ class _Handler(BaseHTTPRequestHandler):
                 '/upload_geojson': 'boundary.geojson',
                 '/upload_svg': 'shape.svg',
             }
-            raw_name = self.headers.get('X-Filename', default_names[self.path])
-            safe = ''.join(c if c.isalnum() or c in '-_.' else '_' for c in raw_name)
+            raw_name = unquote(self.headers.get('X-Filename', default_names[self.path]))
+            raw_name = pathlib.Path(raw_name).name
+            safe = ''.join(c if c.isalnum() or c in '-_.' else '_' for c in raw_name).lstrip('.')
+            if not safe:
+                safe = default_names[self.path]
             out_path = pathlib.Path(tempfile.gettempdir()) / f'trailprint_{safe}'
             try:
                 out_path.write_bytes(body)

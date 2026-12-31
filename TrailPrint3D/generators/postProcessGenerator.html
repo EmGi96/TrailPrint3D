@@ -4494,7 +4494,7 @@ __COMMON_CSS__
 
         function uploadFile(file, endpoint) {
             return file.arrayBuffer().then(function(buf) {
-                return fetch(BASE + endpoint, { method: 'POST', headers: { 'X-Filename': file.name }, body: buf });
+                return fetch(BASE + endpoint, { method: 'POST', headers: { 'X-Filename': encodeURIComponent(file.name) }, body: buf });
             }).then(function(r) {
                 if (!r.ok) throw new Error('upload failed');
                 return r.json();
