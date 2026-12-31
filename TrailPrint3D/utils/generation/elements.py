@@ -9,7 +9,7 @@ from bpy.app.translations import pgettext_rpt as _rpt
 from ... import constants as const
 from ... import progress as _progress
 from ... import temp
-from .. import own_modes
+from .. import own_modes, paint_picture
 from ..dataclasses import GenerationContext, GenerationError
 from ..keep_edge import outer_edge, strip_thin, warn_left_out
 from ..min_area import min_area
@@ -407,6 +407,7 @@ def _rg_build_terrain_elements(
     gen.runtime.plannedAreas = {}
     gen.runtime.ski = ski_piece(bpy.context.scene.tp3d)
     gen.runtime.built = None
+    gen.runtime.paintPicture = paint_picture.begin(gen, bpy.context.scene.tp3d)
     _bld_mod._puzzle_buildings_data = None
     from ..terrain import (  # deferred to avoid circular import at load time
         _COLORING_EMPTY,
@@ -719,6 +720,10 @@ def _rg_build_terrain_elements(
                     _sources[key] = _region_out
                 if _lines_out and _lines_out.get("polygon") is not None:
                     terrain.setdefault("_line_polys", {})[key.upper()] = _lines_out["polygon"]
+                    if gen.runtime.paintPicture is not None and own_modes.strip_apart(tp3d, key):
+                        gen.runtime.paintPicture.draw(
+                            f"{key.upper()}_LINES", _lines_out["polygon"], separate=True
+                        )
                     if _result is _COLORING_EMPTY:
                         _result = _COLORING_PAINTED  # lines only: still "done"
                 if key == "water":
@@ -846,6 +851,14 @@ def _rg_build_terrain_elements(
             # No coastline in this area -- see the combined branch above.
             _ov.set_fetch_empty("water")
 
+    if gen.runtime.paintPicture is not None:
+        from .. import geometry2d as _g2d
+
+        _region = gen.runtime.paintedRegions.get("OCEAN")
+        if _region is None and terrain["ocean"] is not None:
+            _region = _g2d.footprint_with_holes(terrain["ocean"], down_only=True)
+        gen.runtime.paintPicture.draw("OCEAN", _region, separate=_water_mode == own_modes.SINGLE)
+
     if terrain["ocean"] is not None and is_planned(gen, "ocean"):
         from .. import geometry2d as _g2d
 
@@ -883,6 +896,7 @@ def _rg_build_terrain_elements(
             bpy.data.objects.remove(_water_surface, do_unlink=True)
 
     gen.runtime.elements = terrain
+    paint_picture.finish(gen, tp3d)
 
     return terrain
 
@@ -1022,6 +1036,10 @@ def _rg_build_buildings_and_roads(
             )
             if result is not None:
                 roads, roads_polygon = result
+                if gen.runtime.paintPicture is not None and (
+                    _roads_full_depth or (gen.texture.useTexture and gen.texture.texRoads)
+                ):
+                    gen.runtime.paintPicture.draw("ROADS", roads_polygon, separate=_roads_full_depth)
                 roads_polygon = _beside_railways(gen, terrain, roads_polygon, _roads_full_depth)
                 if roads_polygon is None:
                     bpy.data.objects.remove(roads, do_unlink=True)

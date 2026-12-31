@@ -30,9 +30,11 @@ from ..constants import (
     _RASTER_ORDER,
     _UV_LAYER_NAME,
 )
+from . import paint_picture
 from .color import material_to_srgb
 from .color_styles import (
     ROLE_NAMES,
+    material_role,
     material_role_colors,
     read_mesh_color_roles,
     write_mesh_color_roles,
@@ -523,7 +525,10 @@ def bake_trail_into_texture(terrain_obj, trail_polygon, material=None):
         if material is not None
         else _named_material_srgb("TRAIL")
     )
-    return bake_polygon_into_texture(terrain_obj, trail_polygon, srgb)
+    if not bake_polygon_into_texture(terrain_obj, trail_polygon, srgb):
+        return False
+    paint_picture.add_painted_trail(terrain_obj, trail_polygon, material_role(material) or "TRAIL", srgb)
+    return True
 
 
 def bake_polygon_into_texture(terrain_obj, polygon, srgb, undo=False):

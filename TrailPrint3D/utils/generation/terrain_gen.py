@@ -490,6 +490,7 @@ def _rg_create_satellite_plane(gen: GenerationContext):
         max_lon,
         z_height,
         debug_photo_tiled=result.get("photo"),
+        mapped_out=gen.runtime.landcoverMapped if gen.runtime.keepEdge else None,
     )
 
 

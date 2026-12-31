@@ -418,6 +418,15 @@ __COMMON_CSS__
         #compareSplit .compare-handle:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
         #compareSplit .compare-label { position: absolute; top: calc(50% + 26px); padding: 3px 10px; background: rgba(26,26,26,0.88);
             border: 1px solid var(--border); border-radius: 4px; font-size: 12px; color: var(--text-primary); white-space: nowrap; }
+        #compareChoice { position: absolute; top: 56px; left: 12px; z-index: 10; display: flex; align-items: center; gap: 6px;
+            padding: 4px 6px 4px 10px; background: rgba(26,26,26,0.88); border: 1px solid var(--border); border-radius: 8px;
+            font-size: 12px; color: var(--text-secondary); white-space: nowrap; }
+        #compareChoice[hidden] { display: none; }
+        #compareChoice button { padding: 4px 10px; background: transparent; color: var(--text-secondary); border: 1px solid transparent; border-radius: 6px;
+            cursor: pointer; font: inherit; }
+        #compareChoice button:hover:not(:disabled) { background: var(--surface-raised); color: var(--text-primary); }
+        #compareChoice button[aria-pressed="true"] { background: var(--accent); color: #fff; }
+        #compareChoice button:disabled { opacity: 0.45; cursor: default; }
         #compareSplit .compare-before { right: calc(100% - var(--split) + 10px); }
         #compareSplit .compare-after { left: calc(var(--split) + 10px); }
         /* Tutorials (+ Upgrade in the free version), top centre of the 3D
@@ -902,9 +911,14 @@ __COMMON_CSS__
 
     <div id="viewportColumn" role="main" tabindex="-1" aria-label="3D view">
         <div id="viewport"></div>
+        <div id="compareChoice" role="group" aria-label="Compare with" hidden>
+            <span>Compare with</span>
+            <button type="button" id="compareWithOriginal" aria-pressed="false" title="The map as it was before you used a tool">Original</button>
+            <button type="button" id="compareWithPainted" aria-pressed="false" title="The same map with every mapped area in its color: shows what Single Extruder Mode changed or left out">Painted</button>
+        </div>
         <div id="compareSplit" hidden>
             <div class="compare-line"></div>
-            <button type="button" class="compare-handle" id="compareHandle" aria-label="Move the original/now split (arrow keys)"
+            <button type="button" class="compare-handle" id="compareHandle" aria-label="Move the split (arrow keys)"
                     title="Drag to move the split">⇔</button>
             <span class="compare-label compare-before">Original</span>
             <span class="compare-label compare-after">Now</span>
@@ -954,7 +968,7 @@ __COMMON_CSS__
             <button type="button" id="viewFit" title="Fit everything in view">Fit</button>
             <button type="button" id="viewRotate" aria-pressed="false" title="Slowly turn the map around its center">Rotate</button>
             <button type="button" id="viewExplode" aria-pressed="false" title="Lift the parts apart to see each piece -- the lower a part starts, the lower it stays" hidden>Explode</button>
-            <button type="button" id="viewCompare" aria-pressed="false" title="Split view: the original map (as this page opened it, before post-processing) on the left, as it is now on the right" hidden>Compare</button>
+            <button type="button" id="viewCompare" aria-pressed="false" title="Split view: compare the map with its original (before post-processing) or, in Single Extruder Mode, with its painted colors" hidden>Compare</button>
             <button type="button" id="frameToggle" title="Show or hide the puzzle frame" hidden>Hide frame</button>
             <button type="button" id="backplateToggle" title="Show or hide the backplate. While it's hidden, Text, SVG and Bottom Mark on the underside go into the map instead of the backplate" hidden>Hide Backplate</button>
             <button type="button" id="dimToggle" title="Show or hide the map's width dimension and scale" hidden>Hide label</button>
@@ -969,7 +983,7 @@ __COMMON_CSS__
             <span class="help-icon" tabindex="0" aria-label="3D view help">?</span>
             <div class="help-tip" role="tooltip">
                 <div><b>Rotate:</b> drag with the left mouse button. <b>Pan:</b> right button. <b>Zoom:</b> mouse wheel.</div>
-                <div><b>Compare:</b> after applying a step, shows the original map (as this page opened it, e.g. right after generating) on the left and as it is now on the right. Drag the round handle to move the split.</div>
+                <div><b>Compare:</b> after applying a step, shows the original map (as this page opened it, e.g. right after generating) on the left and as it is now on the right. Maps with Single Extruder pieces can also be compared with their painted colors, right after generating. Drag the round handle to move the split.</div>
                 <div><b>Keyboard:</b> press <b>?</b> for the shortcuts.</div>
                 <div><b>Text, SVG, Heightmap, Pin:</b> click on the map to place, drag the preview to move it. For exact placement, type the X/Y position (mm from the map center, marked by the blue cross).</div>
                 <div><b>Dovetails:</b> click the balls on the tile edges to switch a side on or off.</div>
@@ -1738,6 +1752,7 @@ __COMMON_CSS__
                         }
                     });
                     modelRoot.add(gltf.scene);
+                    paintMaterials(meshes);
                     captureOriginal();
                     updateTileLook();
                     updateFrameLook();
@@ -1932,8 +1947,7 @@ __COMMON_CSS__
                 disposeModel();
             }
             modelIsOriginal = false;
-            $('viewCompare').hidden = !originalRoot.children.length;
-            if (!originalRoot.children.length) setCompare(false);
+            updateCompare();
         }
         // After a load: the first model with a map in it is the Original.
         function captureOriginal() {
@@ -1946,7 +1960,7 @@ __COMMON_CSS__
             $('compareSplit').style.setProperty('--split', (compareSplit * 100).toFixed(2) + '%');
         }
         function setCompare(on) {
-            on = !!on && originalRoot.children.length > 0;
+            on = !!on && compareMode() !== null;
             if (on === compareOn) return;
             compareOn = on;
             if (on) {
@@ -1957,6 +1971,7 @@ __COMMON_CSS__
             }
             $('compareSplit').hidden = !on;
             $('viewCompare').setAttribute('aria-pressed', on ? 'true' : 'false');
+            updateCompare();
         }
         $('viewCompare').addEventListener('click', function() { setCompare(!compareOn); });
         (function() {
@@ -1980,6 +1995,138 @@ __COMMON_CSS__
                 else if (e.key === 'Escape') { e.preventDefault(); setCompare(false); $('viewCompare').focus(); }
             });
         })();
+        // Compare with the painted colors (utils/paint_picture.py):
+        // both halves show the same Single Extruder parts, the left one in the
+        // colors Paint would give them, taken from a picture seen from above.
+        // Only faces that point up, and only where a part still has one of the
+        // map's own colors: snow, text or height colors added later stay.
+        // The picture is in memory only while this is on.
+        const PAINT_COLORS = 48;
+        const paintUniforms = {
+            uPaintOn: { value: 0 },
+            uPaintMap: { value: null },
+            uPaintBounds: { value: new THREE.Vector4(0, 0, 1, 1) },
+            uPaintCount: { value: 0 },
+            uPaintColor: { value: Array.from({ length: PAINT_COLORS }, function() { return new THREE.Color(); }) },
+        };
+        let compareWith = null;    // 'original' | 'painted': what was picked, else what there is
+        let paintLoaded = null;    // the shown picture's address
+        let paintTicket = 0;
+        function paintInfo() { return info.paintPicture || null; }
+        function hasOriginal() { return originalRoot.children.length > 0; }
+        function compareMode() {
+            if (compareWith === 'painted' && paintInfo()) return 'painted';
+            if (hasOriginal()) return 'original';
+            return paintInfo() ? 'painted' : null;
+        }
+        function dropPaint() {
+            paintTicket++;
+            paintLoaded = null;
+            const tex = paintUniforms.uPaintMap.value;
+            paintUniforms.uPaintMap.value = null;
+            if (tex) tex.dispose();
+        }
+        function loadPaint(paint) {
+            if (paintLoaded === paint.url) return;
+            dropPaint();
+            paintLoaded = paint.url;
+            const ticket = paintTicket;
+            fetch(BASE + paint.url).then(function(r) {
+                if (!r.ok) throw new Error('HTTP ' + r.status);
+                return r.blob();
+            }).then(function(blob) {
+                return createImageBitmap(blob, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+            }).then(function(image) {
+                if (ticket !== paintTicket) { image.close(); return; }
+                const tex = new THREE.Texture(image);
+                tex.flipY = false;   // north is the picture's first row
+                tex.colorSpace = THREE.SRGBColorSpace;
+                tex.minFilter = THREE.LinearMipmapLinearFilter;
+                tex.magFilter = THREE.LinearFilter;
+                tex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+                tex.onUpdate = function() { image.close(); tex.onUpdate = null; };
+                tex.needsUpdate = true;
+                paintUniforms.uPaintBounds.value.fromArray(paint.bounds);
+                const colors = paint.colors.slice(0, PAINT_COLORS);
+                colors.forEach(function(hex, i) { paintUniforms.uPaintColor.value[i].set(hex); });
+                paintUniforms.uPaintCount.value = colors.length;
+                paintUniforms.uPaintMap.value = tex;
+            }).catch(function(err) {
+                if (ticket !== paintTicket) return;
+                console.error(err);
+                setStatus('Could not load the painted colors.', 'error');
+                setCompare(false);
+            });
+        }
+        // The button, the choice and the labels, after anything they depend on changed.
+        function updateCompare() {
+            const paint = paintInfo(), mode = compareMode();
+            $('viewCompare').hidden = !mode;
+            if (!mode && compareOn) { setCompare(false); return; }
+            // What is being compared stays when a tool or a new palette changes the map.
+            if (compareOn && paint) compareWith = mode;
+            const painted = compareOn && mode === 'painted';
+            if (painted) loadPaint(paint); else dropPaint();
+            $('compareChoice').hidden = !compareOn || !paint;
+            $('compareWithOriginal').disabled = !hasOriginal();
+            $('compareWithOriginal').setAttribute('aria-pressed', mode === 'original' ? 'true' : 'false');
+            $('compareWithPainted').setAttribute('aria-pressed', mode === 'painted' ? 'true' : 'false');
+            document.querySelector('#compareSplit .compare-before').textContent = mode === 'painted' ? 'Painted' : 'Original';
+            document.querySelector('#compareSplit .compare-after').textContent = mode === 'painted' ? 'Single Extruder' : 'Now';
+        }
+        ['Original', 'Painted'].forEach(function(name) {
+            $('compareWith' + name).addEventListener('click', function() {
+                compareWith = name.toLowerCase();
+                updateCompare();
+            });
+        });
+        // Gives the parts that would be paint (userData.paintable) the picture's color.
+        function paintMaterials(meshes) {
+            meshes.forEach(function(m) {
+                if (!m.userData || !m.userData.paintable || !m.material.onBeforeCompile) return;
+                const inner = m.material.onBeforeCompile;
+                m.material.onBeforeCompile = function(shader, gl) {
+                    inner.call(this, shader, gl);
+                    Object.assign(shader.uniforms, paintUniforms);
+                    shader.vertexShader = 'varying vec3 vPaintAt;\n' + shader.vertexShader.replace('#include <begin_vertex>',
+                        '#include <begin_vertex>\n vPaintAt = vec3(position.xy, normal.z);');
+                    shader.fragmentShader = [
+                        'varying vec3 vPaintAt; uniform float uPaintOn; uniform sampler2D uPaintMap; uniform vec4 uPaintBounds;',
+                        'uniform int uPaintCount; uniform vec3 uPaintColor[' + PAINT_COLORS + '];',
+                    ].join('\n') + '\n' + shader.fragmentShader.replace('#include <color_fragment>', [
+                        '#include <color_fragment>',
+                        // Read outside the condition: its mipmap level needs the neighboring pixels.
+                        ' vec2 paintUv = vec2(vPaintAt.x - uPaintBounds.x, uPaintBounds.w - vPaintAt.y) / (uPaintBounds.zw - uPaintBounds.xy);',
+                        ' vec3 paintColor = texture2D(uPaintMap, paintUv).rgb;',
+                        ' if (uPaintOn > 0.5 && vPaintAt.z > 0.01) {',
+                        '  for (int i = 0; i < ' + PAINT_COLORS + '; i++) {',
+                        '   if (i >= uPaintCount) break;',
+                        '   if (distance(diffuseColor.rgb, uPaintColor[i]) < 0.002) { diffuseColor.rgb = paintColor; break; }',
+                        '  }',
+                        ' }',
+                    ].join('\n'));
+                };
+                m.material.customProgramCacheKey = function() { return 'tp3d-paint ' + inner.toString(); };
+            });
+        }
+        // Two passes over the same parts: painted left of the line, as printed right of it.
+        function renderPainted() {
+            const w = container.clientWidth, h = container.clientHeight;
+            const split = Math.round(w * compareSplit);
+            const extras = [overlayRoot, placementRoot, guideRoot, thresholdRoot];
+            const shown = extras.map(function(g) { return g.visible; });
+            extras.forEach(function(g) { g.visible = false; });
+            renderer.setScissorTest(true);
+            renderer.setViewport(0, 0, w, h);
+            paintUniforms.uPaintOn.value = paintUniforms.uPaintMap.value ? 1 : 0;
+            renderer.setScissor(0, 0, split, h);
+            previewAo.draw();
+            paintUniforms.uPaintOn.value = 0;
+            renderer.setScissor(split, 0, w - split, h);
+            previewAo.draw();
+            renderer.setScissorTest(false);
+            extras.forEach(function(g, i) { g.visible = shown[i]; });
+        }
         // Two passes clipped to either side of the line: original, then now.
         function renderCompare() {
             const before = originalRoot;
@@ -2018,7 +2165,8 @@ __COMMON_CSS__
             underLight.intensity = fromBelow ? 1.1 : 0.2;
             previewAo.frame();
             headLight.target.position.copy(controls.target);
-            if (compareOn) renderCompare();
+            if (compareOn && compareMode() === 'painted') renderPainted();
+            else if (compareOn) renderCompare();
             else previewAo.draw();
         }
         animate();
@@ -2389,6 +2537,7 @@ __COMMON_CSS__
             updateBackplateUI();
             updateBackplateTextUI();
             renderPalette();
+            updateCompare();
         }
 
         function updateBadges() {
