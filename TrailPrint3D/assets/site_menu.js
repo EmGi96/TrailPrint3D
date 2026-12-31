@@ -38,6 +38,23 @@
         menu.className = 'tp3d-menu';
         menu.hidden = true;
         menu.setAttribute('aria-label', 'More pages');
+        // Map files (map_file.js).
+        var file = document.createElement('input');
+        file.type = 'file';
+        file.accept = '.tp3d,application/json';
+        file.hidden = true;
+        file.addEventListener('change', function() {
+            var picked = file.files[0];
+            file.value = '';
+            if (picked) window.tp3dOpenMapFile(picked);
+        });
+        var open = document.createElement('button');
+        open.type = 'button';
+        var openNote = document.createElement('small');
+        openNote.textContent = 'Build a map again from a .tp3d file';
+        open.append('Open map file', openNote);
+        open.addEventListener('click', function() { close(); file.click(); });
+        menu.append(open, file, document.createElement('hr'));
         LINKS.forEach(function(item) {
             var a = link('', item[2]);
             var note = document.createElement('small');
@@ -88,7 +105,7 @@
             } else if (e.key === 'Tab' && !e.shiftKey && document.activeElement === button) {
                 // The menu is at the end of the page: Tab goes from the button into it.
                 e.preventDefault();
-                menu.querySelector('a').focus();
+                menu.querySelector('button').focus();
             }
         }, true);
         menu.addEventListener('focusout', function(e) {

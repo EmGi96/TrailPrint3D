@@ -45,6 +45,8 @@ function renderPage(index, port) {
         tokens[token] = fs.readFileSync(path.join(addon, 'assets', file), 'utf8');
     }
     // Same as picker_server.py: the sidebar's top row before picker_ui.js.
+    // map_file.js comes first, like in picker_server's _PICKER_UI_JS_PATHS.
+    tokens.PICKER_UI_JS = fs.readFileSync(path.join(addon, 'assets', 'map_file.js'), 'utf8') + '\n' + tokens.PICKER_UI_JS;
     tokens.PICKER_UI_JS = fs.readFileSync(path.join(addon, 'assets', 'site_menu.js'), 'utf8') + '\n' + tokens.PICKER_UI_JS;
     // Same as picker_server.py: the Elements tab before settings_modal.js.
     tokens.SETTINGS_MODAL_JS = fs.readFileSync(path.join(addon, 'assets', 'elements_tab.js'), 'utf8') + '\n' + tokens.SETTINGS_MODAL_JS;

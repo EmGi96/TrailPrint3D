@@ -5215,9 +5215,15 @@ class TP3D_OT_map_generator(bpy.types.Operator):
                 pass
             stay_open = bool(data.get("stay_open"))
             # Everything it makes goes into a collection of its own.
+            from . import map_file
             from .props import igc_trail_generation  # deferred
 
-            with utils.generation_collection(context, "map", "Map", history_id=data.get("history_id")):
+            # An opened map file's switched-off elements, and what this map's
+            # own map file will need -- before its settings can change.
+            map_file.merge_excluded(data)
+            recipe = map_file.capture_recipe(context.scene.tp3d, data, mp.history_entry(data.get("history_id")))
+            made = utils.generation_collection(context, "map", "Map", history_id=data.get("history_id"))
+            with made:
                 # IGC trails are always extruded. "Generate anyway" on the
                 # page's Large area warning (picker_server /size_check):
                 # this map gets every element, whatever its size limit.
@@ -5226,6 +5232,13 @@ class TP3D_OT_map_generator(bpy.types.Operator):
                 ):
                     self._apply_result(context, data)
             succeeded = True
+            if made.collection is not None and recipe is not None:
+                map_file.store_recipe(made.collection, recipe)
+                map_file.replay(
+                    context, made.collection,
+                    lambda label, i, count: _progress.SubprocessProgress.get().after_finish(
+                        _rpt("Post-processing: {step} ({number}/{count})").format(
+                            step=label, number=i, count=count)))
         except Exception as exc:
             import traceback
 

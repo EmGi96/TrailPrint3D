@@ -230,6 +230,14 @@ body { font-variant-numeric: tabular-nums; }
 #sidebar .tp3d-3mf-install-btn { margin-top: auto; }
 #sidebar .tp3d-3mf-install-btn + .tp3d-send-bar { margin-top: 0; }
 .tp3d-send-bar > .export-folder-row { margin-top: -6px; }
+/* The copy button (map_file.js), at the right end of Generate's row, or of the
+   button that asks for an export folder. */
+#tp3dCopyLink { display: grid; place-items: center; width: 46px; height: 46px; padding: 0; border: 0; border-radius: 10px;
+  background: var(--surface-raised); color: var(--text-primary); cursor: pointer; }
+#tp3dCopyLink:is(:hover, :focus-visible) { background: var(--surface-hover); color: #fff; }
+#tp3dCopyLink.copied { color: var(--send-action); }
+.tp3d-send-bar > .btn-send:has(+ #tp3dCopyLink), .tp3d-send-bar:has(> #tp3dCopyLink) > #exportFolderSlot > .btn-send { margin-right: 54px; }
+.tp3d-send-bar > #tp3dCopyLink { align-self: flex-end; margin-top: calc(-46px - var(--space-3)); }
 #sidebar > .tp3d-send-bar {
   position: sticky; bottom: calc(-1 * var(--sidebar-pad, var(--space-4))); z-index: 2; background: var(--surface-panel);
   padding-bottom: var(--sidebar-pad, var(--space-4)); margin-bottom: calc(-1 * var(--sidebar-pad, var(--space-4))); }

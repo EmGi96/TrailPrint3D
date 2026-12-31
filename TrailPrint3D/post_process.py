@@ -684,6 +684,9 @@ class Snapshot:
         # undoing anything else never reverts a palette picked meanwhile.
         self.palette = _save_palette(scene)
         self.restore_palette = False
+        # The map's stored map-file recipe from before the action, when it was
+        # recorded there (map_file.record_step) -- put back by undo.
+        self.recipe = None
 
     def mark_done(self, scene):
         """Record what the action created -- call right after it ran."""
@@ -2411,6 +2414,8 @@ class PostProcessSession:
             return self.apply(context, action, params, disabled)
         if kind == "export":
             return self.export(context, params.get("format"), params.get("name", ""))
+        if kind == "map_file":
+            return self.export_map_file(context, params.get("name", ""), params.get("clean") is not False)
         if kind == "save":
             return self.save(context, params.get("name", ""))
         if kind == "palette":
@@ -2518,6 +2523,7 @@ class PostProcessSession:
         return picker_server.build_color_styles_state(context.scene.tp3d)
 
     def info(self, context):
+        from . import map_file
         from .utils import tree_memory
 
         maps, companions = self.page_objects(context)
@@ -2542,6 +2548,8 @@ class PostProcessSession:
             # Picks the page's Export choices: 3MF keeps colors, STL/OBJ don't.
             "colored": is_multicolor(maps + companions),
             "has3mf": bool(temp.has3mf),
+            # The Export Map File button: {"available", "reason", "hasTrail"}.
+            "mapFile": map_file.status(self.current_collection(context)),
             # What the page's export-name field starts with.
             "exportName": default_export_name(context, maps) if maps else "",
             # The palette dropdown: every palette (built-in and saved), the
@@ -2660,6 +2668,30 @@ class PostProcessSession:
                 "{count} part(s) were not exported.").format(count=len(paths) - len(written))})
         return {"messages": messages}
 
+    def export_map_file(self, context, name="", clean=True):
+        """Write the shown map's map file (map_file) into the export folder.
+        *clean*: without the personal data in its trails."""
+        from . import addon_preferences, map_file
+        from . import export as tp3d_export
+
+        maps = self.maps(context)
+        collection = self.current_collection(context)
+        state = map_file.status(collection)
+        if not state["available"]:
+            return {"messages": [{"level": "ERROR", "text": state["reason"]}]}
+        folder = addon_preferences.get_export_folder(context.scene.tp3d)
+        folder = bpy.path.abspath(folder) if folder else ""
+        if not os.path.isdir(folder):
+            return {"messages": [{"level": "ERROR", "text": _rpt("Choose an export folder first.")}]}
+        name = " ".join(str(name or "").split()) or default_export_name(context, maps)
+        path = os.path.join(folder, tp3d_export._sanitize_filename(name) + map_file.EXTENSION)
+        try:
+            map_file.write(path, map_file.build(collection, maps[0], clean))
+        except (map_file.MapFileError, OSError) as exc:
+            return {"messages": [{"level": "ERROR", "text": str(exc)}]}
+        return {"messages": [{"level": "INFO", "text": _rpt("Exported {file}").format(
+            file=os.path.basename(path)) + "\n" + os.path.dirname(path)}]}
+
     def write_glb(self, context, path):
         maps, companions = self.page_objects(context)
         map_names = {m.name for m in maps}
@@ -2703,6 +2735,11 @@ class PostProcessSession:
                 "Undo history was reset because the scene was changed in Blender (Ctrl+Z or a file reload).")}]}
         _ensure_object_mode(context)
         snapshot.restore(context.scene)
+        collection = self.current_collection(context)
+        if snapshot.recipe is not None and collection is not None:
+            from .map_file import RECIPE_PROP
+
+            collection[RECIPE_PROP] = snapshot.recipe
         _select_only(context, self.maps(context))
         bpy.ops.ed.undo_push(message="Post-processing: Undo")
         self.mark_changed()
@@ -2800,11 +2837,16 @@ class PostProcessSession:
                     obj["Addon"] = const.ADDON_NAME
                 if keep_together:
                     move_to_collection(obj, home)
+        # What the map file (map_file) needs to do this again.
+        if home is not None:
+            from . import map_file
+
+            snapshot.recipe = map_file.record_step(home, action, params, maps[0])
         self._push(snapshot)
         bpy.ops.ed.undo_push(message=f"Post-processing: {self._LABELS[action]}")
         self.mark_changed()
         messages.insert(0, {"level": "INFO", "text": _rpt("{action} applied.").format(action=self._LABELS[action])})
-        return {"rebuild": True, "messages": messages}
+        return {"rebuild": True, "applied": True, "messages": messages}
 
     @staticmethod
     def _run(proxy, func, context, messages, *args):
