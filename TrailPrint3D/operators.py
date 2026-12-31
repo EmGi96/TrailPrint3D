@@ -4137,12 +4137,15 @@ def _install_when_logged_in():
 class TP3D_OT_patreon_logout(bpy.types.Operator):
     bl_idname = "tp3d.patreon_logout"
     bl_label = _("Log out")
-    bl_description = _tip("Forget the Premium login on this computer")
+    bl_description = _tip(
+        "Forget the Patreon or Thangs login on this computer. An installed Premium version keeps working"
+    )
 
     def execute(self, context):
         from . import patreon_login
 
         patreon_login.logout()
+        self.report({"INFO"}, _rpt("Logged out of the Premium login."))
         _redraw_all_areas()
         return {"FINISHED"}
 

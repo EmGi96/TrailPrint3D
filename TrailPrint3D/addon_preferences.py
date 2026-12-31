@@ -454,6 +454,22 @@ def draw_login_buttons(layout, install_after=False):
         col.operator(idname, text=text, icon='URL').install_after = install_after
 
 
+def draw_logout(layout):
+    """Until when the Patreon or Thangs login lasts, and Log out. Draws
+    nothing without a login."""
+    import time
+
+    from . import patreon_login
+
+    expiry = patreon_login.expires_at()
+    if not expiry:
+        return
+    row = layout.row(align=True)
+    until = time.strftime("%Y-%m-%d", time.localtime(expiry))
+    row.label(text=_("Logged in until {date}").format(date=until), icon='CHECKMARK')
+    row.operator("tp3d.patreon_logout", text=_("Log out"))
+
+
 def draw_bought_once(layout):
     """Buyers without a membership can't log in: where they get the update."""
     from . import patreon_login
@@ -465,17 +481,11 @@ def draw_bought_once(layout):
 def draw_patreon_login(box, premium):
     """The Patreon and Thangs login (patreon_login.py): log in, then install Premium
     (free version) or update it (Premium version) right from Blender."""
-    import time
-
     from . import patreon_login
 
     box.label(text=_("Premium login:"), icon='FUND')
-    expiry = patreon_login.expires_at()
-    if expiry:
-        row = box.row(align=True)
-        until = time.strftime("%Y-%m-%d", time.localtime(expiry))
-        row.label(text=_("Logged in until {date}").format(date=until), icon='CHECKMARK')
-        row.operator("tp3d.patreon_logout", text=_("Log out"))
+    if patreon_login.logged_in():
+        draw_logout(box)
         if not premium:
             col = box.column()
             col.scale_y = 1.3

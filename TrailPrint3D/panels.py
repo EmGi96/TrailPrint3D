@@ -180,6 +180,7 @@ def _draw_header_and_update_banner(layout, props):
         )
     else:
         layout.label(text=_("Created by: EmGi  |  v") + version_str, icon="INFO")
+    addon_preferences.draw_logout(layout)
     layout.separator()
 
 
