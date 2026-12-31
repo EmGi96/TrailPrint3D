@@ -190,6 +190,7 @@ if __name__ == "__main__":
     for _name, _test in list(globals().items()):
         if _name.startswith("test_") and callable(_test) and _only in _name:
             maps._run(_name, _test)
+    maps._reset_modes(maps._tp3d())  # run_all_tests.py runs other files in the same scene
     maps._TEMP_DIR.cleanup()
     _passed, _failed = maps._passed, maps._failed
     print(f"\n{_passed} passed, {_failed} failed")
