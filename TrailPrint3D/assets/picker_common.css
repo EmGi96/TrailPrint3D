@@ -1068,6 +1068,13 @@ input[type=range] { min-width: 0; min-height: var(--control-height); }
 .upgrade-icons { display: inline-flex; gap: 6px; vertical-align: middle; }
 .upgrade-icons svg { display: block; }
 .upgrade-links { display: flex; gap: 8px; }
+.upgrade-login { display: flex; flex-direction: column; gap: 8px; padding-top: 12px; border-top: 1px solid var(--border); }
+.upgrade-login-row { display: flex; align-items: center; gap: 8px; }
+.upgrade-login-row .btn-import { flex: 1 1 0; }
+.upgrade-login-msg { margin: 0; font-size: 0.8125rem; line-height: 1.5; color: var(--text-secondary); }
+.upgrade-login-msg.ok { color: var(--accent); }
+.upgrade-login-msg.error { color: var(--danger); }
+.upgrade-login[hidden], .upgrade-login [hidden] { display: none; }
 .upgrade-link { display: block; flex: 1 1 0; margin-top: 0; padding: 10px 12px; text-align: center; text-decoration: none; }
 .import-list { font-size: 0.8125rem; color: var(--text-secondary); line-height: 1.8; }
 .btn-import, .btn-clear { padding: 0.625rem 0.75rem; border: 1px solid var(--border);

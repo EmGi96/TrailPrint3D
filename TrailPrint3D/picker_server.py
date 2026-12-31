@@ -2317,6 +2317,10 @@ class _Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
+        if self.path == '/premium_state':
+            from . import premium_switch
+            self._send_json(premium_switch.state())
+            return
         if self.path == '/update_status':
             # The Post-processing page's update notice -- see refresh_update_state.
             body = json.dumps(_update_state).encode('utf-8')
@@ -2657,6 +2661,26 @@ class _Handler(BaseHTTPRequestHandler):
             self.send_header('Content-Length', str(len(body)))
             self.end_headers()
             self.wfile.write(body)
+            return
+        if self.path == '/premium_state':
+            # Log out / Turn Premium back on in the window behind the
+            # "✓ Premium" badge (picker_ui.js).
+            from . import premium_switch
+            length = int(self.headers.get('Content-Length', 0))
+            try:
+                action = json.loads(self.rfile.read(length)).get('action')
+            except (json.JSONDecodeError, AttributeError):
+                action = None
+            error = False
+            try:
+                if action == 'logout':
+                    premium_switch.log_out()
+                elif action == 'turn_on':
+                    premium_switch.turn_on()
+            except OSError as e:
+                print(f"TrailPrint3D: could not change the Premium login: {e}")
+                error = True
+            self._send_json({**premium_switch.state(), 'error': error})
             return
         if self.path == '/toggle_element':
             length = int(self.headers.get('Content-Length', 0))
