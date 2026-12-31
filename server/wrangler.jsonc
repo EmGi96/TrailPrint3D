@@ -8,6 +8,13 @@
   "workers_dev": false,
   "preview_urls": false,
   "routes": [{ "pattern": "premium.trailprint3d.com", "custom_domain": true }],
+  // Overture map data for the addon's Premium members (src/index.ts overture()).
+  // "0" switches it off for the addon only; maps then use OpenStreetMap. The
+  // daily limits are ADDON_DAILY_* in TrailPrint3D_WebApp's wrangler.jsonc.
+  "vars": { "OVERTURE_ENABLED": "1" },
+  // The web app's Worker, by a door that only this Worker can use. Deploy the
+  // web app first: it has to have the AddonOverture entrypoint.
+  "services": [{ "binding": "OVERTURE", "service": "trailprint3d-app", "entrypoint": "AddonOverture" }],
   // The Premium addon zips. Private: no public access. Filled by `npm run upload -- <zip>`.
   "r2_buckets": [{ "binding": "FILES", "bucket_name": "tp3d-blender-premium" }],
   // Daily login and download totals (migrations/). Read with `npm run stats`.

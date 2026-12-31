@@ -241,11 +241,13 @@ def _rg_build_osm_kind_tasks(
     return _active_kind_tasks
 
 
-def _rg_osm_fetch_settings(tp3d, map_km):
+def _rg_osm_fetch_settings(tp3d, map_km, obj_size=0.0):
     """OsmFetchSettings snapshot shared by _rg_start_osm_prefetch and
-    fetch_combined_osm_data -- must run on the main thread (reads
+    fetch_combined_osm_data (which has no one *obj_size*, see
+    overture.options) -- must run on the main thread (reads
     bpy.context.scene.tp3d)."""
     from ...props import get_road_active  # deferred to avoid circular import
+    from ..osm import overture as _overture
     from ..osm.fetch_utils import (
         OsmFetchSettings,  # deferred to avoid circular import at load time
     )
@@ -260,6 +262,7 @@ def _rg_osm_fetch_settings(tp3d, map_km):
         water_small_rivers=bool(tp3d.show_water and tp3d.col_wMinorActive),
         water_big_rivers=bool(tp3d.show_water and tp3d.col_wMajorActive),
         exclude_alleys=True,
+        **_overture.options(tp3d, map_km, obj_size),
     )
 
 
@@ -281,7 +284,7 @@ def _rg_start_osm_prefetch(gen: GenerationContext):
     if not active_kind_tasks:
         return None, {}
 
-    fetch_settings = _rg_osm_fetch_settings(tp3d, map_km)
+    fetch_settings = _rg_osm_fetch_settings(tp3d, map_km, tp3d.objSize)
     result = {}
 
     def _run():

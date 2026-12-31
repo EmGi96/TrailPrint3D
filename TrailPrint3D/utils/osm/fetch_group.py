@@ -11,6 +11,7 @@ from ... import progress as _progress
 from .bbox_snap import snap as snap_bbox
 from .date_line import near_date_line, request_elements, wrapped_parts
 from . import extras as _extras
+from . import overture as _overture
 from . import trees as _trees
 from .fetch_utils import (
     OVERPASS_URL,
@@ -68,12 +69,22 @@ def _make_cache_path(bbox, kind, settings=None):
     }
     if near_date_line(bbox):
         payload["dateLine"] = 1  # tiles cached before date_line.py lack a side
+    if settings is not None:
+        payload.update(_overture.cache_fields(kind, bbox, settings))
     key = hashlib.sha256(
         json.dumps(payload, sort_keys=True).encode("utf-8")
     ).hexdigest()
     cache_dir = const.overpass_cache_dir
     os.makedirs(cache_dir, exist_ok=True)
     return os.path.join(cache_dir, f"{key}.json")
+
+
+def _write_cache(cache_path, data, kind):
+    try:
+        with open(cache_path, "w", encoding="utf-8") as fh:
+            json.dump(data, fh)
+    except OSError as exc:
+        print(f"[fetch_osm_combined] cache write failed for {kind}: {exc}")
 
 
 def is_cached(bbox, kind, settings, max_cache_age_hours=720):
@@ -420,6 +431,27 @@ def fetch_osm_combined(
     if not missing:
         return result
 
+    # ── 1b. Overture data, for the kinds it has ──────────────────────────
+    # Raises OvertureError: _fetch_all_kinds_parallel then starts over without,
+    # so a map is never made of both sources by accident.
+    if settings is not None and settings.overture:
+        wanted = [k for k in missing if _overture.provides(k, bbox, settings)]
+        if wanted:
+            print(f"[fetch_osm_combined] Overture: {wanted} for bbox {bbox}")
+            fetched = _overture.fetch(
+                bbox, wanted, settings, lambda message: report(f"{message}{tile_label}")
+            )
+            for kind, data in fetched.items():
+                _write_cache(_make_cache_path(bbox, kind, settings), data, kind)
+                result[kind] = (data, False)
+            missing = [k for k in missing if k not in fetched]
+        settings = settings._replace(overture=False)
+        # A kind Overture has no data for may be cached from Overpass.
+        rest = fetch_osm_combined(
+            bbox, missing, settings, semaphore, max_cache_age_hours, tile_progress, progress_callback
+        ) if missing else {}
+        return {**result, **rest}
+
     # ── 2. Build union query ──────────────────────────────────────────────
     if _build_union_query(*bbox, missing, settings) is None:
         return result
@@ -536,12 +568,7 @@ def fetch_osm_combined(
     # ── 5. Write per-kind cache files and build return value ──────────────
     for kind in missing:
         kind_data = per_kind[kind]
-        cache_path = _make_cache_path(bbox, kind, settings)
-        try:
-            with open(cache_path, "w", encoding="utf-8") as fh:
-                json.dump(kind_data, fh)
-        except OSError as exc:
-            print(f"[fetch_osm_combined] cache write failed for {kind}: {exc}")
+        _write_cache(_make_cache_path(bbox, kind, settings), kind_data, kind)
         result[kind] = (kind_data, False)
 
     return result

@@ -1100,10 +1100,18 @@ def refresh_state_snapshots(element_states: dict | None = None, settings_state: 
             _dem_path_job.update(api=settings_state['api'])
     if advanced_settings is not None:
         _Handler.advanced_settings_json = json.dumps(advanced_settings).encode('utf-8')
+    element_source = (settings_state or {}).get('elementSource') or element_source
     if element_source is not None:
         _Handler.element_source = element_source
     if color_styles is not None:
         _Handler.color_styles_json = json.dumps(color_styles).encode('utf-8')
+
+
+def _offers_overture() -> bool:
+    """Whether the pages offer Overture as an element source."""
+    from .utils.osm import overture
+
+    return overture.available()
 
 
 SUPPORT_PROMPT_EVERY = 100
@@ -2510,7 +2518,8 @@ class _Handler(BaseHTTPRequestHandler):
             .replace('__LOCATION_PANEL_JS__', _LOCATION_PANEL_JS_PATH.read_text(encoding='utf-8'))
             .replace('__ELEMENT_ICONS_JS__', _element_icons_js())
             .replace('__ELEMENT_STATES_JS__', 'var ELEMENT_STATES = ' + self.element_states_json.decode('utf-8') + ';')
-            .replace('__ELEMENT_SOURCE_JS__', 'var ELEMENT_SOURCE = ' + json.dumps(self.element_source) + ';')
+            .replace('__ELEMENT_SOURCE_JS__', 'var ELEMENT_SOURCE = ' + json.dumps(self.element_source)
+                     + ', TP3D_OVERTURE = ' + json.dumps(_offers_overture()) + ';')
             .replace('__ELEMENT_STATUS_JS__', _ELEMENT_STATUS_JS_PATH.read_text(encoding='utf-8'))
             .replace('__SETTINGS_STATE_JS__', 'var SETTINGS_STATE = ' + self.settings_state_json.decode('utf-8') + ';')
             .replace('__ADVANCED_SETTINGS_STATE_JS__', 'var ADVANCED_SETTINGS_STATE = ' + self.advanced_settings_json.decode('utf-8') + ';')
@@ -3065,7 +3074,7 @@ class _Handler(BaseHTTPRequestHandler):
                 # (read straight off ELEMENT_SOURCE/TP3D_ELEMENT_STATE by
                 # tp3dPushHistory) -- shown as a source badge + icon row under
                 # the thumbnail (history_panel.js's renderEntries).
-                if element_source in ('OSM', 'WORLDCOVER'):
+                if element_source in ('OSM', 'OVERTURE', 'WORLDCOVER'):
                     entry['elementSource'] = element_source
                 if isinstance(enabled_elements, list):
                     entry['enabledElements'] = [k for k in enabled_elements if isinstance(k, str)][:20]
@@ -3265,7 +3274,7 @@ def _size_check(payload, element_states_json: bytes, element_source) -> dict:
     from .utils.geo import limit_size_km
     from .utils.osm.prefetch import tile_bbox
 
-    if not isinstance(payload, dict) or (element_source or 'OSM') != 'OSM':
+    if not isinstance(payload, dict) or element_source == 'WORLDCOVER':
         return {'limited': []}
     bounds = payload.get('bounds') or payload.get('bbox')
     if not isinstance(bounds, dict):
@@ -3359,7 +3368,7 @@ def start_picker(result_path: str, existing_maps: list | None = None, existing_t
     active, or nothing is selected.
 
     *element_source*, if given, is the scene's tp3d.elementSource ("OSM" or
-    "WORLDCOVER") -- inlined into the page as ELEMENT_SOURCE. Every picker
+    "WORLDCOVER"; *settings_state*'s own, which can be "OVERTURE" too, comes first) -- inlined into the page as ELEMENT_SOURCE. Every picker
     page carries the __ELEMENT_SOURCE_JS__ token in its script block (see
     element_status.js/settings_modal.js), so this drives their
     element-status strip and Settings modal Elements tab, switching between
@@ -3463,7 +3472,8 @@ def start_picker(result_path: str, existing_maps: list | None = None, existing_t
         _Handler.library_dir = library.library_dir()
     except (AttributeError, ImportError, KeyError) as e:
         print(f"[TP3D picker] no map library folder: {e}")
-    _Handler.element_source = element_source or 'OSM'
+    # The settings know Overture as a source of its own (props.elementSourceChoice).
+    _Handler.element_source = (settings_state or {}).get('elementSource') or element_source or 'OSM'
     _Handler.dem_bounds_json = json.dumps(dem_bounds).encode('utf-8')
     _Handler.obj_size = obj_size or 100.0
     _Handler.html_path = html_path

@@ -94,6 +94,7 @@ def plan_prefetch(tp3d, payload):
     from ...props import any_road_active, get_road_active
     from ..geo import limit_size_km
     from ..ui_state import coloring_elements
+    from . import overture as _overture
     from .fetch_utils import OsmFetchSettings
     from .roads import TIER_TAGS
 
@@ -130,6 +131,12 @@ def plan_prefetch(tp3d, payload):
     bbox_snap.register(tile_tasks)
 
     map_km = limit_size_km(min_lat, min_lon, max_lat, max_lon)
+    # The page's Object Size only reaches the scene at Send time. Several tiles
+    # at once (multi-tile) are fetched in full detail, see prepare_combined_osm_fetch.
+    try:
+        obj_size = 0.0 if payload.get("elevationBoxes") else float(payload["objSize"])
+    except (KeyError, TypeError, ValueError):
+        obj_size = float(tp3d.objSize)
     fetch_settings = OsmFetchSettings(
         disable_cache=tp3d.disableCache,
         api_retries=tp3d.apiRetries,
@@ -139,6 +146,7 @@ def plan_prefetch(tp3d, payload):
         water_small_rivers=bool(tp3d.show_water and tp3d.col_wMinorActive),
         water_big_rivers=bool(tp3d.show_water and tp3d.col_wMajorActive),
         exclude_alleys=True,
+        **_overture.options(tp3d, map_km, obj_size),
     )
 
     kinds = []

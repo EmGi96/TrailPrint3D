@@ -26,6 +26,10 @@ class OsmFetchSettings(NamedTuple):
     # Trailing default so existing call sites (tests, older callers) that
     # don't know about this option keep working unchanged.
     exclude_alleys: bool = True
+    # Overture data instead of Overpass where it has it (overture.options).
+    overture: bool = False
+    overture_level: int = 0  # how far reduced, 0 = full detail
+    overture_ocean: bool = False  # the map gets a sea, see overture._without_seas
 
 
 # Bumped whenever a kind's Overpass filters change, so cached tiles from the

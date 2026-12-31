@@ -244,6 +244,33 @@ def _fetch_tiles_parallel(tasks, kind, semaphore, settings=None, max_workers=4):
 def _fetch_all_kinds_parallel(
     kind_task_pairs, semaphore, settings=None, max_workers=4, progress_callback=None
 ):
+    """_fetch_all_tiles, with OpenStreetMap for all of the map (and a warning)
+    when Overture data was asked for but part of it can't be had."""
+    from bpy.app.translations import pgettext_rpt as _rpt
+
+    from .. import progress as _progress
+    from .osm import overture as _overture
+
+    if settings is None or not settings.overture:
+        return _fetch_all_tiles(kind_task_pairs, semaphore, settings, max_workers, progress_callback)
+    _overture.fell_back = False
+    try:
+        return _fetch_all_tiles(kind_task_pairs, semaphore, settings, max_workers, progress_callback)
+    except _overture.OvertureError as e:
+        print(f"[overture] using OpenStreetMap instead: {e}")
+        _overture.fell_back = True
+        _progress.WarningsOverlay.add_warning(
+            _rpt("The map elements came from OpenStreetMap instead of Overture Maps: {reason}").format(
+                reason=_rpt(str(e))
+            ),
+            "warning",
+        )
+    return _fetch_all_tiles(
+        kind_task_pairs, semaphore, settings._replace(overture=False), max_workers, progress_callback
+    )
+
+
+def _fetch_all_tiles(kind_task_pairs, semaphore, settings, max_workers, progress_callback):
     """Fetch all active OSM kinds — all tiles in one parallel batch.
 
     Each unique tile bbox is fetched with a **single** Overpass union request
@@ -269,9 +296,12 @@ def _fetch_all_kinds_parallel(
     -------
     dict[kind_str -> dict[bbox -> (data_dict, from_cache_bool)]]
     Kinds with no successful tiles are present as empty dicts.
+    Raises OvertureError when *settings* asks for Overture data and a tile
+    has none.
     """
     from .osm.exclusions import filter_excluded
     from .osm.fetch_group import fetch_osm_combined  # deferred to avoid circular import
+    from .osm.overture import OvertureError
 
     # Regroup: (kind, [bboxes]) → {bbox: [kinds]} → {bbox: [kinds]}
     tile_kinds: dict = {}
@@ -281,6 +311,7 @@ def _fetch_all_kinds_parallel(
 
     results = {kind: {} for kind, _ in kind_task_pairs}
     lock = threading.Lock()
+    overture_errors = []
 
     total_tiles = len(tile_kinds)
     tile_counter = [0]  # mutable cell shared across worker threads, guarded by `lock`
@@ -299,10 +330,15 @@ def _fetch_all_kinds_parallel(
         if semaphore is not None:
             semaphore.acquire()
         try:
+            if overture_errors:  # starts over without Overture anyway
+                return
             tile_result = fetch_osm_combined(
                 bbox, kinds, settings=settings, tile_progress=tile_progress,
                 **extra_kwargs,
             )
+        except OvertureError as e:
+            overture_errors.append(e)
+            return
         except (OSError, ValueError, KeyError) as e:
             print(f"[_fetch_all_kinds_parallel] tile {bbox} failed: {e}")
             return
@@ -326,6 +362,8 @@ def _fetch_all_kinds_parallel(
             if exc:
                 print(f"[_fetch_all_kinds_parallel] worker exception: {exc}")
 
+    if overture_errors:
+        raise overture_errors[0]
     return results
 
 

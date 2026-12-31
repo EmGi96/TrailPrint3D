@@ -1853,7 +1853,7 @@ function tp3dBuildClearCacheRow() {
     return row;
 }
 
-// The two element sources and what the guide says about them (elements_tab.js).
+// The element sources and what the guide says about them (elements_tab.js).
 // Switching is element_status.js's tp3dSwitchElementSource.
 var ELEMENT_SOURCE_OPTIONS = [
     // Overpass fetches every feature in the map's bbox -- the Area Threshold
@@ -1863,6 +1863,12 @@ var ELEMENT_SOURCE_OPTIONS = [
         '• Accurate data for water, forests and 3D elements like roads and buildings.',
         '• Takes longer for large regions, since it downloads every feature inside your map — even ones too small to be visible.',
         '• Ideal for smaller maps.'
+    ] },
+    // Premium only (tp3dOffersSource, element_status.js).
+    { source: 'OVERTURE', label: 'Overture Maps', caption: [
+        '• OpenStreetMap data from our own server, with more buildings.',
+        '• Faster than OpenStreetMap, and leaves out what is too small to print on large maps.',
+        '• Needs your Patreon login. A daily limit applies.'
     ] },
     { source: 'WORLDCOVER', label: 'ESA WorldCover', caption: [
         '• Land cover from satellite images. No 3D elements.',

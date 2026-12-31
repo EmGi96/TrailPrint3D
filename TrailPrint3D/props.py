@@ -200,6 +200,21 @@ def _get_tex_use_texture_choice(self):
     return bool(self.get("tex_use_texture", True))
 
 
+def _get_element_source_choice(self):
+    from .utils.osm import overture  # deferred to avoid circular import at load time
+
+    return overture.page_source(self)
+
+
+def _set_element_source_choice(self, value):
+    from .utils.osm import overture  # deferred to avoid circular import at load time
+
+    if value not in ("", "OSM", "OVERTURE", "WORLDCOVER"):  # "": reset
+        return
+    self.elementSource = "WORLDCOVER" if value == "WORLDCOVER" else "OSM"
+    self.useOverture = value == "OVERTURE" and overture.available()
+
+
 # Road type tiers shown in the Roads UIList. `road_id` is the stable lookup
 # key (mirrors utils.osm.roads.TIER_TAGS) -- it is never translated and never
 # shown, so lookups can't break if the display name changes with locale.
@@ -1589,6 +1604,22 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
             ),
         ],
         default="OSM",
+    )  # type: ignore
+    # Premium only, and only with OSM as the source (utils/osm/overture.py): it
+    # is the same data from another server, so everything asks elementSource.
+    useOverture: BoolProperty(
+        name=_("Overture Maps"),
+        default=False,
+        description=_tip(
+            "Get the OpenStreetMap elements from our Overture Maps server: faster, and with more buildings. Needs your Patreon login"
+        ),
+    )  # type: ignore
+    # Both of them as the generator pages' one choice: "OSM", "OVERTURE" or
+    # "WORLDCOVER".
+    elementSourceChoice: StringProperty(
+        get=_get_element_source_choice,
+        set=_set_element_source_choice,
+        options={"HIDDEN", "SKIP_SAVE"},
     )  # type: ignore
 
     col_wArea: FloatProperty(

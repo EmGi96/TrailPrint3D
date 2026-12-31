@@ -536,8 +536,10 @@ function tp3dApplyHistorySettings(entry) {
             if (entry.elementSource) {
                 var src = document.createElement('span');
                 src.className = 'history-entry-source';
-                src.textContent = entry.elementSource === 'WORLDCOVER' ? 'ESA' : 'OSM';
-                src.title = entry.elementSource === 'WORLDCOVER' ? 'ESA WorldCover' : 'OpenStreetMap';
+                var names = { WORLDCOVER: ['ESA', 'ESA WorldCover'], OVERTURE: ['Overture', 'Overture Maps'] }[entry.elementSource]
+                    || ['OSM', 'OpenStreetMap'];
+                src.textContent = names[0];
+                src.title = names[1];
                 elemsRow.appendChild(src);
             }
             (entry.enabledElements || []).forEach(function(key) {

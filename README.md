@@ -102,6 +102,7 @@ TrailPrint3D downloads data from the following services. Please credit them when
 | Provider | Used for | License / Attribution |
 | --- | --- | --- |
 | [OpenStreetMap](https://www.openstreetmap.org/copyright) via the [Overpass API](https://overpass-api.de/) (fallback: [overpass.private.coffee](https://overpass.private.coffee/)) | Map Elements | © OpenStreetMap contributors, [ODbL](https://opendatacommons.org/licenses/odbl/) |
+| [Overture Maps Foundation](https://docs.overturemaps.org/attribution/) (Premium, via our own server) | Map Elements | © OpenStreetMap contributors, Overture Maps Foundation, [ODbL](https://opendatacommons.org/licenses/odbl/) |
 | [OSM Water Polygons](https://osmdata.openstreetmap.de/data/water-polygons.html) by openstreetmapdata / FOSSGIS | Ocean | © OpenStreetMap contributors, [ODbL](https://opendatacommons.org/licenses/odbl/) |
 | [ESA WorldCover](https://esa-worldcover.org/) via [Microsoft Planetary Computer](https://planetarycomputer.microsoft.com/dataset/esa-worldcover) | WorldCover terrain colors and the land-cover reference plane | © ESA WorldCover project / contains modified Copernicus Sentinel data, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
 

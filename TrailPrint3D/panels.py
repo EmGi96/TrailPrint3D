@@ -608,6 +608,17 @@ def _draw_element_box(layout, props):
         elementSource = box.row(align=True)
         elementSource.scale_y = 1.2
         elementSource.prop(props, "elementSource", expand=True, emboss=True)
+        if not temp.PREMIUMVERSION or props.elementSource != "OSM":
+            return
+        from . import patreon_login
+
+        box.prop(props, "useOverture")
+        if not props.useOverture or patreon_login.overture_token():
+            return
+        if patreon_login.status == "waiting":
+            box.label(text=_("Waiting for the Patreon login..."), icon="TIME")
+        else:
+            box.operator("tp3d.patreon_login", text=_("Log in with Patreon"), icon="URL")
 
     # Shared by OSM and ESA WorldCover: both build their elements through the
     # same paint / extruder pipeline.

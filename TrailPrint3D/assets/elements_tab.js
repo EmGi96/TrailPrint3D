@@ -728,9 +728,10 @@ function tp3dElSource() {
     var bar = tp3dEl('div', 'el-source');
     bar.appendChild(tp3dEl('span', 'el-label', 'Map data from'));
     var texts = { OSM: ['OpenStreetMap', 'OSM', 'All elements, slower on large maps'],
+        OVERTURE: ['Overture Maps', 'Overture', 'All elements, faster. Needs your Patreon login'],
         WORLDCOVER: ['ESA WorldCover', 'ESA', 'Any map size, no buildings or roads'] };
     var pick = tp3dEl('div', 'el-segments');
-    ELEMENT_SOURCE_OPTIONS.forEach(function(opt) {
+    ELEMENT_SOURCE_OPTIONS.filter(function(opt) { return tp3dOffersSource(opt.source); }).forEach(function(opt) {
         var btn = tp3dEl('button', ELEMENT_SOURCE === opt.source ? 'active' : '');
         btn.setAttribute('aria-pressed', String(ELEMENT_SOURCE === opt.source));
         btn.setAttribute('data-tp3d-source-btn', '');

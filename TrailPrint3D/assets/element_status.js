@@ -254,7 +254,7 @@ function tp3dSwitchElementSource(newSource) {
     });
 }
 
-// Small "OSM | ESA" pill toggle for the element-status row itself -- the
+// Small "OSM | Overture | ESA" pill toggle for the element-status row itself -- the
 // quick way to switch source without opening the Settings modal. Rebuilt
 // fresh on every tp3dRenderElementStatus() call (same as the chips) so its
 // active side always matches the live ELEMENT_SOURCE, including right after
@@ -316,17 +316,25 @@ function tp3dAttachSourceTip(btn, source) {
     btn.addEventListener('click', close);
 }
 
+// Overture is for Premium only: TP3D_OVERTURE comes with ELEMENT_SOURCE.
+function tp3dOffersSource(source) {
+    return source !== 'OVERTURE' || (typeof TP3D_OVERTURE !== 'undefined' && TP3D_OVERTURE);
+}
+
 function tp3dBuildCompactSourceSwitch() {
     var wrap = document.createElement('div');
     wrap.className = 'element-source-switch-compact';
     if (typeof ELEMENT_SOURCE === 'undefined') return wrap;
-    [['OSM', 'OSM'], ['WORLDCOVER', 'ESA']].forEach(function(opt) {
+    [['OSM', 'OSM', 'Switch element source to OpenStreetMap'],
+        ['OVERTURE', 'Overture', 'Switch element source to Overture Maps'],
+        ['WORLDCOVER', 'ESA', 'Switch element source to ESA WorldCover']].forEach(function(opt) {
+        if (!tp3dOffersSource(opt[0])) return;
         var btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'source-switch-btn' + (ELEMENT_SOURCE === opt[0] ? ' active' : '');
         btn.setAttribute('data-tp3d-source-btn', '');
         btn.textContent = opt[1];
-        btn.title = opt[0] === 'OSM' ? 'Switch element source to OpenStreetMap' : 'Switch element source to ESA WorldCover';
+        btn.title = opt[2];
         btn.addEventListener('click', function() { tp3dSwitchElementSource(opt[0]); });
         tp3dAttachSourceTip(btn, opt[0]);
         wrap.appendChild(btn);

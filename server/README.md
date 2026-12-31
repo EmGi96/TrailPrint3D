@@ -2,7 +2,8 @@
 
 A small Cloudflare Worker at `https://premium.trailprint3d.com`, independent of the web app.
 Patrons log in with Patreon from Blender (`TrailPrint3D/patreon_login.py`), and the addon
-downloads and installs the latest Premium version from here (`TrailPrint3D/updater.py`).
+downloads and installs the latest Premium version from here (`TrailPrint3D/updater.py`)
+and gets Overture map data (`TrailPrint3D/utils/osm/overture.py`).
 How it works is described at the top of [src/index.ts](src/index.ts).
 
 This folder is not part of the addon zip (`build.py` only packs `TrailPrint3D/`).
@@ -14,6 +15,7 @@ This folder is not part of the addon zip (`build.py` only packs `TrailPrint3D/`)
 | `/login?addon=<port>.<nonce>&edition=free\|premium` | Starts the Patreon login (opened by Blender). |
 | `/callback` | Patreon returns here; the browser then goes back to Blender on `127.0.0.1`. |
 | `/download` | The newest Premium zip, with `Authorization: Bearer <token>`. |
+| `/overture/<ticket\|map\|trees\|ocean\|ski>` | Overture map data, `POST` with `Authorization: Bearer <token>`. |
 | `/privacy` | The privacy notice for this service. |
 
 ## One-time setup
@@ -35,6 +37,22 @@ This folder is not part of the addon zip (`build.py` only packs `TrailPrint3D/`)
    ```
 5. `npm run deploy`
 
+## Overture
+
+The data comes from the web app's Worker (`trailprint3d-app`) through the service binding
+`OVERTURE`. That door (`AddonOverture`) has no address on the internet: only this Worker can use
+it, and it asks for a valid Premium login first.
+
+- **Deploy order:** first the web app (`npm run deploy` in TrailPrint3D_WebApp), then this Worker.
+- **Limits:** `ADDON_DAILY_*` in the web app's `wrangler.jsonc`: 200 maps per member and 3,000 for
+  all members a day, apart from the web app's own. Past them the addon uses OpenStreetMap.
+- **Off switch:** `OVERTURE_ENABLED` `"0"` in `wrangler.jsonc` here, then `npm run deploy`. The web
+  app is not affected.
+- **Blocking a shared login:** `npx wrangler tail` shows `overture limit <scrambled ID>` whenever a
+  member reaches a limit. `npx wrangler secret put OVERTURE_BLOCKED` takes those IDs, separated by
+  commas. They keep the Premium download, but get no Overture data.
+- A new `SESSION_SECRET` ends every login at once and gives every member a new scrambled ID.
+
 ## Each Premium release
 
 1. Build the zips with `build.py`.
@@ -44,10 +62,13 @@ This folder is not part of the addon zip (`build.py` only packs `TrailPrint3D/`)
 ## Usage counts
 
 `npm run stats` (or `npm run stats -- --days 90`) shows daily totals: logins started, logged in
-(and how many of those came from the free addon), not a patron, errors, and downloads per version.
+(and how many of those came from the free addon), not a patron, errors, downloads per version, Overture
+maps, and requests refused by an Overture limit.
 Only totals are stored: no IP address, no Patreon ID, no token.
 
 ## Local testing
+
+`npm test` checks the login passes and the Overture route (Node 22.18 or newer).
 
 `npm run dev` runs the Worker on this computer with the login unlocked (Patreon can't redirect
 here). `npm run upload -- <zip> --local` and `npm run stats -- --local` use its local bucket and

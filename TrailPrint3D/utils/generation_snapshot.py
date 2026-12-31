@@ -129,6 +129,7 @@ _SNAPSHOT_SECTIONS = (
             "el_oActive",
             "elementChoice",
             "elementSource",
+            "useOverture",
             "show_water",
             "elementMode",
             "mixedModesText",
