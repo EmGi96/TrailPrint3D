@@ -44,13 +44,13 @@
         <hr class="sidebar-divider">
         <div class="section-label">Shape</div>
         <div id="shapeToggle">
-            <button class="shape-btn icon-btn active" data-shape="rectangle" title="Rectangle">
+            <button class="shape-btn icon-btn" data-shape="rectangle" title="Rectangle">
                 <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="5" width="16" height="10"/></svg>
             </button>
             <button class="shape-btn icon-btn" data-shape="hexagon" title="Hexagon (keeps aspect ratio 1:1)">
                 <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><polygon points="17,10 13.5,16.06 6.5,16.06 3,10 6.5,3.94 13.5,3.94"/></svg>
             </button>
-            <button class="shape-btn icon-btn" data-shape="square" title="Square (keeps aspect ratio 1:1)">
+            <button class="shape-btn icon-btn active" data-shape="square" title="Square (keeps aspect ratio 1:1)">
                 <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="5" width="10" height="10"/></svg>
             </button>
             <button class="shape-btn icon-btn" data-shape="circle" title="Circle (keeps aspect ratio 1:1)">
@@ -159,7 +159,7 @@
         var existingTrailsLayer = new L.FeatureGroup();
         map.addLayer(existingTrailsLayer);
 
-        var currentShape = 'rectangle';
+        var currentShape = 'square';
         var drawMode = 'corner'; // 'corner' | 'center' -- how the drawn area is drawn/edited
         var TP3D_SHAPE_ROTATION_DEG = parseInt(SETTINGS_STATE.shapeRotation, 10) || 0;
         var coords = null;

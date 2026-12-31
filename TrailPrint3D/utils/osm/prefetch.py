@@ -730,7 +730,9 @@ def features_from_tiles(fetched, progress_callback=None):
                 seen.add(key)
                 feature = {
                     "id": key,
-                    "kind": kind,
+                    # The preview always shows a slope's difficulty, whatever
+                    # Color by Difficulty is set to.
+                    "kind": _extras.slope_kind(tags) if kind == "SKISLOPE" else kind,
                     "line": is_line,
                     "name": tags.get("name", ""),
                     "sub": highway_tier.get(tags.get("highway"), "") if kind == "STREETS" else "",

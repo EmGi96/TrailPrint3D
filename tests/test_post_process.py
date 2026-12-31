@@ -2865,7 +2865,7 @@ def test_trees_preview_changes_nothing_and_matches_apply():
     kept = [i for i in range(entry["count"]) if i not in skipped]
     pines = sum(1 for i in kept if flat[i * stride + 5] == 1)
     rounds = len(kept) - pines
-    assert len(tree.data.vertices) == pines * 9 + rounds * 41, (len(tree.data.vertices), pines, rounds)
+    assert len(tree.data.vertices) == pines * 57 + rounds * 41, (len(tree.data.vertices), pines, rounds)
     # No tree stands where a skipped one was.
     xy = [(tree.matrix_world @ v.co).xy for v in tree.data.vertices]
     for i in skipped:

@@ -978,7 +978,7 @@ function tp3dDrawBackplatePreview() {
         outerPts = tp3dExpandOutline(mapPts, size * num('outerBorderSize', 20) / 200, base);
     } else if (plateMode === 'SHELL') {
         var tol = num('singleColorModeTolerance', 0.2);
-        outerPts = tp3dExpandOutline(mapPts, tol + num('shellWallThickness', 2), base);
+        outerPts = tp3dExpandOutline(mapPts, tol + num('shellWallThickness', 1), base);
         cavityPts = tp3dExpandOutline(mapPts, tol, base);
     }
 

@@ -113,8 +113,8 @@ function tp3dResetMapGenerator() {
     clickIfShown('clearSvgShape');
     clickIfShown('clearPrefetch');
 
-    var rectBtn = document.querySelector('.shape-btn[data-shape="rectangle"]');
-    if (rectBtn && !rectBtn.classList.contains('active')) rectBtn.click();
+    var squareBtn = document.querySelector('.shape-btn[data-shape="square"]');
+    if (squareBtn && !squareBtn.classList.contains('active')) squareBtn.click();
     var cornerBtn = document.querySelector('.draw-mode-btn[data-mode="corner"]');
     if (cornerBtn && !cornerBtn.classList.contains('active')) cornerBtn.click();
 
@@ -316,7 +316,7 @@ function tp3dMapGenerateSteps(withGpx) {
         withGpx ? null : {
             target: '#map',
             title: 'Adjust your shape',
-            text: 'Drag a corner of the orange box to adjust your shape.',
+            text: 'Drag a corner of the box around your area to adjust your shape.',
             demo: tp3dDemoDragCorner,
             waitFor: tp3dWaitForResize(),
             waitText: 'Drag a corner',
@@ -368,8 +368,7 @@ function tp3dMapGenerateSteps(withGpx) {
             waitText: 'Pick a background',
             skippable: true
         },
-        // Already shown at the end of the first tutorial -- left out of the GPX one.
-        withGpx ? null : {
+        {
             // Whichever is visible: Select Export Folder stands in for Send until a folder is set (export_folder.js).
             target: ['#send', '.export-folder-pick'],
             placement: 'right',

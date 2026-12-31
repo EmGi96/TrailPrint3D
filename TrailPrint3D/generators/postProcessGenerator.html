@@ -442,7 +442,8 @@ __COMMON_CSS__
         #infoToggle:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
         #infoToggle .info-title { flex: 1; }
         #infoToggle .info-count { font-weight: 600; font-variant-numeric: tabular-nums; color: var(--text-secondary); }
-        #infoToggle .info-count.has-warn { color: #f2bf1a; }
+        #infoToggle .info-count.has-warn { color: #f2bf1a; display: flex; align-items: center; white-space: pre; }
+        #infoToggle .info-warn { flex: none; width: 16px; height: 16px; margin-right: 5px; border-radius: 50%; background: #f2bf1a; color: #1a1a1a; font-size: 10.5px; font-weight: 700; line-height: 16px; text-align: center; }
         #infoToggle .maps-chevron { transition: transform 0.15s; }
         #infoToggle[aria-expanded="false"] .maps-chevron { transform: rotate(-90deg); }
         #infoList { list-style: none; margin: 0; padding: 2px 10px 8px; overflow-y: auto;
@@ -598,18 +599,18 @@ __COMMON_CSS__
                 <div class="tool-body">
                     <div class="field-row"><span>Shape</span>
                         <div class="seg" id="tr_shape">
-                            <button type="button" class="element-mode-btn" data-shape="pine" title="Conifers: pointed cones">Pine</button>
+                            <button type="button" class="element-mode-btn" data-shape="pine" title="Conifers: firs with three tiers">Pine</button>
                             <button type="button" class="element-mode-btn" data-shape="round" title="Broadleaf trees: rounded crowns">Round</button>
                             <button type="button" class="element-mode-btn active" data-shape="mixed" title="Half pine, half round">Mixed</button>
                         </div>
                     </div>
                     <div class="slider-row">
                         <div class="slider-top"><label for="tr_size">Crown width (m)</label>
-                            <input type="number" id="tr_size" min="2" max="5000" step="0.5" value="8" aria-label="Crown width in meters"></div>
+                            <input type="number" id="tr_size" min="2" max="5000" step="0.5" value="18" aria-label="Crown width in meters"></div>
                     </div>
                     <div class="slider-row">
                         <div class="slider-top"><label for="tr_spacing">Spacing (m)</label>
-                            <input type="number" id="tr_spacing" min="1" max="20000" step="1" value="12" aria-label="Spacing between trees in meters"></div>
+                            <input type="number" id="tr_spacing" min="1" max="20000" step="1" value="18" aria-label="Spacing between trees in meters"></div>
                     </div>
                     <div class="field-row" title="Another seed shuffles where each tree stands, its size and shape. Drag left/right to change it (Shift: slower), or click to type.">
                         <label for="tr_seed">Seed</label>
@@ -927,7 +928,7 @@ __COMMON_CSS__
         <!-- Model info: what the end-of-generation popup said, empty
              elements, and settings that change the look (generation_notes). -->
         <div id="infoPanel" hidden>
-            <button type="button" id="infoToggle" aria-expanded="true" aria-controls="infoList"
+            <button type="button" id="infoToggle" aria-expanded="false" aria-controls="infoList"
                     title="How this map was generated -- things that may explain why it looks the way it does">
                 <span class="info-title">Model info</span>
                 <span class="info-count" id="infoCount"></span>
@@ -2155,7 +2156,7 @@ __COMMON_CSS__
         // change the look. Several maps: their notes together, once each.
         const NOTE_ICONS = { error: '✕', warn: '!', info: 'i' };
         const NOTE_ORDER = { error: 0, warn: 1, info: 2 };
-        let infoOpen = true;
+        let infoOpen = false;
         function setInfoOpen(open) {
             infoOpen = open;
             $('infoToggle').setAttribute('aria-expanded', open ? 'true' : 'false');
@@ -2192,9 +2193,10 @@ __COMMON_CSS__
                 list.appendChild(li);
             });
             const problems = notes.filter(function(n) { return n.kind !== 'info'; }).length;
-            $('infoCount').textContent = notes.length;
+            $('infoCount').innerHTML = problems
+                ? '<span class="info-warn" aria-hidden="true">!</span>' + problems + ' warning' + (problems === 1 ? '' : 's')
+                : String(notes.length);
             $('infoCount').classList.toggle('has-warn', problems > 0);
-            $('infoCount').title = problems ? problems + ' warning(s)' : '';
             setInfoOpen(infoOpen);
             updateGenStats();
         }
@@ -3688,7 +3690,7 @@ __COMMON_CSS__
         // Real-world sized: the crown width in meters times each map's
         // print mm per ground meter (groundMmPerMeter).
         const TREE_MIN_PRINT_MM = 0.8;
-        const TREE_HEIGHT = { pine: 2.4, round: 1.5 };
+        const TREE_HEIGHT = { pine: 1.8, round: 1.5 };
         let trShape = 'mixed';
         $('tr_shape').querySelectorAll('.element-mode-btn').forEach(function(b) {
             b.addEventListener('click', function() {
@@ -3721,7 +3723,7 @@ __COMMON_CSS__
         // sunk into the ground.
         function treeGeometry(pine) {
             const pts = pine
-                ? [[0, 0], [1, 0], [0, 1]]
+                ? [[0, 0], [1, 0], [0.55, 0.32], [0.84, 0.403], [0.42, 0.68], [0.64, 0.745], [0.24, 1], [0, 1]]
                 : [[0, 0], [0.55, 0], [1, 0.3], [0.85, 0.65], [0.45, 0.9], [0, 1]];
             const g = new THREE.LatheGeometry(pts.map(function(p) { return new THREE.Vector2(p[0], p[1]); }), 8);
             g.rotateX(Math.PI / 2);   // lathe axis Y -> Blender Z
@@ -3882,7 +3884,7 @@ __COMMON_CSS__
             const map = hit ? tileOfMesh(hit.object) : null;
             const m = map && info.maps.find(function(x) { return x.name === map; });
             if (!m || !tileEnabled(map) || m.treesReason) return false;
-            if (num('tr_size', 8) * m.groundMmPerMeter < TREE_MIN_PRINT_MM) return false;
+            if (num('tr_size', 18) * m.groundMmPerMeter < TREE_MIN_PRINT_MM) return false;
             (trAdded[map] = trAdded[map] || []).push([hit.point.x, -hit.point.z]);
             showPendingTree(m, hit.point.x, -hit.point.z, hit.point.y);
             updateTreesUI();
@@ -3893,7 +3895,7 @@ __COMMON_CSS__
         // comes back (and clearOverlay drops it), a pulsing see-through
         // tree marks the clicked spot.
         function showPendingTree(m, x, y, z) {
-            const r = num('tr_size', 8) * m.groundMmPerMeter / 2;
+            const r = num('tr_size', 18) * m.groundMmPerMeter / 2;
             const pine = trShape !== 'round';
             const material = new THREE.MeshStandardMaterial({
                 color: trColor[m.name] || '#2f7d32', transparent: true, opacity: 0.6,
@@ -3972,7 +3974,7 @@ __COMMON_CSS__
             const list = $('tr_list');
             list.innerHTML = '';
             trSize = null; trWarn = ''; trError = ''; trPlain = '';
-            const size = num('tr_size', 8);
+            const size = num('tr_size', 18);
             let todo = 0, thin = false;
             const ratios = [];
             info.maps.forEach(function(m) {
@@ -4021,7 +4023,7 @@ __COMMON_CSS__
                     scale: (Math.round(1000 / mmpm / 10) * 10).toLocaleString('en-US'),
                     w: fmtMm(w),
                     h: heights.map(function(f) { return fmtMm(f * w); }).join('–'),
-                    spacing: fmtMm(num('tr_spacing', 12) * mmpm),
+                    spacing: fmtMm(num('tr_spacing', 18) * mmpm),
                 };
                 // Any map scale takes trees (only their number is capped,
                 // post_process.MAX_TREES): on a large map the crowns must be
@@ -4729,7 +4731,7 @@ __COMMON_CSS__
             trees: function() {
                 const skip = {};
                 Object.keys(trDisabled).forEach(function(map) { if (trDisabled[map].size) skip[map] = Array.from(trDisabled[map]); });
-                return { shape: trShape, size: num('tr_size', 8), spacing: num('tr_spacing', 12),
+                return { shape: trShape, size: num('tr_size', 18), spacing: num('tr_spacing', 18),
                          seed: Math.max(0, Math.round(num('tr_seed', 0))), skip: skip, add: trAdded, offAt: trOffAt };
             },
             text: function() {
@@ -5112,7 +5114,7 @@ __COMMON_CSS__
                     svgPath: placements.sv.path, svgName: placements.sv.name, svgScale: num('sv_scale', 1), pinSizes: { cone: pinSizes('cone'), flag: pinSizes('flag') },
                     gpxPath: placements.hm.path, gpxName: placements.hm.name,
                     hmLength: num('hm_length', 50), hmHeight: num('hm_height', 10),
-                    trees: { shape: trShape, size: num('tr_size', 8), spacing: num('tr_spacing', 12), seed: num('tr_seed', 0) },
+                    trees: { shape: trShape, size: num('tr_size', 18), spacing: num('tr_spacing', 18), seed: num('tr_seed', 0) },
                     snow: snowParams(),
                     placements: {},
                 };
