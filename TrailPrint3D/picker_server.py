@@ -1702,6 +1702,28 @@ def _free_port() -> int:
             return s.getsockname()[1]
 
 
+_PICKER_PROFILE_PREFIX = 'trailprint_picker_profile_'
+_STALE_PROFILE_SECONDS = 24 * 60 * 60
+
+
+def _sweep_stale_profiles() -> None:
+    """Delete browser profiles whose own cleanup never finished (Blender was
+    closed first, or the window outlived the cleanup's retries). Only those
+    untouched for a day: a newer one may belong to a picker that is still
+    open, in this Blender or another one."""
+    limit = time.time() - _STALE_PROFILE_SECONDS
+    for profile in pathlib.Path(tempfile.gettempdir()).glob(f'{_PICKER_PROFILE_PREFIX}*'):
+        try:
+            # A running browser keeps rewriting files at the profile's top
+            # level and in Default, which the folder's own date doesn't show.
+            newest = max(p.stat().st_mtime for p in
+                         (profile, *profile.iterdir(), *profile.glob('Default/*')))
+        except OSError:  # locked, or being removed by its own cleanup
+            continue
+        if newest < limit:
+            shutil.rmtree(profile, ignore_errors=True)
+
+
 # Opera (and Opera GX, same exe name) is Chromium-based but ignores --app and
 # just opens an empty tab, so it is deliberately left out: Opera users fall
 # through to the Edge/Chrome candidates in _find_chromium(), like Firefox users.
@@ -3217,8 +3239,9 @@ def start_picker(result_path: str, existing_maps: list | None = None, existing_t
         # window-size/window-position (along with most other switches) are
         # silently dropped since they only apply to a process's initial launch.
         # Windows may still lock the previous profile when the port is reused.
-        # Leave other instances' profiles to their own cleanup threads.
-        profile_dir = pathlib.Path(tempfile.mkdtemp(prefix=f'trailprint_picker_profile_{port}_'))
+        # Recent profiles are left to their own cleanup threads.
+        _sweep_stale_profiles()
+        profile_dir = pathlib.Path(tempfile.mkdtemp(prefix=f'{_PICKER_PROFILE_PREFIX}{port}_'))
         # --disable-features=Translate doesn't reliably suppress Edge's own
         # "translate this page?" prompt, so seed the fresh profile's own
         # Preferences file: disabling the translate feature outright, and
@@ -3264,7 +3287,8 @@ def start_picker(result_path: str, existing_maps: list | None = None, existing_t
             # it re-execs/forks the real browser process and exits almost
             # immediately, well before the actual window (and its lock on
             # profile_dir) is gone. Retry for a while so the directory still
-            # gets removed promptly in the common case.
+            # gets removed promptly in the common case; if the window stays
+            # open longer than that, _sweep_stale_profiles gets it later.
             for _ in range(30):
                 shutil.rmtree(profile_dir, ignore_errors=True)
                 if not profile_dir.exists():
