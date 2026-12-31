@@ -712,6 +712,7 @@ def runTileGeneration(
     progress_end=1.0,
     snap_trails=False,
     multitile_start_index=None,
+    keep_edge=False,
 ):
     """Run the generation pipeline's back half on already-placed tile objects.
 
@@ -754,6 +755,10 @@ def runTileGeneration(
     gets its own MultitileIndex counting up from here, stamped on the tile
     and on every object generated for it (metadata.set_multitile_index).
 
+    keep_edge: the Map Generator's tile keeps its outer edge whole in Single
+    Extruder Mode (keep_edge.py). True, or the world-space outline it is
+    going to be cut to afterwards.
+
     Does NOT export -- unlike runGeneration's own Phase 18, a single call
     here doesn't necessarily mean the caller's final deliverable is ready
     (the puzzle generator's blank, for instance, is a single tile here but
@@ -783,6 +788,7 @@ def runTileGeneration(
     # overlay never gets stuck open under manage_overlay=False callers either.
     try:
         gen = _rtg_build_gen()
+        gen.runtime.keepEdge = keep_edge
 
         start_time = time.time()
 

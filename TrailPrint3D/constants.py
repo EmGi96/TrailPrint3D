@@ -58,6 +58,7 @@ OSM_SIZE_LIMIT_DEFAULTS = {
     "FARMLAND_MAXSIZE": 200,
     "GLACIER_MAXSIZE": 1000,
     "EXTRAS_MAXSIZE": 100,  # every "Extras" kind (ski, railways, beach, golf, ...)
+    "PLAZA_MAXSIZE": 25,  # squares: too small to print on bigger maps
     "BUILDINGS_MAXSIZE": 30,
     "ROADS_MAXSIZE": 500,  # dense + sparse road tiers dropped entirely above this mapsize
     "COASTLINE_MAXSIZE": 350,
@@ -117,6 +118,11 @@ class ignored_size_limits:
         return False
 
 
+# Real trees are fetched up to this map size (km), also with the limits above
+# ignored: beyond it a tree is far too small to print.
+TREES_MAXSIZE = 6
+
+
 def __getattr__(name):
     # PEP 562 module __getattr__ -- only reached for names not defined above,
     # i.e. the OSM size limits.
@@ -143,6 +149,8 @@ _KIND_MATERIAL_NAME = {
     "FARMLAND": "FARMLAND",
     "GLACIER": "GLACIER",
     "SKIAREA": "SKIAREA",
+    "SKISLOPEAREA": "SKISLOPEAREA",
+    "PLAZA": "PLAZA",
     "BEACH": "BEACH",
     "GOLF": "GOLF",
     "SPORTS": "SPORTS",
@@ -177,6 +185,7 @@ _RASTER_ORDER = [
     "SCREE",
     "GLACIER",
     "FOREST",
+    "PLAZA",
     "BEACH",
     "GOLF",
     "SPORTS",
@@ -185,6 +194,7 @@ _RASTER_ORDER = [
     "RUNWAY",
     "CITYWALL",
     "RAILWAY",
+    "SKISLOPEAREA",
     "SKINORDIC",
     "SKINOVICE",
     "SKISLOPE",

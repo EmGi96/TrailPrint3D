@@ -21,6 +21,16 @@ function tp3dAlert(message, title) {
     modal.classList.add('open');
 }
 
+// An example picture for a button (assets/pictures/<folder>/<name>.webp).
+function tp3dPicture(name) {
+    var img = document.createElement('img');
+    img.src = 'http://127.0.0.1:' + PORT + '/picture/' + name;
+    img.alt = '';
+    img.width = 256;
+    img.height = 200;
+    return img;
+}
+
 // Parses an imported trail file's text into a GPX DOM Document, so every
 // page's GPX drawing code (trkseg / trkpt lookups) handles IGC flight logs
 // too. XML text is parsed as-is; anything else is read as IGC, whose B

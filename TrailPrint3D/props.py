@@ -282,6 +282,11 @@ ROAD_TYPE_DEFS = [
 _ROAD_TYPE_IDS = {d[0] for d in ROAD_TYPE_DEFS}
 
 
+def _shared_min_area_edited(self, context):
+    if self.el_minAreaOwn:
+        self.el_minAreaOwn = False
+
+
 class TP3D_RoadTypeItem(bpy.types.PropertyGroup):
     """One row of the Roads UIList. `name` (inherited) holds the translated
     display label; `road_id` is the stable, untranslated lookup key."""
@@ -449,7 +454,7 @@ def get_effective_footprint_size(tp3d):
     applies), so anything scaled to fit the map (e.g. an imported holder)
     needs this instead of the bare objSize."""
     if tp3d.plateMode == "SOLID_PLATE":
-        return tp3d.objSize * (1 + tp3d.outerBorderSize / 100)
+        return tp3d.objSize + 2 * tp3d.plateBorder
     if tp3d.plateMode == "SHELL":
         return tp3d.objSize + 2 * (tp3d.tolerance + tp3d.shellWallThickness)
     return tp3d.objSize
@@ -1120,15 +1125,17 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
     # overwriteHeight: StringProperty(name= _("text2"), default = "")
     # overwriteTime: StringProperty(name= _("text3"), default = "")
 
-    outerBorderSize: IntProperty(
-        name=_("Border Thickness (%)"),
-        default=20,
-        subtype="PERCENTAGE",
-        min=0,
-        soft_max=100,
-        max=1000,
-        description=_tip("How thick the border is, as a percentage of the plate size"),
+    plateBorder: FloatProperty(
+        name=_("Border Thickness (mm)"),
+        default=10.0,
+        min=0.0,
+        max=500.0,
+        step=100,
+        description=_tip("How far the plate reaches past the map on each side"),
     )  # type: ignore
+    # Only read from files and presets older than plateBorder
+    # (utils.plate_settings): the border as a percentage of the map's size.
+    outerBorderSize: IntProperty(default=20, min=0, max=1000, options={"HIDDEN"})  # type: ignore
     text_angle_preset: IntProperty(
         name=_("Text Angle"),
         description=_tip("Rotate Text on Shape"),
@@ -1140,6 +1147,12 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
         name=_("Plate Height (mm)"),
         default=5,
         description=_tip("How tall the plate is"),
+    )  # type: ignore
+    shellExtraHeight: FloatProperty(
+        name=_("Shell Extra Height (mm)"),
+        default=2.0,
+        min=0.0,
+        description=_tip("How thick the Shell's floor under the map is"),
     )  # type: ignore
     plateInsertValue: FloatProperty(
         name=_("Map Inset Depth (mm)"),
@@ -1194,7 +1207,7 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
         description=_tip("Height of each ribbon slot (mm), lowered if the border is too narrow"),
     )  # type: ignore
     shellWallThickness: FloatProperty(
-        name=_("Shell Width"),
+        name=_("Shell Width (mm)"),
         default=1.0,
         min=0.1,
         description=_tip("Width of the Shell extra's side walls"),
@@ -1289,7 +1302,7 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
         min=0.0,
         max=10.0,
         description=_tip(
-            "How far the Single Extruder Mode trail strip rises above the terrain surface (mm). 0 = flush with terrain."
+            "How far the Single Extruder Mode trail strip rises above the terrain surface (mm). 0 = flush with terrain. With Snap Trail to Terrain off, it is added to the elevation in the GPX file instead, where that is above the terrain"
         ),
     )  # type: ignore
     tolerance: FloatProperty(
@@ -1307,6 +1320,26 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
             "Controls the clearance around the Elements (Water, Forest) for the Single Extruder Mode"
         ),
         min=0,
+    )  # type: ignore
+    el_minArea: FloatProperty(
+        name=_("Smallest area"),
+        default=10.0,
+        min=0.0,
+        step=50,
+        description=_tip(
+            "Patches of an element smaller than this on the print (mm²) are left out. Shared by all elements"
+        ),
+        update=_shared_min_area_edited,
+    )  # type: ignore
+    # A scene from before el_minArea: every element keeps its own old threshold
+    # until el_minArea is edited (utils/min_area.py).
+    el_minAreaOwn: BoolProperty(default=False, options={"HIDDEN"})  # type: ignore
+    el_keepEdge: BoolProperty(
+        name=_("Keep outer edge"),
+        default=True,
+        description=_tip(
+            "Leaves the outer 1 mm of the map whole: separate pieces and their cutouts end before it. Off: they reach the edge. Shared by everything in Single Extruder Mode, the trail included. Maps from the Map Generator only"
+        ),
     )  # type: ignore
     disableCache: BoolProperty(
         name=_("disableCache"),
@@ -1494,6 +1527,13 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
         description=_tip("Forests smaller than the threshold won't be included"),
         min=0,
     )  # type: ignore
+    el_tActive: BoolProperty(
+        name=_("Real Trees"),
+        default=True,
+        description=_tip(
+            "Also downloads the trees and tree rows mapped in OpenStreetMap (maps up to 6 km). Nothing changes on the map itself: the Trees tool in Post-processing plants them where they stand"
+        ),
+    )  # type: ignore
     col_scrActive: BoolProperty(
         name=_("Include Scree"),
         default=False,
@@ -1664,7 +1704,14 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
         name=_("Height"),
         default=0.4,
         min=0.2,
-        description=_tip("Height of road geometry above terrain"),
+        description=_tip("Height of road geometry above terrain. With Flush with Terrain on: how deep they go into it"),
+    )  # type: ignore
+    el_sFlush: BoolProperty(
+        name=_("Flush with Terrain"),
+        default=False,
+        description=_tip(
+            "The roads are level with the ground instead of standing on it. They sit in a matching cutout in the map, as deep as Height says (at least 0.2 mm). Contour Lines, Snow and Color by Height are not available on such maps"
+        ),
     )  # type: ignore
     el_sCutTolerance: FloatProperty(
         name=_("Tolerance"),
@@ -1686,26 +1733,13 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
     show_water: BoolProperty(name=_("Water & Ocean"), default=False)  # type: ignore
     show_roads: BoolProperty(name=_("Roads"), default=False)  # type: ignore
     # Railways: a Roads sub-category, but built like the line Extras (own
-    # color, fixed printed width) -- see utils/osm/extras.py.
+    # color), as wide and high as the roads -- see utils/osm/extras.py.
     el_sRailwayActive: BoolProperty(
         name=_("Railways"),
         default=False,
         description=_tip(
-            "Railways, narrow-gauge and light rail lines and funiculars, in their own color. Tunnels and yard tracks are left out"
+            "Railways, narrow-gauge and light rail lines and funiculars, in their own color, as wide and high as the roads. Tunnels and yard tracks are left out"
         ),
-    )  # type: ignore
-    el_sRailwayWidth: FloatProperty(
-        name=_("Railway Width"),
-        default=0.6,
-        min=0.1,
-        max=10.0,
-        description=_tip("Printed width (mm) of the railways"),
-    )  # type: ignore
-    el_sRailwayHeight: FloatProperty(
-        name=_("Railway Height"),
-        default=0.2,
-        min=0.0,
-        description=_tip("Height (mm) of the railways above the terrain, independent of the road height"),
     )  # type: ignore
     # "Extras" composite (utils/osm/extras.py): master + one sub-flag per entry.
     show_extras: BoolProperty(name=_("Extras"), default=False)  # type: ignore
@@ -1720,7 +1754,7 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
         name=_("Color by Difficulty"),
         default=True,
         description=_tip(
-            "Give downhill ski slopes a color per difficulty: green novice, blue easy, red intermediate, black advanced/expert, orange freeride/extreme. Slopes without a difficulty stay blue"
+            "Green, blue, red, black and orange slope lines. Off prints them all blue. Slopes mapped as areas come with Ski Areas and are always gray"
         ),
     )  # type: ignore
     el_xSingleExtruder: BoolProperty(
@@ -1733,7 +1767,12 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
     el_xSkiAreaActive: BoolProperty(
         name=_("Ski Areas"),
         default=False,
-        description=_tip("Ski resort areas (landuse=winter_sports)"),
+        description=_tip("Ski resort areas, and slopes mapped as areas in gray"),
+    )  # type: ignore
+    el_xPlazaActive: BoolProperty(
+        name=_("Squares / Pedestrian Areas"),
+        default=False,
+        description=_tip("Paved squares and other pedestrian areas"),
     )  # type: ignore
     el_xBeachActive: BoolProperty(
         name=_("Beach / Sand"),
@@ -2005,6 +2044,8 @@ class TP3D_PG_properties(bpy.types.PropertyGroup):
     element_color_skilift: _element_color_prop("SKILIFT")  # type: ignore
     element_color_skinordic: _element_color_prop("SKINORDIC")  # type: ignore
     element_color_skiarea: _element_color_prop("SKIAREA")  # type: ignore
+    element_color_skislopearea: _element_color_prop("SKISLOPEAREA")  # type: ignore
+    element_color_plaza: _element_color_prop("PLAZA")  # type: ignore
     element_color_railway: _element_color_prop("RAILWAY")  # type: ignore
     element_color_runway: _element_color_prop("RUNWAY")  # type: ignore
     element_color_citywall: _element_color_prop("CITYWALL")  # type: ignore

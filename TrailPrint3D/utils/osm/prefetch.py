@@ -19,6 +19,7 @@ import math
 import threading
 
 from ... import constants as const
+from ..min_area import min_area
 from . import bbox_snap
 from . import extras as _extras
 
@@ -238,7 +239,7 @@ def plan_landcover_prefetch(tp3d, payload):
         "landcover": {
             "boxes": boxes,
             "kinds": active_landcover_kinds(tp3d),
-            "min_feature_area": float(tp3d.el_wcMinFeatureArea),
+            "min_feature_area": min_area(tp3d, "el_wcMinFeatureArea"),
             "min_island_area": float(tp3d.el_oMinIslandArea),
             "disable_cache": bool(tp3d.disableCache),
         },
@@ -693,6 +694,8 @@ def features_from_tiles(fetched, progress_callback=None):
                 tags = el.get("tags") or {}
                 if el_type == "way" and not tags and el["id"] in member_way_ids:
                     continue  # skeleton way, drawn as part of its relation
+                if kind == "STREETS" and "PLAZA" in fetched and _extras.is_pedestrian_area(tags):
+                    continue  # drawn as a square
                 if len(features) >= MAX_FEATURES:
                     truncated = True
                     continue

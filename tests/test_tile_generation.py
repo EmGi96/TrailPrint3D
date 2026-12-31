@@ -231,7 +231,7 @@ def test_trail_cutters_removed_when_projection_fails():
     gen.runtime.elements = {}
     project_curve = mesh_ops.single_color_mode_curve
 
-    def _project(curve, *args):
+    def _project(curve, *args, **_kwargs):
         if curve is second:
             raise RuntimeError("test projection failure")
         return project_curve(curve, *args)

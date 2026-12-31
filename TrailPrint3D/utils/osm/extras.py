@@ -21,6 +21,7 @@ import re
 from dataclasses import dataclass
 from typing import Callable
 
+from ..min_area import min_area, shared_or
 from . import custom_osm as _custom
 
 # The composite's N-panel master checkbox (same idea as show_water/show_roads).
@@ -60,6 +61,8 @@ _MAX_WALL_WIDTH_M = 15.0
 # color (European scheme: green / red / black / orange); SKISLOPE keeps the
 # easy (blue) and untagged ones. Off, SKISLOPE takes every piste.
 DIFFICULTY_FLAG = "el_xSkiDifficulty"
+# A slope mapped as an area (SLOPE_AREA_KIND) is not colored by difficulty: it
+# would hide the slope line on it.
 _DIFFICULTY_GROUPS = {
     "SKINOVICE": ("novice",),
     "SKIINTERMEDIATE": ("intermediate",),
@@ -70,16 +73,89 @@ DIFFICULTY_KINDS = tuple(_DIFFICULTY_GROUPS)
 _SPLIT_DIFFICULTIES = tuple(v for values in _DIFFICULTY_GROUPS.values() for v in values)
 
 
-def _area_or_multipolygon(element):
-    """Ways, and relations only when they are real multipolygons (piste
-    route relations would otherwise be stitched into nonsense rings)."""
-    return element.get("type") != "relation" or (
-        (element.get("tags") or {}).get("type") == "multipolygon"
+SLOPE_AREA_KIND = "SKISLOPEAREA"
+_SLOPE_TYPES = {"downhill", "nordic"}
+_WALK_TYPES = {"pedestrian", "footway"}
+
+
+def _is_slope_area(tags, element):
+    """A slope drawn as an area instead of a line: a multipolygon, or a
+    closed way tagged area=yes."""
+    if tags.get("piste:type") not in _SLOPE_TYPES:
+        return False
+    if element.get("type") == "relation":
+        return tags.get("type") == "multipolygon"
+    nodes = element.get("nodes") or ()
+    return tags.get("area") == "yes" and len(nodes) > 3 and nodes[0] == nodes[-1]
+
+
+def _is_slope_line(tags, element, piste_type):
+    return (
+        tags.get("piste:type") == piste_type
+        and element.get("type") != "relation"
+        and not _is_slope_area(tags, element)
     )
 
 
+def slope_edges(elements):
+    """Ids of the ways that only outline a slope area: members of a slope
+    multipolygon tagged like it. They are no slopes of their own."""
+    relations = [
+        e for e in elements
+        if e.get("type") == "relation" and _is_slope_area(e.get("tags") or {}, e)
+    ]
+    if not relations:
+        return frozenset()
+    ways = {e["id"]: e.get("tags") or {} for e in elements if e.get("type") == "way"}
+    return frozenset(
+        m["ref"]
+        for relation in relations
+        for m in relation.get("members", ())
+        if m.get("type") == "way"
+        and ways.get(m["ref"], {}).get("piste:type") == relation["tags"]["piste:type"]
+    )
+
+
+def split_response(kind, elements):
+    """The elements of a single-kind Overpass answer that belong to *kind*:
+    the slope kinds also ask for slope areas, to know their edges."""
+    if kind not in SLOPE_LINE_KINDS:
+        return elements
+    edges = slope_edges(elements)
+    return [
+        e for e in elements
+        if e.get("type") == "node"
+        or (e.get("type") == "way" and e["id"] not in edges and classify(e, (kind,)))
+    ]
+
+
+def is_pedestrian_area(tags):
+    """A way or relation that outlines a square or paved area instead of
+    being a street's line."""
+    return (
+        tags.get("highway") in _WALK_TYPES
+        and (tags.get("area") == "yes" or tags.get("type") == "multipolygon")
+    ) or tags.get("area:highway") in _WALK_TYPES
+
+
+def _is_square(tags, element):
+    if not is_pedestrian_area(tags):
+        return False
+    if element.get("type") == "relation" and tags.get("type") != "multipolygon":
+        return False
+    # Subway passages and station halls are not on the ground.
+    if tags.get("tunnel") in {"yes", "building_passage"} or tags.get("indoor") == "yes":
+        return False
+    try:
+        return float(tags.get("layer") or 0) >= 0
+    except ValueError:
+        return True
+
+
 def _downhill_filters(difficulty=""):
-    """Downhill piste filters, narrowed by a piste:difficulty condition."""
+    """Downhill piste filters, narrowed by a piste:difficulty condition. The
+    slope areas are asked for too: their outlines are left out of the lines
+    (slope_edges)."""
     return (
         f'way["piste:type"="downhill"]{difficulty}',
         f'relation["piste:type"="downhill"]{difficulty}["type"="multipolygon"]',
@@ -103,7 +179,7 @@ def slope_kind(tags):
 
 
 def _skislope_match(tags, element):
-    if tags.get("piste:type") != "downhill" or not _area_or_multipolygon(element):
+    if not _is_slope_line(tags, element, "downhill"):
         return False
     return not _by_difficulty or tags.get("piste:difficulty") not in _SPLIT_DIFFICULTIES
 
@@ -133,6 +209,34 @@ EXTRA_KINDS = (
         False,
         ('way["landuse"="winter_sports"]', 'relation["landuse"="winter_sports"]'),
         lambda t, e: t.get("landuse") == "winter_sports",
+    ),
+    # Slopes mapped as areas, in one neutral color so the slope lines on them
+    # stay visible. On together with the Ski Areas, no switch of its own.
+    ExtraKind(
+        SLOPE_AREA_KIND,
+        "el_xSkiAreaActive",
+        "Slope Areas",
+        False,
+        (
+            'way["piste:type"~"^(downhill|nordic)$"]["area"="yes"]',
+            'relation["piste:type"~"^(downhill|nordic)$"]["type"="multipolygon"]',
+        ),
+        lambda t, e: _is_slope_area(t, e),
+    ),
+    # Paved areas, never the streets drawn as lines. place=square alone
+    # doesn't count: it is often a green one.
+    ExtraKind(
+        "PLAZA",
+        "el_xPlazaActive",
+        "Squares",
+        False,
+        (
+            'way["highway"~"^(pedestrian|footway)$"]["area"="yes"]',
+            'relation["highway"~"^(pedestrian|footway)$"]["type"="multipolygon"]',
+            'way["area:highway"~"^(pedestrian|footway)$"]',
+            'relation["area:highway"~"^(pedestrian|footway)$"]["type"="multipolygon"]',
+        ),
+        _is_square,
     ),
     ExtraKind(
         "BEACH",
@@ -198,8 +302,8 @@ EXTRA_KINDS = (
             and t.get("service") not in _RAILWAY_SKIP_SERVICE
         ),
         master="show_roads",
-        width_attr="el_sRailwayWidth",
-        height_attr="el_sRailwayHeight",
+        width_attr="",  # as wide and high as the roads (line_width / line_height)
+        height_attr="el_sHeight",
     ),
     # The ski kinds share one sub-flag ("Ski Slopes & Lifts") but are
     # separate kinds so each gets its own color. SKISLOPE's filters narrow
@@ -220,9 +324,8 @@ EXTRA_KINDS = (
             True,
             _downhill_filters(f'["piste:difficulty"~{_difficulty_regex(values)}]'),
             (
-                lambda t, e, _v=values: t.get("piste:type") == "downhill"
+                lambda t, e, _v=values: _is_slope_line(t, e, "downhill")
                 and t.get("piste:difficulty") in _v
-                and _area_or_multipolygon(e)
             ),
             requires=DIFFICULTY_FLAG,
         )
@@ -245,7 +348,7 @@ EXTRA_KINDS = (
             'way["piste:type"="nordic"]',
             'relation["piste:type"="nordic"]["type"="multipolygon"]',
         ),
-        lambda t, e: t.get("piste:type") == "nordic" and _area_or_multipolygon(e),
+        lambda t, e: _is_slope_line(t, e, "nordic"),
     ),
     ExtraKind(
         "SKILIFT",
@@ -279,6 +382,7 @@ EXTRAS_BY_KIND = {x.kind: x for x in EXTRA_KINDS}
 EXTRA_KIND_NAMES = frozenset(EXTRAS_BY_KIND)
 EXTRA_KEYS = frozenset(k.lower() for k in EXTRAS_BY_KIND)
 LINE_KINDS = frozenset(x.kind for x in EXTRA_KINDS if x.line)  # built-in lines only
+SLOPE_LINE_KINDS = frozenset(("SKISLOPE", "SKINORDIC", *DIFFICULTY_KINDS))
 CUSTOM_KINDS = frozenset(_custom.KINDS)
 # The Extras composite's distinct sub-flags in display order (the three ski
 # kinds share one); mirrors COMPOSITE_ELEMENTS.extras in settings_modal.js.
@@ -293,6 +397,7 @@ SUB_FLAGS = (
     "el_xSportsActive",
     "el_xCityWallActive",
     "el_xCustomActive",
+    "el_xPlazaActive",  # last: remembered values are kept by position
 )
 assert set(SUB_FLAGS) == {x.flag for x in EXTRA_KINDS if x.master == MASTER_FLAG}
 # Pseudo road-tier id of the railway checkbox inside the Roads composite.
@@ -392,12 +497,12 @@ def is_line_kind(kind):
 
 def area_threshold(tp3d, kind):
     """Area threshold (mm2) of an extra kind: 0 for lines."""
-    if is_line_kind(kind):
-        return 0.0
+    if is_line_kind(kind) or kind == SLOPE_AREA_KIND:
+        return 0.0  # slope areas are long and narrow, small ones count too
     definition = _custom_defs.get(kind)
     if definition is not None:
-        return definition.area
-    return tp3d.el_xArea
+        return shared_or(tp3d, definition.area)
+    return min_area(tp3d, "el_xArea")
 
 
 def cache_signature(kind):
@@ -427,12 +532,24 @@ def chip_key(kind):
     return "roads" if EXTRAS_BY_KIND[kind].master == "show_roads" else CHIP_KEY
 
 
-def line_width(tp3d, kind):
-    """The printed width (mm) setting a kind's ribbons use."""
+def line_width(tp3d, kind, scale_hor=0.0):
+    """The printed width (mm) setting a kind's ribbons use. Railways are as
+    wide as the roads, which takes the map's scale."""
+    if kind == "RAILWAY":
+        from .roads import road_half_width
+
+        return 2.0 * road_half_width(tp3d, scale_hor)[0]
     definition = _custom_defs.get(kind)
     if definition is not None:
         return definition.width
     return getattr(tp3d, EXTRAS_BY_KIND[kind].width_attr)
+
+
+def railways_widened(tp3d, scale_hor):
+    """Whether Widen Thin Roads makes the railways wider than they are."""
+    from .roads import road_half_width
+
+    return road_half_width(tp3d, scale_hor or 0.0)[1]
 
 
 # The Extras card's own "Single Extruder Mode" (like the trail's): its
@@ -441,6 +558,8 @@ def line_width(tp3d, kind):
 # areas keep the map's mode; railways sit in the Roads card and keep it too.
 SINGLE_EXTRUDER_FLAG = "el_xSingleExtruder"
 SINGLE_EXTRUDER_MODE = "SINGLECOLORMODE_REMESH"
+# Set on a map whose roads or railways are level with the ground, in a cutout.
+FLUSH_ROADS_PROP = "roadsFlush"
 # Set on a map that got Extras lines as separate pieces through
 # SINGLE_EXTRUDER_FLAG (its own mode being Paint / Multi Extruder).
 SEPARATE_LINES_PROP = "extrasSeparateLines"
@@ -475,19 +594,22 @@ def line_mode(tp3d, kind, mode=None):
 
 def line_height(tp3d, kind):
     """The height (mm) a kind's line strips stand above the terrain --
-    their own setting, not the road Height. Custom Line slots use Line
-    Height."""
-    return float(getattr(tp3d, EXTRAS_BY_KIND[kind].height_attr))
+    their own setting, not the road Height (railways use that). Custom Line
+    slots use Line Height."""
+    height = float(getattr(tp3d, EXTRAS_BY_KIND[kind].height_attr))
+    return max(0.2, height) if kind == "RAILWAY" else height
 
 
 def coloring_entries(max_size):
     """(result_key, active_flag, max_size, phase_label, fetch_message) rows,
     the same layout as ui_state.coloring_elements()."""
+    from ... import constants as const
+
     return [
         (
             x.kind.lower(),
             (lambda t, _k=x.kind: kind_active(t, _k)),
-            max_size,
+            min(max_size, const.PLAZA_MAXSIZE) if x.kind == "PLAZA" else max_size,
             x.label,
             f"Fetching {x.label.lower()} data…",
         )
@@ -527,8 +649,9 @@ def _custom_matches(kind, tags, element):
     return True
 
 
-def classify(element, active_kinds):
-    """Every extra kind in *active_kinds* that *element* belongs to.
+def classify(element, active_kinds, edges=frozenset()):
+    """Every extra kind in *active_kinds* that *element* belongs to. *edges*:
+    slope_edges() of the whole answer.
 
     Separate from fetch_group._classify_element (which picks exactly one
     kind): a ski slope is very often the same way as a highway=track, a
@@ -548,6 +671,8 @@ def classify(element, active_kinds):
         if extra.custom_slot >= 0:
             if _custom_matches(kind, tags, element):
                 out.append(kind)
+        elif kind in SLOPE_LINE_KINDS and element.get("type") == "way" and element.get("id") in edges:
+            continue
         elif extra.match(tags, element):
             out.append(kind)
     return out

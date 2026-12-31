@@ -809,6 +809,14 @@ button.element-chip:active { background: rgba(255,255,255,0.16); }
 .shape-extras-ui select, .shape-extras-ui input[type=text] {
     background: var(--surface-field); color: var(--text-primary); border: 1px solid var(--border); border-radius: 4px; padding: 4px 6px;
     font-size: 12px; font-family: inherit; min-width: 0; }
+/* Buttons with an example picture above their name (picker_ui.js's
+   tp3dPicture); the chosen one gets a check mark. */
+.seg-pics { grid-auto-columns: minmax(0, 1fr); gap: 6px; }
+.seg-pics .element-mode-btn { position: relative; padding: 4px 4px 6px; font-size: 12px; border-width: 2px; border-radius: 6px; }
+.seg-pics .element-mode-btn.active { background: color-mix(in srgb, var(--accent) 25%, var(--surface-raised)); }
+.seg-pics .element-mode-btn.active::after { content: "\2713"; position: absolute; top: 4px; right: 4px; width: 16px; height: 16px;
+    border-radius: 50%; background: var(--accent); color: #fff; font-size: 11px; line-height: 16px; }
+.seg-pics img { display: block; width: 100%; height: auto; margin-bottom: 2px; pointer-events: none; }
 .shape-extra-switch { display: flex; width: 100%; gap: 4px; }
 .shape-extra-switch .element-mode-btn { flex: 1 1 0; min-width: 0; padding: 5px 3px; font-size: 10px;
     white-space: normal; line-height: 1.15; }

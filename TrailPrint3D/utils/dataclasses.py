@@ -47,7 +47,7 @@ class RunSettings:
     disableCache: bool
     num_subdivisions: int
     plateThickness: float
-    outerBorderSize: int = 20
+    plateBorder: float = 10.0
     plateBevel: float = 1.0
     rectangleHeight: int = 100
     ellipseRatio: float = 0.75
@@ -55,6 +55,7 @@ class RunSettings:
     geojsonFilePath: str = ""
     tolerance: float = 0.2
     shellWallThickness: float = 1.0
+    shellExtraHeight: float = 2.0
     plateInsertValue: float = 1.0
     pathThickness: float = 1.2
     extrudedTrail: bool = False
@@ -146,6 +147,10 @@ class RuntimeState:
     shellObj: Object | None = None
     roadObj: Object | None = None
     roadUnion: Polygon | MultiPolygon | None = None
+    # Keep outer edge (keep_edge.py): False, True, or the world-space outline
+    # the finished map gets when that isn't mapOutline (a rotated shape).
+    keepEdge: object = False
+    outerEdge: object = None
 
 
 @dataclass

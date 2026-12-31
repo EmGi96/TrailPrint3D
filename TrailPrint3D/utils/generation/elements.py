@@ -10,7 +10,10 @@ from ... import constants as const
 from ... import progress as _progress
 from ... import temp
 from ..dataclasses import GenerationContext, GenerationError
+from ..keep_edge import outer_edge, strip_thin, warn_left_out
+from ..min_area import min_area
 from ..osm import extras as _extras
+from ..osm import trees as _trees
 from ..terrain import _ColoringTextureResult
 
 # Set after each road-enabled generation; read by the puzzle flow to clip road
@@ -173,7 +176,7 @@ def _rg_create_text_and_overlays(gen: GenerationContext):
             map_obj,
             "SOLID_PLATE",
             shape=shape,
-            outer_border_pct=gen.settings.outerBorderSize,
+            outer_border=gen.settings.plateBorder,
             thickness=gen.settings.plateThickness,
             bevel=gen.settings.plateBevel,
             shape_rotation=gen.settings.shapeRotation,
@@ -206,7 +209,7 @@ def _rg_create_text_and_overlays(gen: GenerationContext):
             map_obj,
             gen.settings.tolerance,
             wall=gen.settings.shellWallThickness,
-            bottom_wall=gen.settings.plateThickness,
+            bottom_wall=gen.settings.shellExtraHeight,
             # The surface to follow when the map's element recesses are
             # already cut (post_process.shell_surface_bvh); None: the map.
             height_bvh=getattr(gen.runtime, "shellHeightBVH", None),
@@ -228,10 +231,10 @@ def _rg_create_text_and_overlays(gen: GenerationContext):
             # build_map_shell puts the pocket floor `tolerance` below the map's
             # lowest point; the extra tolerance lands the shell bottom on the
             # ground and the floor exactly under the map (lifted by
-            # plateThickness below).
-            shellobj.location.z += gen.settings.plateThickness + gen.settings.tolerance
-            # build_map_shell passes plateThickness as its bottom_wall.
-            shellobj["floorThickness"] = gen.settings.plateThickness
+            # shellExtraHeight below).
+            shellobj.location.z += gen.settings.shellExtraHeight + gen.settings.tolerance
+            # build_map_shell passes shellExtraHeight as its bottom_wall.
+            shellobj["floorThickness"] = gen.settings.shellExtraHeight
             shellobj["shapeRotation"] = gen.settings.shapeRotation
 
     # --- 2. Raise map/trail/elements with the plate ---------------------
@@ -242,7 +245,7 @@ def _rg_create_text_and_overlays(gen: GenerationContext):
             gen, gen.settings.plateThickness - gen.settings.plateInsertValue
         )
     elif shellobj is not None:
-        _raise_overlays_with_plate(gen, gen.settings.plateThickness)
+        _raise_overlays_with_plate(gen, gen.settings.shellExtraHeight)
 
     # --- 3. Text layout --------------------------------------------------
     only_fields = getattr(gen.settings, "textFields", None)
@@ -598,11 +601,14 @@ def _rg_build_terrain_elements(
             and map_km <= const.COASTLINE_MAXSIZE
         ):
             _active_kind_tasks.append(("COASTLINE", _tile_tasks))
+        if _trees.fetch_status(tp3d, map_km) is None:
+            _active_kind_tasks.append((_trees.KIND, _tile_tasks))
         _all_prefetched = _fetch_all_kinds_parallel(
             _active_kind_tasks, _overpass_semaphore, settings=_fetch_settings
         )
     else:
         _all_prefetched = prefetched_osm
+    _trees.store(obj, tp3d, map_km, _all_prefetched, gen.runtime.mapOutline)
 
     # After batch download completes, show 100% for all fetched kinds so the
     # strip indicates the download is done while mesh building is still pending.
@@ -687,7 +693,7 @@ def _rg_build_terrain_elements(
                     cutter_out=_cutter_out,
                     prebuilt_geom=_landcover_polys.get(key),
                     min_area=(
-                        float(tp3d.el_wcMinFeatureArea) if _from_landcover else None
+                        min_area(tp3d, "el_wcMinFeatureArea") if _from_landcover else None
                     ),
                     lines_out=_lines_out,
                 )
@@ -735,6 +741,14 @@ def _rg_build_terrain_elements(
                 print(
                     f"INFO: MAP IS TOO BIG FOR {key.upper()} (< {max_size} km required)"
                 )
+                if key == "plaza" and map_km <= const.EXTRAS_MAXSIZE:
+                    _progress.WarningsOverlay.add_warning(
+                        _rpt("Map too big for the squares (< {max_size} km required).").format(
+                            max_size=int(max_size)
+                        ),
+                        "warn",
+                    )
+                    continue
                 if key in _extras.EXTRA_KEYS:
                     # One warning for the whole group, below.
                     _too_big_chips.add(_chip_key(key))
@@ -939,19 +953,28 @@ def _rg_build_buildings_and_roads(
             )
             if result is not None:
                 roads, roads_polygon = result
-                if _roads_full_depth:
+                roads_polygon = _beside_railways(gen, terrain, roads_polygon, _roads_full_depth)
+                if roads_polygon is None:
+                    bpy.data.objects.remove(roads, do_unlink=True)
+                    roads = gen.runtime.roadObj = gen.runtime.roadUnion = None
+                elif _roads_full_depth:
                     roads_polygon = _beside_buildings(
                         gen, terrain, roads_polygon, road_level_radius(roads), "Roads"
                     )
+                    roads_polygon = _inside_edge(gen, roads_polygon, road_level_radius(roads), "Roads")
                     if roads_polygon is None:
                         bpy.data.objects.remove(roads, do_unlink=True)
                         roads = gen.runtime.roadObj = gen.runtime.roadUnion = None
                 terrain["roads_polygon"] = roads_polygon
                 terrain["_terrain_tris_cache"] = _terrain_tris_cache
+                terrain["_roads_height"] = _road_height(
+                    gen, obj, _terrain_tris_cache, roads_polygon,
+                    gen.elevation.el_sHeight, _roads_full_depth,
+                )
                 _puzzle_roads_data = None if roads_polygon is None else (
                     roads_polygon,
                     terrain["_terrain_tris_cache"],
-                    gen.elevation.el_sHeight,
+                    terrain["_roads_height"],
                     road_level_radius(roads),
                 )
                 terrain["roads_bottom_z"] = None
@@ -959,7 +982,7 @@ def _rg_build_buildings_and_roads(
                     terrain["roads_bottom_z"] = compute_full_depth_bottom_z(
                         terrain["_terrain_tris_cache"],
                         roads_polygon,
-                        gen.elevation.el_sHeight,
+                        terrain["_roads_height"],
                     )
                 if (
                     gen.texture.useTexture
@@ -999,13 +1022,136 @@ def _rg_build_buildings_and_roads(
     _rg_build_line_roads(gen, terrain, obj, _surface)
 
 
+def _road_height(gen, obj, terrain_tris, polygon, height, full_depth):
+    """*height*, or minus the depth of roads (and railways) that are level
+    with the ground: Flush with Terrain."""
+    from ..osm.roads import flush_road_height
+
+    if (
+        polygon is None
+        or not bpy.context.scene.tp3d.el_sFlush
+        or (gen.texture.useTexture and gen.texture.texRoads)
+    ):
+        return height
+    base = min((obj.matrix_world @ v.co).z for v in obj.data.vertices)
+    flush = flush_road_height(
+        terrain_tris, polygon, height, base, gen.elevation.el_sCutDepth if full_depth else 0.0
+    )
+    if flush is None:
+        _warn_roads_not_flush()
+        return height
+    return flush
+
+
+def _warn_roads_not_flush():
+    _progress.WarningsOverlay.add_warning(
+        _rpt("The roads could not be cut into the map, so they stand on it."), "warn"
+    )
+
+
+def _cut_flush_strip(gen, obj, terrain, polygon, height):
+    """Cut roads level with the ground (*height* below 0) out of the map and
+    the element pieces on it, without a gap. False, with nothing changed, when
+    that would break the map."""
+    from shapely.affinity import translate
+
+    from ..mesh_ops import boolean_operation, is_mesh_manifold, recalculateNormals
+    from ..osm.roads import flush_road_cutter
+
+    location = obj.matrix_world.translation
+    outline = gen.runtime.mapOutline
+    if outline is not None:
+        outline = translate(outline, xoff=location.x, yoff=location.y)
+    high = max((obj.matrix_world @ v.co).z for v in obj.data.vertices) + 20.0
+    verts, faces = flush_road_cutter(
+        terrain["_terrain_tris_cache"], polygon, -height, outline, high
+    )
+    if not verts:
+        return False
+    mesh = bpy.data.meshes.new("RoadCutter")
+    mesh.from_pydata([(x - location.x, y - location.y, z) for x, y, z in verts], [], faces)
+    cutter = bpy.data.objects.new("RoadCutter", mesh)
+    cutter.location = (location.x, location.y, 0.0)
+    bpy.context.collection.objects.link(cutter)
+    bpy.context.view_layer.update()
+    recalculateNormals(cutter)
+
+    pieces = [obj]
+    for key in _terrain_priority_order():
+        piece = terrain.get(key)
+        if piece is not None and piece.type == "MESH" and piece not in pieces:
+            pieces.append(piece)
+    before = [(piece, piece.data.copy(), is_mesh_manifold(piece)) for piece in pieces]
+    try:
+        whole = is_mesh_manifold(cutter)
+        for piece, old, was_whole in before if whole else ():
+            boolean_operation(
+                piece, cutter, "DIFFERENCE", solver="MANIFOLD" if was_whole else "EXACT"
+            )
+            if was_whole and piece.data.vertices and not is_mesh_manifold(piece):
+                whole = False
+                break
+        whole = whole and bool(obj.data.vertices)
+        for piece, old, _was_whole in before:
+            unused = old
+            if not whole:
+                unused, piece.data = piece.data, old
+            if unused.users == 0:
+                bpy.data.meshes.remove(unused)
+    finally:
+        bpy.data.objects.remove(cutter, do_unlink=True)
+    if whole:
+        obj[_extras.FLUSH_ROADS_PROP] = True
+        for key, piece in list(terrain.items()):
+            if piece is not obj and any(piece is p for p in pieces) and not piece.data.vertices:
+                bpy.data.objects.remove(piece, do_unlink=True)  # it was all under the road
+                terrain[key] = None
+    return whole
+
+
+def _inside_edge(gen, polygon, width, label):
+    """A separate strip's footprint within the kept outer edge."""
+    edge = outer_edge(gen)
+    if edge is None or polygon is None or polygon.is_empty:
+        return polygon
+    return edge.piece(
+        polygon, max(0.025, float(gen.elevation.el_sCutTolerance)), strip_thin(width), label
+    )
+
+
+def _beside_railways(gen, terrain, roads_polygon, full_depth):
+    """The roads' footprint without the railways, which win where the two
+    cross. As separate pieces they keep the cut tolerance to each other. None
+    when no road is left."""
+    from .. import geometry2d as _g2d
+
+    line_polys = terrain.get("_line_polys") or {}
+    railways = line_polys.get("RAILWAY")
+    if railways is None or railways.is_empty or roads_polygon is None:
+        return roads_polygon
+    if full_depth:
+        width = _extras.line_width(bpy.context.scene.tp3d, "RAILWAY", gen.runtime.sScaleHor)
+        railways = _beside_buildings(gen, terrain, railways, width, "Railways")
+        terrain["_railways_beside_buildings"] = True
+        if railways is None or railways.is_empty:
+            line_polys.pop("RAILWAY")
+            return roads_polygon
+        line_polys["RAILWAY"] = railways
+        railways = railways.buffer(
+            max(0.025, float(gen.elevation.el_sCutTolerance)), join_style="mitre"
+        )
+    left = _g2d.validate(roads_polygon.difference(railways))
+    return None if left is None or left.is_empty else left
+
+
 def _rg_build_line_roads(gen, terrain, obj, surface):
     """The extras' lines (ski lifts, pistes, railways, runways, custom
     lines -- coloring_main's lines_out) become strips standing on the map
     like roads, each in its element's color: a placeholder object per
     element here, cut and rebuilt from the terrain grid by the same steps as
-    the roads (_cut_roads_from_terrain_and_elements, _finalise_roads). Roads
-    win where they overlap, then the overlap priority's order."""
+    the roads (_cut_roads_from_terrain_and_elements, _finalise_roads). Where
+    they overlap, railways win over roads (which were cut for them already,
+    _beside_railways), then roads, then the overlap priority's order."""
     from .. import geometry2d as _g2d
     from ..metadata import writeMetadata  # deferred to avoid circular import at load time
     from ..osm.roads import compute_full_depth_bottom_z, roads_cut_into_map
@@ -1021,17 +1167,36 @@ def _rg_build_line_roads(gen, terrain, obj, surface):
         return
     terrain_tris = _strip_terrain(gen, terrain, obj, surface)
     tp3d = bpy.context.scene.tp3d
-    taken = terrain.get("roads_polygon")
-    # Footprints of the separate pieces built so far (full-depth roads, then
-    # full-depth line strips). Each piece's cutout is its footprint grown by
+    roads_polygon = terrain.get("roads_polygon")
+    if "RAILWAY" in line_polys and _extras.railways_widened(tp3d, gen.runtime.sScaleHor):
+        from ...props import any_road_active  # deferred to avoid circular import
+
+        if not any_road_active(tp3d):  # else the roads said so
+            _progress.WarningsOverlay.add_warning(
+                _rpt("Some railways were too thin and made thicker"), "warn"
+            )
+    taken = None
+    # Footprints of the separate pieces built so far (full-depth railways, then
+    # roads, then line strips). Each piece's cutout is its footprint grown by
     # the cut tolerance, so two pieces sharing an edge would sit in one
     # cutout with no play between them: a later piece keeps that same
     # tolerance away from the earlier ones.
-    separate = taken if terrain.get("roads_bottom_z") is not None else None
+    separate = None
+    roads_separate = terrain.get("roads_bottom_z") is not None
+
+    def add(union, polygon):
+        if polygon is None or polygon.is_empty:
+            return union
+        return polygon if union is None or union.is_empty else union.union(polygon)
+
+    if "RAILWAY" not in line_polys:
+        taken = roads_polygon
+        separate = roads_polygon if roads_separate else None
     gap = max(0.025, float(gen.elevation.el_sCutTolerance))
     _order = _terrain_priority_order()
-    for kind in sorted(line_polys, key=lambda k: _order.index(k.lower())):
+    for kind in sorted(line_polys, key=lambda k: (k != "RAILWAY", _order.index(k.lower()))):
         polygon = line_polys[kind]
+        width = float(_extras.line_width(tp3d, kind, gen.runtime.sScaleHor or 0.0))
         # A separate piece cut into the map when the Extras card's Single
         # Extruder Mode is on, else the map's mode (railways: always).
         line_mode = _extras.line_mode(tp3d, kind, gen.settings.elementMode)
@@ -1048,20 +1213,21 @@ def _rg_build_line_roads(gen, terrain, obj, surface):
             polygon = _g2d.validate(
                 polygon.difference(separate.buffer(gap, join_style="mitre"))
             )
-        if full_depth:
+        if full_depth and not (kind == "RAILWAY" and terrain.get("_railways_beside_buildings")):
             polygon = _beside_buildings(
-                gen, terrain, polygon, float(_extras.line_width(tp3d, kind)),
-                _extras.EXTRAS_BY_KIND[kind].label,
+                gen, terrain, polygon, width, _extras.EXTRAS_BY_KIND[kind].label
             )
+        if full_depth:
+            polygon = _inside_edge(gen, polygon, width, _extras.EXTRAS_BY_KIND[kind].label)
+        taken = add(taken, polygon)
+        if full_depth:
+            separate = add(separate, polygon)
+        if kind == "RAILWAY":
+            taken = add(taken, roads_polygon)
+            if roads_separate:
+                separate = add(separate, roads_polygon)
         if polygon is None or polygon.is_empty:
             continue
-        taken = polygon if taken is None or taken.is_empty else taken.union(polygon)
-        if full_depth:
-            separate = (
-                polygon
-                if separate is None or separate.is_empty
-                else separate.union(polygon)
-            )
         mesh = bpy.data.meshes.new(f"{kind}_lines")
         mat = bpy.data.materials.get(KIND_MATERIAL_OVERRIDE.get(kind, kind))
         if mat is not None:
@@ -1077,8 +1243,10 @@ def _rg_build_line_roads(gen, terrain, obj, surface):
         if line_mode != gen.settings.elementMode and line_mode == _extras.SINGLE_EXTRUDER_MODE:
             obj[_extras.SEPARATE_LINES_PROP] = True
         terrain[f"{kind.lower()}_lines"] = line_obj
-        # Its own height (Line Height / Railway Height), not the roads'.
+        # Its own height (Line Height), not the roads' (railways: theirs).
         height = _extras.line_height(tp3d, kind)
+        if kind == "RAILWAY":
+            height = _road_height(gen, obj, terrain_tris, polygon, height, full_depth)
         terrain["_line_roads"].append(
             {
                 "obj": line_obj,
@@ -1091,7 +1259,7 @@ def _rg_build_line_roads(gen, terrain, obj, surface):
                     else None
                 ),
                 # level_road_tops reaches across the strip's width.
-                "radius": float(_extras.line_width(tp3d, kind)),
+                "radius": width,
             }
         )
 
@@ -1114,6 +1282,8 @@ def _rg_apply_single_color_mode(
       7. Finalise roads (rebuild mesh, subtract trails in 2D, repair non‑manifold).
       8. Clean up temporary thicker curve objects.
     """
+
+    global _puzzle_roads_data
 
     # ----------------------------------------------------------------------
     # Helper functions (each raises GenerationError on failure)
@@ -1224,7 +1394,9 @@ def _rg_apply_single_color_mode(
 
             try:
                 for tcrv in gen.runtime.curveObjs:
-                    result = single_color_mode_curve(tcrv, obj, True, dpt, dup)
+                    result = single_color_mode_curve(
+                        tcrv, obj, True, dpt, dup, edge=outer_edge(gen)
+                    )
                     if result is not None:
                         if result[1] is not None:
                             survivingCurveObjs.append(result[0])
@@ -1567,6 +1739,10 @@ def _rg_apply_single_color_mode(
                     bpy.data.objects.remove(_e, do_unlink=True)
                     terrain[_k] = None
 
+            edge = outer_edge(gen)
+            if edge is not None:
+                _keep_edge_of_elements(edge, obj, terrain, TERRAIN_PRIORITY_ORDER)
+
             _active_scm_keys = [k for k in TERRAIN_PRIORITY_ORDER if terrain.get(k)]
             if not _active_scm_keys:
                 # No area elements (e.g. roads only) -- nothing to remesh or
@@ -1623,6 +1799,7 @@ def _rg_apply_single_color_mode(
                     obj,
                     map_outline=gen.runtime.mapOutline,
                     shared_bottom_z=_bottom_z,
+                    edge=edge,
                 )
                 thicker_by_key[key] = thicker
 
@@ -1657,6 +1834,28 @@ def _rg_apply_single_color_mode(
             raise GenerationError(
                 _("Failed to apply single extruder mode booleans: {e}").format(e=str(e))
             ) from e
+
+    def _keep_edge_of_elements(edge, obj, terrain: dict, keys):
+        """Keep outer edge: cut every area element's piece back from it."""
+        from .. import geometry2d as _g2d
+        from ..keep_edge import clip_element
+        from ..terrain import flatten_terrain_water
+
+        tp3d = bpy.context.scene.tp3d
+        gap = max(0.025, tp3d.toleranceElements)
+        for key in keys:
+            elem_obj = terrain.get(key)
+            if not elem_obj or elem_obj.type != "MESH":
+                continue
+            if key == "water" and tp3d.col_wFlattenTop:
+                # The water in the edge is level, too, but in the base color.
+                footprint = _g2d.footprint_with_holes(elem_obj, down_only=True)
+                if footprint is not None and not edge.inset(1.0).contains(footprint):
+                    flatten_terrain_water(obj, polygon=footprint)
+            label = _extras.EXTRAS_BY_KIND.get(key.upper())
+            if not clip_element(elem_obj, edge, gap, label.label if label else key.capitalize()):
+                bpy.data.objects.remove(elem_obj, do_unlink=True)
+                terrain[key] = None
 
     def _apply_multi_extruder_booleans(
         gen: GenerationContext, obj, terrain: dict, thickerCurves
@@ -1779,6 +1978,9 @@ def _rg_apply_single_color_mode(
                 _buffered = _road_poly.buffer(
                     max(0.025, cut_tolerance), join_style="mitre"
                 )
+                edge = outer_edge(gen)
+                if edge is not None:
+                    _buffered = edge.slot(_buffered)
                 if _buffered and not _buffered.is_empty:
                     _all_v2d, _all_tris = [], []
                     for _part in _g2d.iter_polygons(_buffered):
@@ -1894,7 +2096,7 @@ def _rg_apply_single_color_mode(
             from ..osm.roads import road_level_radius, roads_cut_into_map
 
             el_sHeight = (
-                line_road["height"] if line_road is not None else gen.elevation.el_sHeight
+                line_road["height"] if line_road is not None else terrain["_roads_height"]
             )
             if line_road is not None:
                 full_depth = bool(line_road.get("full_depth"))
@@ -1928,9 +2130,11 @@ def _rg_apply_single_color_mode(
                 # with the map's side wall (z-fighting that makes it look like
                 # it pokes outside). Only the final road mesh -- the groove
                 # cutter keeps the full outline so no sliver wall is left.
-                _map_outline_world = _map_outline_world.buffer(
-                    -0.05, join_style="mitre"
-                )
+                # A road in the ground is part of that wall.
+                if el_sHeight > 0 or full_depth:
+                    _map_outline_world = _map_outline_world.buffer(
+                        -0.05, join_style="mitre"
+                    )
             finalize_roads(
                 roads_obj,
                 terrain_tris,
@@ -2005,6 +2209,7 @@ def _rg_apply_single_color_mode(
     obj = gen.runtime.mapObject
     terrain: dict[str, Any] = cast(dict[str, Any], gen.runtime.elements)
     assert terrain is not None
+    terrain.setdefault("_roads_height", gen.elevation.el_sHeight)
 
     # Initialize lists that will be filled by helpers
     thickerCurves = []
@@ -2061,6 +2266,25 @@ def _rg_apply_single_color_mode(
         for _line_road in terrain.get("_line_roads") or ():
             if _line_road.get("full_depth"):
                 _cut_roads_from_terrain_and_elements(gen, obj, terrain, _line_road)
+            elif _line_road["height"] < 0 and not _cut_flush_strip(
+                gen, obj, terrain, _line_road["polygon"], _line_road["height"]
+            ):
+                _warn_roads_not_flush()
+                _line_road["height"] = gen.elevation.el_sHeight
+        if (
+            gen.runtime.roadObj is not None
+            and gen.settings.elementMode != "SINGLECOLORMODE_REMESH"
+            and terrain["_roads_height"] < 0
+            and not _cut_flush_strip(
+                gen, obj, terrain, gen.runtime.roadUnion, terrain["_roads_height"]
+            )
+        ):
+            _warn_roads_not_flush()
+            terrain["_roads_height"] = gen.elevation.el_sHeight
+            if _puzzle_roads_data is not None:
+                _puzzle_roads_data = (
+                    *_puzzle_roads_data[:2], gen.elevation.el_sHeight, _puzzle_roads_data[3]
+                )
 
         # Step 6: Subtract trail grooves from buildings
         if thickerCurves:
@@ -2071,18 +2295,33 @@ def _rg_apply_single_color_mode(
         # Step 7: Finalise roads. A separate (full-depth) strip loses only
         # the trail groove, like Single Extruder roads -- not the extruded
         # or painted trail lying on the map.
+        # A road level with the ground stays whole under a trail lying on it.
         if gen.runtime.roadObj is not None:
+            _in_ground = terrain["_roads_height"] < 0
             _finalise_roads(
-                gen, terrain, trail_thick_ribbons,
-                lying_ribbons=trail_thick_ribbons[len(_groove_ribbons):],
+                gen, terrain, _groove_ribbons if _in_ground else trail_thick_ribbons,
+                lying_ribbons=() if _in_ground else trail_thick_ribbons[len(_groove_ribbons):],
             )
         for _line_road in terrain.get("_line_roads") or ():
             _finalise_roads(
                 gen,
                 terrain,
-                _groove_ribbons if _line_road.get("full_depth") else trail_thick_ribbons,
+                _groove_ribbons
+                if _line_road.get("full_depth") or _line_road["height"] < 0
+                else trail_thick_ribbons,
                 _line_road,
             )
+
+        # Step 7b: A trail standing on the map must not hold down a separate
+        # strip it crosses.
+        if not gen.settings.singleColorMode and any(
+            r.get("full_depth") for r in terrain.get("_line_roads") or ()
+        ):
+            from ..trail_strips import cut_trail_at_strips  # deferred to avoid circular import at load time
+
+            for tcrv in list(gen.runtime.curveObjs or []):
+                gen.runtime.curveObjs.extend(cut_trail_at_strips(obj, tcrv))
     finally:
+        warn_left_out(outer_edge(gen))
         # Step 8: Clean up temporary thicker curves even when a phase fails.
         _cleanup_thicker_curves(thickerCurves, bpy.app.debug, gen.settings.size)

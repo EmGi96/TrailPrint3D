@@ -1185,6 +1185,8 @@ _TEXT_ICONS_JS_PATH = _ASSETS_DIR / 'text_icons.js'
 # Every Material Design Icon (generate_mdi_icons.py) for the pages' icon
 # picker (picker_ui.js) -- GET /mdi_icons, fetched only once a page needs it.
 _MDI_ICONS_JSON_PATH = _ASSETS_DIR / 'mdi' / 'mdi_icons.json'
+# {"plate/shell": path}: assets/pictures/<folder>/<name>.webp by folder and name.
+_PICTURES = {f'{p.parent.name}/{p.stem}': p for p in (_ASSETS_DIR / 'pictures').glob('*/*.webp')}
 _HISTORY_PANEL_JS_PATH = _ASSETS_DIR / 'history_panel.js'
 _TUTORIAL_JS_PATH = _ASSETS_DIR / 'tutorial.js'
 _MAP_TUTORIALS_JS_PATH = _ASSETS_DIR / 'map_tutorials.js'
@@ -1928,6 +1930,21 @@ class _Handler(BaseHTTPRequestHandler):
                 return
             self.send_response(200)
             self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(body)))
+            self.send_header('Cache-Control', 'max-age=3600')
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if self.path.startswith('/picture/'):
+            # Example pictures on the pages' buttons (picker_ui.js's tp3dPicture).
+            picture = _PICTURES.get(self.path[len('/picture/'):])
+            if picture is None:
+                self.send_response(404)
+                self.end_headers()
+                return
+            body = picture.read_bytes()
+            self.send_response(200)
+            self.send_header('Content-Type', 'image/webp')
             self.send_header('Content-Length', str(len(body)))
             self.send_header('Cache-Control', 'max-age=3600')
             self.end_headers()

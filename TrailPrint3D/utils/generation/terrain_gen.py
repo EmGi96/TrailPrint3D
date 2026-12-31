@@ -11,6 +11,7 @@ from mathutils import Vector  # type: ignore
 from ... import constants as const
 from ..dataclasses import GenerationContext, GenerationError
 from ..elevation import compute_and_store_tile_bounds
+from ..osm import trees as _trees
 from ..ui_state import any_landcover_active, coloring_elements
 
 
@@ -235,6 +236,8 @@ def _rg_build_osm_kind_tasks(
             and map_km <= const.COASTLINE_MAXSIZE
         ):
             _active_kind_tasks.append(("COASTLINE", _tile_tasks))
+        if _trees.fetch_status(tp3d, map_km) is None:
+            _active_kind_tasks.append((_trees.KIND, _tile_tasks))
     return _active_kind_tasks
 
 

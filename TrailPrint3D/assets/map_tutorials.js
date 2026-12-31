@@ -591,7 +591,7 @@ function tp3dMapTutorialColors() {
                   '<li><b>Width Multiplier:</b> thicker or thinner roads</li>' +
                   '<li><b>Height:</b> how far the roads stick out</li>' +
                   '<li><b>Cut Tolerance:</b> small gap around roads in Single Extruder mode, so the pieces fit</li>' +
-                  '<li><b>Railway Width:</b> how wide railways are printed (they have their own color)</li>' +
+                  '<li><b>Railways:</b> as wide and high as the roads, in their own color</li>' +
                   '<li><b>Paint Roads:</b> Paint mode only: paints the roads into the map\'s colors</li>' +
                   '</ul>',
             skipIf: function() { return !tp3dIsOsm(); }

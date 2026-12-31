@@ -47,7 +47,7 @@ _INRADIUS_COS = {
 
 def measured_inradius(poly, shape=None):
     """Real distance from centre to *this polygon's own* nearest edge,
-    measured from its actual bounds rather than a nominal size/outerBorderSize
+    measured from its actual bounds rather than a nominal size/plateBorder
     setting — same math _expand_outline already uses to grow a plate, just
     read back instead of applied. For a radial shape (HEXAGON/OCTAGON/CIRCLE)
     that's the bounding-box circumradius corrected by the shape's own apothem
@@ -60,7 +60,7 @@ def measured_inradius(poly, shape=None):
     correctly on *either* a Solid Plate or a Shell: both store their real
     outline as WKT (`plate_wkt` / `shell_outer_wkt`), and this reads whichever
     is actually there instead of assuming the Solid-Plate-only
-    outerBorderSize formula applies.
+    plateBorder formula applies.
     """
     if poly is None or poly.is_empty:
         return 0.0
@@ -567,7 +567,7 @@ def create_generic_plate(
     mode,
     *,
     shape=None,
-    outer_border_pct=20.0,
+    outer_border=10.0,
     thickness=5.0,
     bevel=0.0,
     shape_rotation=0.0,
@@ -610,12 +610,10 @@ def create_generic_plate(
             return geom
         return g2d.validate(shp_rotate(geom, shape_rotation, origin=(0, 0)))
 
-    size = bpy.context.scene.tp3d.objSize
     base_name = name or (map_obj.name + "_Plate")
 
     if mode == "SOLID_PLATE":
-        grow = size * outer_border_pct / 200.0
-        outer_poly = _expand_outline(poly, grow, shape=shape)
+        outer_poly = _expand_outline(poly, outer_border, shape=shape)
         if outer_poly is None or outer_poly.is_empty:
             return None
         outer_poly = _rotated(outer_poly)

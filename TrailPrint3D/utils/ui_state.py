@@ -14,6 +14,8 @@ import os
 import bpy  # type: ignore
 
 from .. import constants as const
+from .min_area import keep_old_areas
+from .plate_settings import keep_old_border
 from .osm import extras as _extras
 
 
@@ -411,10 +413,11 @@ _SETTINGS_ROW_FIELDS = {
     "iconText7Mdi": ("iconText7Mdi", str),
     "textPlacement": ("textPlacement", bool),
     "plateThickness": ("plateThickness", float),
-    "outerBorderSize": ("outerBorderSize", int),
+    "plateBorder": ("plateBorder", float),
     "plateInsertValue": ("plateInsertValue", float),
     "plateBevel": ("plateBevel", float),
     "shellWallThickness": ("shellWallThickness", float),
+    "shellExtraHeight": ("shellExtraHeight", float),
     "handleStyle": ("handleStyle", str),
     "ribbonSlots": ("ribbonSlots", bool),
     "ribbonCutoutWidth": ("ribbonCutoutWidth", float),
@@ -616,6 +619,7 @@ _ADVANCED_SETTINGS_FIELDS = [
         "type": float,
         "group": "OSM",
     },
+    {"key": "elKeepEdge", "attr": "el_keepEdge", "type": bool, "group": "OSM"},
     {
         "key": "elementShellThickness",
         "attr": "elementShellThickness",
@@ -713,8 +717,6 @@ _ADVANCED_SETTINGS_FIELDS = [
     {"key": "elSPathActive", "road_id": "path", "type": bool, "group": "Roads"},
     {"key": "elSRacewayActive", "road_id": "raceway", "type": bool, "group": "Roads"},
     {"key": "elSRailwayActive", "attr": "el_sRailwayActive", "type": bool, "group": "Roads"},
-    {"key": "elSRailwayWidth", "attr": "el_sRailwayWidth", "type": float, "group": "Roads"},
-    {"key": "elSRailwayHeight", "attr": "el_sRailwayHeight", "type": float, "group": "Roads"},
     {"key": "elSMultiplier", "attr": "el_sMultiplier", "type": float, "group": "Roads"},
     {
         "key": "elSEnforceMinWidth",
@@ -723,6 +725,7 @@ _ADVANCED_SETTINGS_FIELDS = [
         "group": "Roads",
     },
     {"key": "elSHeight", "attr": "el_sHeight", "type": float, "group": "Roads"},
+    {"key": "elSFlush", "attr": "el_sFlush", "type": bool, "group": "Roads"},
     {
         "key": "elSCutTolerance",
         "attr": "el_sCutTolerance",
@@ -745,6 +748,7 @@ _ADVANCED_SETTINGS_FIELDS = [
     {"key": "elXSkiDifficulty", "attr": "el_xSkiDifficulty", "type": bool, "group": "Extras"},
     {"key": "elXSingleExtruder", "attr": "el_xSingleExtruder", "type": bool, "group": "Extras"},
     {"key": "elXSkiAreaActive", "attr": "el_xSkiAreaActive", "type": bool, "group": "Extras"},
+    {"key": "elXPlazaActive", "attr": "el_xPlazaActive", "type": bool, "group": "Extras"},
     {"key": "elXBeachActive", "attr": "el_xBeachActive", "type": bool, "group": "Extras"},
     {"key": "elXGolfActive", "attr": "el_xGolfActive", "type": bool, "group": "Extras"},
     {"key": "elXRunwayActive", "attr": "el_xRunwayActive", "type": bool, "group": "Extras"},
@@ -755,6 +759,10 @@ _ADVANCED_SETTINGS_FIELDS = [
     {"key": "elXWallMultiplier", "attr": "el_xWallMultiplier", "type": float, "group": "Extras"},
     {"key": "elXLineHeight", "attr": "el_xLineHeight", "type": float, "group": "Extras"},
     {"key": "elXArea", "attr": "el_xArea", "type": float, "group": "Extras"},
+    {"key": "elTActive", "attr": "el_tActive", "type": bool, "group": "Forest"},
+    # In this order: editing the first clears the second.
+    {"key": "elMinArea", "attr": "el_minArea", "type": float, "group": "Elements"},
+    {"key": "elMinAreaOwn", "attr": "el_minAreaOwn", "type": bool, "group": "Elements"},
 ]
 _ADVANCED_SETTINGS_BY_KEY = {f["key"]: f for f in _ADVANCED_SETTINGS_FIELDS}
 _ATTR_TO_ADVANCED_KEY = {
@@ -865,6 +873,9 @@ def apply_advanced_setting_update(tp3d, key, value):
     if key == CUSTOM_OSM_STATE_KEY:
         apply_custom_osm_update(tp3d, value)
         return
+    if key == OLD_AREAS_KEY:
+        keep_old_areas(tp3d, always=True)
+        return
     field = _ADVANCED_SETTINGS_BY_KEY.get(key)
     if not field:
         return
@@ -878,6 +889,8 @@ def apply_advanced_setting_update(tp3d, key, value):
 # /update_advanced_setting with key "_customOsm" (apply_custom_osm_update).
 # ---------------------------------------------------------------------------
 CUSTOM_OSM_STATE_KEY = "_customOsm"
+# Sent last by history_panel.js for an entry from before the shared Smallest area.
+OLD_AREAS_KEY = "_oldAreas"
 _CUSTOM_OSM_DEFAULTS = {
     "enabled": True,
     "name": "",
@@ -1072,6 +1085,9 @@ def apply_generator_settings_snapshot(tp3d, data):
         field = _SETTINGS_ROW_FIELDS.get(key)
         if field:
             assign(field[0], value, field[1])
+    if "outerBorderSize" in data.get("settings", {}):
+        assign("outerBorderSize", data["settings"]["outerBorderSize"], int)
+        keep_old_border(tp3d)
     for key, value in data.get("advanced", {}).items():
         field = _ADVANCED_SETTINGS_BY_KEY.get(key)
         if field:
@@ -1084,6 +1100,8 @@ def apply_generator_settings_snapshot(tp3d, data):
             tp3d[f"_toggle_remember_{key}"] = [bool(v) for v in values]
     if isinstance(data.get("customOsm"), dict):
         apply_custom_osm_update(tp3d, data["customOsm"])
+    if data.get("advanced") and "elMinArea" not in data["advanced"]:
+        keep_old_areas(tp3d)
     if data.get("colorStyle"):
         assign("color_style", data["colorStyle"])
     if data.get("colors"):
@@ -1113,10 +1131,11 @@ _RESET_SKIPPED_SETTINGS = frozenset(
         *(f"iconText{i}Mdi" for i in range(1, 8)),
         "textPlacement",
         "plateThickness",
-        "outerBorderSize",
+        "plateBorder",
         "plateInsertValue",
         "plateBevel",
         "shellWallThickness",
+        "shellExtraHeight",
         "handleStyle",
         "ribbonSlots",
         "ribbonCutoutWidth",

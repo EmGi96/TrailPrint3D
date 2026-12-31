@@ -283,6 +283,26 @@ function tp3dApplyHistorySettings(entry) {
         });
     }
 
+    // Settings younger than the entry: the way maps were made without them.
+    // Once the values above are in, so nothing sent later undoes them.
+    function sendLater(key, value) {
+        return fetch('http://127.0.0.1:' + PORT + '/update_advanced_setting', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ key: key, value: value })
+        }).catch(function() {});
+    }
+    function sendMissing() {
+        var saved = entry.advancedSettings;
+        if (!saved) return Promise.resolve();
+        var chain = 'elMinArea' in saved
+            ? sendLater('elMinAreaOwn', !!saved.elMinAreaOwn)
+            : sendLater('_oldAreas', true);
+        ['elKeepEdge', 'elSFlush'].forEach(function(key) {
+            if (!(key in saved)) chain = chain.then(function() { return sendLater(key, false); });
+        });
+        return chain;
+    }
+
     function resync() {
         return fetch('http://127.0.0.1:' + PORT + '/get_source_state', { cache: 'no-store' })
             .then(function(r) { return r.json(); })
@@ -310,6 +330,7 @@ function tp3dApplyHistorySettings(entry) {
     }
 
     Promise.all(puts)
+        .then(sendMissing)
         .then(function() { return new Promise(function(resolve) { setTimeout(resolve, 700); }); })
         .then(resync)
         .then(function(s) {

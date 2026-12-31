@@ -134,12 +134,12 @@ _PROP_TO_ICON = {
 def _ring_radii(map_obj, plate_obj, shape):
     """(inner, outer) distances for text placement: the map's own edge and
     the plate/shell's own edge, both measured from their real stored
-    outlines — not the Solid-Plate-only outerBorderSize formula.
+    outlines — not the Solid-Plate-only plateBorder formula.
 
     This is the actual fix for Shell + text: a Shell's real footprint comes
     from `tolerance + shellWallThickness`, nothing to do with
-    outerBorderSize, so the old `size`/`outer_size = size * (1 +
-    outerBorderSize/100)` calc only ever happened to work for Solid Plate.
+    plateBorder, so the old `size`/`outer_size = size * (1 +
+    border/100)` calc only ever happened to work for Solid Plate.
     Reading back `plate_obj["shell_outer_wkt"]` / `["plate_wkt"]` (both
     already stored — see plate.py's create_generic_plate and
     outline.py's stamp_shell_outline) means whichever one actually built this
@@ -158,7 +158,7 @@ def _ring_radii(map_obj, plate_obj, shape):
 
     tp3d = bpy.context.scene.tp3d
     size = tp3d.objSize
-    fallback_outer = size * (1 + tp3d.outerBorderSize / 100)
+    fallback_outer = size + 2 * tp3d.plateBorder
 
     inner = None
     if map_obj is not None and "map_polygon_wkt" in map_obj:

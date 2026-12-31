@@ -615,6 +615,9 @@ __COMMON_CSS__
                     <div class="field-row" title="Another seed shuffles where each tree stands, its size and shape. Drag left/right to change it (Shift: slower), or click to type.">
                         <label for="tr_seed">Seed</label>
                         <input type="number" id="tr_seed" min="0" max="9999" step="1" value="0" aria-label="Random seed"></div>
+                    <label class="field-row" id="tr_realRow" hidden title="Plants the trees and tree rows mapped in OpenStreetMap where they stand, as wide as they are there. The forest is filled around them.">
+                        <span>Real trees (OpenStreetMap)</span>
+                        <input type="checkbox" id="tr_real" checked></label>
                     <!-- What the preview plants: scale, tree size, spacing, count
                          (updateTreeStats), then warnings, the per-map list only
                          when it says more than "will get trees", and the hint. -->
@@ -1710,10 +1713,12 @@ __COMMON_CSS__
         // own: everything printed with the map (ExportGroup 1 -- elements, a
         // pin without a socket...) moves with it as one block, the plate
         // (ExportGroup 2) is one block, and each part printed on its own
-        // (ExportGroup 0, or none recorded) is lifted by itself. A textured
+        // (ExportGroup 0, or none recorded) is lifted by itself, with what is
+        // a part of it (a text on it, the trail on a road). A textured
         // object comes as two nodes with the same name; they move together.
         function explodeUnit(o) {
             const d = o.userData || {};
+            if (d.printsWith) return d.printsWith;
             // role 'map' alone isn't the map: Color by Height's pieces are
             // copies of it (same Object type) -- only the page's own map
             // (userData.map set) is.
@@ -3431,8 +3436,8 @@ __COMMON_CSS__
         const PALETTE_ROLES = ['BASE', 'MOUNTAIN', 'GLACIER', 'WATER', 'FOREST', 'GREENSPACE',
                                'FARMLAND', 'CITY', 'BUILDINGS', 'ROADS', 'TRAIL', 'YELLOW',
                                'SKISLOPE', 'SKINOVICE', 'SKIINTERMEDIATE', 'SKIADVANCED', 'SKIFREERIDE',
-                               'SKILIFT', 'SKINORDIC', 'SKIAREA', 'RAILWAY', 'RUNWAY',
-                               'CITYWALL', 'BEACH', 'GOLF', 'SPORTS'];
+                               'SKILIFT', 'SKINORDIC', 'SKIAREA', 'SKISLOPEAREA', 'RAILWAY', 'RUNWAY',
+                               'CITYWALL', 'PLAZA', 'BEACH', 'GOLF', 'SPORTS'];
         // Custom element slots are not part of a palette (color_styles.CUSTOM_ROLES):
         // their colors are set with the slot and a palette leaves them alone.
         const PALETTE_LABELS = {
@@ -3442,13 +3447,13 @@ __COMMON_CSS__
             SKISLOPE: 'Ski Slopes', SKINOVICE: 'Novice Slopes', SKIINTERMEDIATE: 'Intermediate Slopes',
             SKIADVANCED: 'Advanced / Expert Slopes', SKIFREERIDE: 'Freeride / Extreme Slopes',
             SKILIFT: 'Ski Lifts', SKINORDIC: 'Cross-Country Trails',
-            SKIAREA: 'Ski Area', RAILWAY: 'Railways', RUNWAY: 'Runways', CITYWALL: 'City Walls', BEACH: 'Beach / Sand',
+            SKIAREA: 'Ski Area', SKISLOPEAREA: 'Slope Areas', RAILWAY: 'Railways', RUNWAY: 'Runways', CITYWALL: 'City Walls', PLAZA: 'Squares', BEACH: 'Beach / Sand',
             GOLF: 'Golf Course', SPORTS: 'Sports Pitches',
         };
         // The OSM "Extras" roles only get a swatch on maps that use them.
         const PALETTE_OPTIONAL_ROLES = new Set(['SKISLOPE', 'SKINOVICE', 'SKIINTERMEDIATE',
-                                                'SKIADVANCED', 'SKIFREERIDE', 'SKILIFT', 'SKINORDIC', 'SKIAREA',
-                                                'RAILWAY', 'RUNWAY', 'CITYWALL', 'BEACH', 'GOLF', 'SPORTS']);
+                                                'SKIADVANCED', 'SKIFREERIDE', 'SKILIFT', 'SKINORDIC', 'SKIAREA', 'SKISLOPEAREA',
+                                                'RAILWAY', 'RUNWAY', 'CITYWALL', 'PLAZA', 'BEACH', 'GOLF', 'SPORTS']);
         let paletteTimer = null;
         let paletteEdits = {};   // role -> hex, picked in the panel but not sent yet
         function paletteList() {
@@ -3689,7 +3694,7 @@ __COMMON_CSS__
         // ── Trees ──────────────────────────────────────────────────────
         // Real-world sized: the crown width in meters times each map's
         // print mm per ground meter (groundMmPerMeter).
-        const TREE_MIN_PRINT_MM = 0.8;
+        const TREE_MIN_PRINT_MM = 1.0;
         const TREE_HEIGHT = { pine: 1.8, round: 1.5 };
         let trShape = 'mixed';
         $('tr_shape').querySelectorAll('.element-mode-btn').forEach(function(b) {
@@ -3708,6 +3713,10 @@ __COMMON_CSS__
             trDisabled = {};   // the trees moved: a clicked-off cell is another tree now
             scheduleTreePreview(); saveState();
         });
+
+        $('tr_real').addEventListener('change', function() { updateTreesUI(); scheduleTreePreview(); saveState(); });
+        // The map's trees mapped in OpenStreetMap, planted unless switched off.
+        function hasRealTrees(m) { return !!(m.realTrees && (m.realTrees.trees || m.realTrees.rows)); }
 
         // Live preview: Blender works out where Apply would put the trees
         // (nothing in the scene changes) and they're drawn here, one
@@ -3741,10 +3750,13 @@ __COMMON_CSS__
                 trNotes = [];
                 trShown = {};
                 let noRoom = 0;
+                trReal = { planted: 0, mapped: 0 };
                 const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), pos = new THREE.Vector3(), scl = new THREE.Vector3();
                 const zAxis = new THREE.Vector3(0, 0, 1);
                 (preview.trees || []).forEach(function(entry) {
                     (entry.messages || []).forEach(function(msg) { trNotes.push(msg.text); });
+                    trReal.planted += entry.real || 0;
+                    trReal.mapped += entry.mapped || 0;
                     // Remembered switched-off trees, found again: off once.
                     if (trOffAt[entry.map] && entry.offKeys) {
                         if (!trDisabled[entry.map]) trDisabled[entry.map] = new Set();
@@ -3799,8 +3811,9 @@ __COMMON_CSS__
             });
         }
         // post_process.tree_key: grid trees "i,j", gap fillers "f:i,j",
-        // trees placed by hand "a:index,0" (index into trAdded[map]).
-        const TREE_KEY_PREFIX = ['', 'f:', 'a:'];
+        // trees placed by hand "a:index,0" (index into trAdded[map]), real
+        // ones "o:index,row".
+        const TREE_KEY_PREFIX = ['', 'f:', 'a:', 'o:'];
         function treeKey(flat, o) { return TREE_KEY_PREFIX[flat[o + 9] || 0] + flat[o + 7] + ',' + flat[o + 8]; }
 
         // Trees clicked off in the preview, per map: grid-cell keys ("i,j"
@@ -3837,6 +3850,7 @@ __COMMON_CSS__
         let trColor = {};     // map name -> the trees' print color (last preview)
         let trShown = {};     // map name -> keys of the trees the preview shows
         let trNotes = [];
+        let trReal = { planted: 0, mapped: 0 };   // real trees in the last preview
         // The Trees summary's parts (renderTreeStats).
         let trSize = null, trCounts = null, trWarn = '', trError = '', trPlain = '';
         const TREE_OFF = new THREE.Color(0x9aa3ad);
@@ -3884,7 +3898,6 @@ __COMMON_CSS__
             const map = hit ? tileOfMesh(hit.object) : null;
             const m = map && info.maps.find(function(x) { return x.name === map; });
             if (!m || !tileEnabled(map) || m.treesReason) return false;
-            if (num('tr_size', 18) * m.groundMmPerMeter < TREE_MIN_PRINT_MM) return false;
             (trAdded[map] = trAdded[map] || []).push([hit.point.x, -hit.point.z]);
             showPendingTree(m, hit.point.x, -hit.point.z, hit.point.y);
             updateTreesUI();
@@ -3948,6 +3961,18 @@ __COMMON_CSS__
                                c.added ? c.added.toLocaleString('en-US') + ' by hand' : ''].filter(Boolean).join(', ');
                 rows.push(['Trees', (c.total - c.off).toLocaleString('en-US'), extra]);
             }
+            const fresh = info.maps.filter(function(m) { return tileEnabled(m.name) && !m.treesReason && !m.trees; });
+            if (!trError && fresh.length) {
+                if (!fresh.some(hasRealTrees)) {
+                    const why = fresh.map(function(m) { return m.realTrees && m.realTrees.status; }).filter(Boolean)[0];
+                    if (why) rows.push(['Real trees', why]);
+                } else if (!$('tr_real').checked) rows.push(['Real trees', 'switched off']);
+                else if (trReal.mapped) {
+                    const left = trReal.mapped - trReal.planted;
+                    rows.push(['Real trees', trReal.planted.toLocaleString('en-US') + ' of ' + trReal.mapped.toLocaleString('en-US'),
+                               left ? left.toLocaleString('en-US') + ' left out: on a road, building or steep ground' : '']);
+                }
+            }
             rows.forEach(function(r) {
                 const dt = document.createElement('dt');
                 dt.textContent = r[0];
@@ -3975,6 +4000,7 @@ __COMMON_CSS__
             list.innerHTML = '';
             trSize = null; trWarn = ''; trError = ''; trPlain = '';
             const size = num('tr_size', 18);
+            $('tr_realRow').hidden = !info.maps.some(function(m) { return !m.trees && hasRealTrees(m); });
             let todo = 0, thin = false;
             const ratios = [];
             info.maps.forEach(function(m) {
@@ -3997,7 +4023,7 @@ __COMMON_CSS__
                     }
                     ratios.push(m.groundMmPerMeter);
                 }
-                else if (m.treesNoForest && !(trAdded[m.name] || []).length) {
+                else if (m.treesNoForest && !(trAdded[m.name] || []).length && !($('tr_real').checked && hasRealTrees(m))) {
                     // No forest to spread trees over: only clicks plant them.
                     b.textContent = 'no forest — click the map to place trees';
                     ratios.push(m.groundMmPerMeter);
@@ -4732,7 +4758,8 @@ __COMMON_CSS__
                 const skip = {};
                 Object.keys(trDisabled).forEach(function(map) { if (trDisabled[map].size) skip[map] = Array.from(trDisabled[map]); });
                 return { shape: trShape, size: num('tr_size', 18), spacing: num('tr_spacing', 18),
-                         seed: Math.max(0, Math.round(num('tr_seed', 0))), skip: skip, add: trAdded, offAt: trOffAt };
+                         seed: Math.max(0, Math.round(num('tr_seed', 0))), skip: skip, add: trAdded, offAt: trOffAt,
+                         osm: $('tr_real').checked };
             },
             text: function() {
                 return Object.assign(placementParams('tx'), { text: $('tx_text').value, font: $('tx_font').value, size: num('tx_size', 10) });
@@ -5114,7 +5141,7 @@ __COMMON_CSS__
                     svgPath: placements.sv.path, svgName: placements.sv.name, svgScale: num('sv_scale', 1), pinSizes: { cone: pinSizes('cone'), flag: pinSizes('flag') },
                     gpxPath: placements.hm.path, gpxName: placements.hm.name,
                     hmLength: num('hm_length', 50), hmHeight: num('hm_height', 10),
-                    trees: { shape: trShape, size: num('tr_size', 18), spacing: num('tr_spacing', 18), seed: num('tr_seed', 0) },
+                    trees: { shape: trShape, size: num('tr_size', 18), spacing: num('tr_spacing', 18), seed: num('tr_seed', 0), osm: $('tr_real').checked },
                     snow: snowParams(),
                     placements: {},
                 };
@@ -5220,6 +5247,7 @@ __COMMON_CSS__
                 if (t.size > 0) { $('tr_size').value = t.size; }
                 if (t.spacing > 0) { $('tr_spacing').value = t.spacing; }
                 if (t.seed >= 0) $('tr_seed').value = t.seed;
+                if (t.osm === false) $('tr_real').checked = false;
             }
             Object.keys(s.placements || {}).forEach(function(k) {
                 if (!placements[k]) return;

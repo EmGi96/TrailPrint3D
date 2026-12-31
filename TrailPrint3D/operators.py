@@ -31,6 +31,7 @@ from . import progress as _progress
 from .utils import color_styles
 from .utils.color import set_material_srgb
 from .utils.dataclasses import ExportError, GenerationError
+from .utils.placement import place_on_top
 
 _warn = _progress.WarningsOverlay.add_warning
 
@@ -616,7 +617,7 @@ class TP3D_OT_magnet_holes(bpy.types.Operator):
         rotation = rotation_of(obj, tp3d.shapeRotation)
         blocked = None
         if obj.get("Dovetail") and not is_piece and "objSize" in obj:
-            blocked = dovetail_footprints(obj["objSize"], shape, rotation)
+            blocked = dovetail_footprints(obj["objSize"], shape, rotation, dovetail_reaches(obj))
 
         radius = tp3d.magnetDiameter / 2
         centers = magnet_layout(
@@ -723,7 +724,7 @@ class TP3D_OT_magnet_holes(bpy.types.Operator):
         tp3d = bpy.context.scene.tp3d
         obj_type = obj.get("Object type")
         if obj_type == "SHELL":
-            return obj.get("floorThickness", tp3d.plateThickness)
+            return obj.get("floorThickness", tp3d.shellExtraHeight)
         if obj_type == "PLATE":
             return obj.get("plateThickness", tp3d.plateThickness) - obj.get(
                 "plateInsertValue", tp3d.plateInsertValue
@@ -928,6 +929,30 @@ def dovetail_side_angles(zobj):
     return [shape_rotation + math.radians(30) + i * math.radians(60) for i in range(6)]
 
 
+def dovetail_reaches(zobj):
+    """Distance (mm) from a SQUARE object's center to each of its four edges,
+    in dovetail_side_angles' order -- they differ on a rectangle. None for
+    other shapes, whose size alone tells, and without an outline."""
+    import shapely
+
+    from .utils.outline import get_bottom_outline
+
+    if zobj.get("Shape") != "SQUARE":
+        return None
+    outline = get_bottom_outline(zobj)
+    if outline is None or outline.is_empty:
+        return None
+    center = zobj.matrix_world.translation
+    corners = [
+        zobj.matrix_world @ Vector((x, y, 0.0)) - center
+        for x, y in shapely.get_coordinates(outline)
+    ]
+    return [
+        max(c.x * math.cos(a) + c.y * math.sin(a) for c in corners)
+        for a in dovetail_side_angles(zobj)
+    ]
+
+
 def dovetail_cutout(zobj, sides=None, obj_size=None):
     """Boolean-cut dovetail recesses into the bottom edges of *zobj*.
 
@@ -992,10 +1017,13 @@ def dovetail_cutout(zobj, sides=None, obj_size=None):
         # square -- every edge, flat or diagonal, sits at the same apothem
         # as a square of the same obj_size.
         radius = obj_size / 2 - dovetailSize / 2
+    reaches = dovetail_reaches(zobj)
 
     for i, angle in enumerate(dovetail_side_angles(zobj)):
         if sides is not None and i not in sides:
             continue
+        if reaches is not None:
+            radius = reaches[i] - dovetailSize / 2
         offset_x = math.cos(angle) * radius
         offset_y = math.sin(angle) * radius
         pos = zobj.location + Vector(
@@ -1662,8 +1690,10 @@ def _mountain_split_ineligible_reason(
     element_mode = obj.get("elementMode", tp3d.elementMode)
     # Extras lines built in their own Single Extruder Mode: separate pieces
     # on any map.
-    from .utils.osm.extras import SEPARATE_LINES_PROP
+    from .utils.osm.extras import FLUSH_ROADS_PROP, SEPARATE_LINES_PROP
 
+    if obj.get(FLUSH_ROADS_PROP):
+        return _("Maps with roads flush with the terrain cannot be split")
     if obj.get(SEPARATE_LINES_PROP):
         element_mode = "SINGLECOLORMODE_REMESH"
     if element_mode == "SINGLECOLORMODE_REMESH":
@@ -2783,8 +2813,8 @@ class TP3D_OT_import_text(bpy.types.Operator):
 def finish_text_placement(context, Mapobject, obj, bottom_side=False, operation="paint", color=None,
                           inlay=True, tolerance=0.0):
     """Turn the positioned text object *obj* into its final form on
-    *Mapobject*: projected into the top surface (paint / single color /
-    negative, see utils.projection) or, with *bottom_side*, sunk into the
+    *Mapobject*: onto or into the top of a map (utils/placement.py; other
+    objects: utils.projection) or, with *bottom_side*, sunk into the
     map's underside -- the recess filled with the text as its own part, or
     with *inlay* False just the recess. *tolerance* (mm): a gap around the
     text in that recess (0: an exact fit). Shared by the Add Text popup and
@@ -2802,6 +2832,9 @@ def finish_text_placement(context, Mapobject, obj, bottom_side=False, operation=
     bpy.ops.object.transform_apply(location=False, rotation=True, scale=True)
 
     if not bottom_side:
+        error = place_on_top(context, Mapobject, obj, operation, _rpt("The text"), color)
+        if error is not NotImplemented:
+            return error
         obj.location.z = -1
         utils.projection(operation, Mapobject, obj, color)
         return None
@@ -3167,13 +3200,13 @@ def _flatten_to_top_faces(obj):
 def finish_svg_placement(context, Mapobject, obj, bottom_side=False, operation="paint", color=None,
                          inlay=True, tolerance=0.0):
     """Merge the positioned SVG mesh *obj* (utils.importSVGtoMerge) into
-    *Mapobject*: projected into the top surface (see utils.projection) or,
+    *Mapobject*: onto or into the top of a map (utils/placement.py; other
+    objects: utils.projection) or,
     with *bottom_side*, sunk into the map's underside -- the recess filled
     with the shape as its own part, or with *inlay* False just the recess.
     *tolerance* (mm): a gap around the shape in that recess (0: an exact
     fit). Shared by the Import SVG popup and the Post-processing page.
-    Returns None, or a user-facing message when the bottom recess couldn't
-    be cut."""
+    Returns None, or a user-facing message when it couldn't be done."""
     if context.mode != "OBJECT":
         bpy.ops.object.mode_set(mode="OBJECT")
     bpy.ops.object.select_all(action="DESELECT")
@@ -3198,6 +3231,9 @@ def finish_svg_placement(context, Mapobject, obj, bottom_side=False, operation="
         # cap, flat at the origin's height like a converted text.
         bpy.ops.object.origin_set(type="ORIGIN_CURSOR", center="MEDIAN")
         _flatten_to_top_faces(obj)
+        error = place_on_top(context, Mapobject, obj, operation, _rpt("The SVG"), color)
+        if error is not NotImplemented:
+            return error
         obj.location.z = -1
         utils.projection(operation, Mapobject, obj, color)
     else:
@@ -5809,6 +5845,12 @@ class TP3D_OT_map_generator(bpy.types.Operator):
         # neighbor's -- there's no seam to protect.
         requested_shape_rotation = props.shapeRotation
         props.shapeRotation = 0
+        # A rotated shape is cut out of the finished map below.
+        final_outline = None
+        if needs_shape_cut:
+            from shapely.affinity import translate as _shp_translate
+
+            final_outline = _shp_translate(rotated_poly, xoff=center_x, yoff=center_y)
         try:
             tile_gen = utils.runTileGeneration(
                 manage_overlay=False,
@@ -5816,6 +5858,7 @@ class TP3D_OT_map_generator(bpy.types.Operator):
                 progress_start=0.33,
                 progress_end=0.92,
                 snap_trails=bool(early_trails),
+                keep_edge=final_outline if final_outline is not None else True,
             )
         finally:
             props.shapeRotation = requested_shape_rotation
@@ -6311,7 +6354,7 @@ class TP3D_OT_backplate_generator(bpy.types.Operator):
         settings_state = {
             key: getattr(tp3d, key)
             for key in (
-                "objSize", "plateThickness", "outerBorderSize", "plateInsertValue",
+                "objSize", "plateThickness", "plateBorder", "plateInsertValue",
                 "plateBevel", "tolerance", "textSize", "textSizeTitle", "textFont",
                 "textPlacement", "handleStyle",
             )

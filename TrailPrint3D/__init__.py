@@ -27,6 +27,8 @@ from bpy.app.handlers import persistent
 from bpy.app.translations import pgettext_iface as _
 
 from . import export, operators, panels
+from .utils.min_area import upgrade_scene as _upgrade_min_area
+from .utils.plate_settings import upgrade_scene as _upgrade_plate_settings
 
 # Base (non-premium) classes — built once at import time.
 # Premium classes are registered dynamically inside register() so that
@@ -131,6 +133,8 @@ def startup_function(scene, dummy=None):
         props.repair_invalid_shape(scn)
         props.ensure_road_types(scn.tp3d)
         props.ensure_custom_osm(scn.tp3d)
+        _upgrade_min_area(scn.tp3d)
+        _upgrade_plate_settings(scn.tp3d)
         utils.apply_default_slicer_profile(scn.tp3d)
 
     utils.loadCollections(scene, dummy)
@@ -233,6 +237,8 @@ def _load_collections_deferred():
             props.repair_invalid_shape(scn)
             props.ensure_road_types(scn.tp3d)
             props.ensure_custom_osm(scn.tp3d)
+            _upgrade_min_area(scn.tp3d)
+            _upgrade_plate_settings(scn.tp3d)
             utils.apply_default_slicer_profile(scn.tp3d)
         utils.loadCollections(None, None)
     except (AttributeError, RuntimeError, ReferenceError) as e:

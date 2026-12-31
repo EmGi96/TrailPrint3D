@@ -101,6 +101,7 @@ def _run_generation(type, locked_scale=None):
         gen: GenerationContext = _rg_validate_inputs(
             flags, gen_type=type, locked_scale=locked_scale
         )
+        gen.runtime.keepEdge = True
         overlay.start()
         overlay.update(0.03, "Initializing", "Validating inputs…")
 

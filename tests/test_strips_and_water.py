@@ -23,6 +23,7 @@ from unittest.mock import patch
 import bmesh  # type: ignore
 import bpy  # type: ignore
 from mathutils import Vector  # type: ignore
+from shapely.geometry import box
 
 _REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if _REPO_ROOT not in sys.path:
@@ -142,7 +143,7 @@ def _generate(mode, features, insert=0.0, thickness=5.0, lines=(), **settings):
                  "el_xSingleExtruder", *extras.SUB_FLAGS):
         setattr(tp3d, attr, False)
     tp3d.show_water = tp3d.col_wBodiesActive = tp3d.col_wMajorActive = True
-    tp3d.col_wArea, tp3d.col_wFlattenTop = 0, False
+    tp3d.el_minArea, tp3d.col_wFlattenTop = 0, False
     tp3d.el_bActive = tp3d.show_roads = tp3d.show_extras = True
     ensure_road_types(tp3d)
     for tier in TIER_TAGS:
@@ -219,6 +220,74 @@ def _near(a, b, what, by=0.08):
 
 
 # ---------------------------------------------------------------------------
+
+
+def test_roads_flush_with_the_terrain():
+    """The road's top is the ground, it fills its cutout without a gap, and
+    0.2 mm of map stay under it. A trail lies on top of it."""
+    pond = ({"natural": "water"}, _rect(-30, -8, -20, 8), True)
+    rail = ({"railway": "rail"}, [(20, -50), (20, 50)], False)
+    plain = _top(_generate("PAINT", []), "MAP", 20, 30)
+    for mode, insert in (("PAINT", 0.0), ("PAINT", 0.5), ("MULTI_EXTRUDER", 0.5), ("SINGLECOLORMODE_REMESH", 0.0)):
+        parts = _generate(mode, [_ROAD, pond, rail], insert=insert, el_sFlush=True, el_sHeight=0.6,
+                          el_sRailwayActive=True)
+        notes = [m for m, _icon in WarningsOverlay._messages]
+        assert not any("could not be cut" in m for m in notes), notes
+        assert parts["MAP"].get("roadsFlush") or mode == "SINGLECOLORMODE_REMESH"
+        for kind, obj in parts.items():
+            if obj.type == "MESH":
+                assert not _open_edges(obj), (mode, kind)
+        for x in (-40.0, -10.0, 3.0, 33.0):
+            ground = _top(parts, "MAP", x, 10)
+            low, high = _spans(parts, "ROADS", x, 2)[-1]
+            _near(high, ground, (mode, x))
+            if mode == "SINGLECOLORMODE_REMESH":
+                continue
+            _near(high - low, 0.6, (mode, x))
+            _near(_top(parts, "MAP", x, 2), low, (mode, x), by=0.002)
+        low, high = _spans(parts, "RAILWAY", 20, 30)[-1]
+        _near(high, plain, (mode, "rail"))
+        if mode != "SINGLECOLORMODE_REMESH":
+            # Up to the map's very edge.
+            assert _spans(parts, "ROADS", -44.9, 0)
+            _near(_top(parts, "RAILWAY", 20, 49.95), high, "edge")
+            # Over the pond it keeps its height and stands in the sunk water.
+            low, high = _spans(parts, "ROADS", -25, 0)[-1]
+            assert high - low > 0.55 + insert, (mode, high - low)
+
+
+def test_roads_stay_raised_where_they_cannot_be_cut_in():
+    from TrailPrint3D.utils.osm import roads
+
+    with patch.object(roads, "flush_road_cutter", return_value=(None, None)):
+        parts = _generate("PAINT", [_ROAD], el_sFlush=True)
+    ground = [((-9, -9, 0.7), (9, -9, 0.7), (0, 9, 1.0))]
+    road = box(-1, -1, 1, 1)
+    assert roads.flush_road_height(ground, road, 5.0, 0.0) > -0.8
+    assert roads.flush_road_height(ground, road, 5.0, 0.5) is None
+    assert any("could not be cut" in m for m, _icon in WarningsOverlay._messages)
+    assert not parts["MAP"].get("roadsFlush")
+    assert _top(parts, "ROADS", -10, 2) > _top(parts, "MAP", -10, 10) + 0.2
+
+
+def test_smallest_area_counts_for_ponds_not_for_rivers():
+    pond = lambda x, size: ({"natural": "water"}, _rect(x, 20, x + size, 20 + size), True)  # noqa: E731
+    river = ({"natural": "water", "water": "river"}, _rect(-20, -30, -18, -28), True)
+    stream = ({"waterway": "river"}, [(10, -30), (14, -30)], False)
+    for mode in ("PAINT", "MULTI_EXTRUDER"):
+        parts = _generate(mode, [pond(-20, 3), pond(0, 4), river, stream], el_minArea=10, col_wMinorActive=True)
+        if mode == "PAINT":
+            mesh = parts["MAP"].data
+            slot = mesh.materials.find("WATER")
+            spots = [f.center for f in mesh.polygons if f.material_index == slot]
+        else:
+            spots = [v.co for v in parts["WATER"].data.vertices]
+
+        def there(x, y):
+            return any(abs(c.x - x) < 2 and abs(c.y - y) < 2 for c in spots)
+
+        assert there(2, 22) and there(-19, -29) and there(12, -30), mode
+        assert not there(-18.5, 21.5), mode
 
 
 def test_water_insert_never_opens_the_bottom():

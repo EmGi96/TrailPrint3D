@@ -527,23 +527,33 @@ def export_selected_to_3mf(
         # Multi Tile Generator objects also carry a MultitileIndex -- each
         # tile (with its own trail/element pieces) is its own group, instead
         # of every tile landing in one shared "Map" group.
+        # A piece printed apart from the map and what is a part of it (the bit
+        # of trail on a separate road) make one group, too.
+        from .utils.trail_strips import PART_OF_KEY
+
+        dup_of = {orig.name: dup for orig, dup in original_to_dup.items()}
+        part_of = {obj: dup_of.get(obj.get(PART_OF_KEY)) for obj in duplicates}
+        whole = {dup: orig for orig, dup in dup_of.items() if dup in part_of.values()}
         groups = {}
         ungrouped = []
         for obj in duplicates:
             group_id = obj.get("ExportGroup", 0)
-            if group_id > 0:
-                key = (obj.get("MultitileIndex", -1), group_id)
+            owner = part_of[obj] or (obj if obj in whole else None)
+            if owner is not None and group_id == 0:
+                groups.setdefault((obj.get("MultitileIndex", -1), 0, whole[owner]), []).append(obj)
+            elif group_id > 0:
+                key = (obj.get("MultitileIndex", -1), group_id, "")
                 groups.setdefault(key, []).append(obj)
             else:
                 ungrouped.append(obj)
 
         GROUP_NAMES = {1: "Map", 2: "Plate"}
         export_roots = []
-        for (tile_idx, g_id), members in sorted(groups.items()):
+        for (tile_idx, g_id, whole_name), members in sorted(groups.items()):
             if len(members) == 1:
                 export_roots.append(members[0])
                 continue
-            name = GROUP_NAMES.get(g_id, f"Group_{g_id}")
+            name = whole_name or GROUP_NAMES.get(g_id, f"Group_{g_id}")
             if tile_idx >= 0:
                 name = f"{name}_{tile_idx}"
             empty = bpy.data.objects.new(name, None)
