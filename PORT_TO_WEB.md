@@ -30,3 +30,9 @@ Entry format (newest at the top):
 ---
 
 <!-- Entries below -->
+
+## "Support Development" in the Upgrade panel  (addon 4.1.0, 2027-01-01)
+- User sees: a last row "Support Development" in the Free-vs-Premium table: dash for Free, check for Premium. The web app already shows it.
+- Edge cases: the web app adds this row itself, so after the next sync it would be listed twice.
+- Addon: assets/picker_ui.js → TP3D_UPGRADE_ROWS, assets/i18n/*.json
+- Web hint: when syncing, remove the "A last row of its own" patch for picker_ui.js in src/pages/webPatches.ts

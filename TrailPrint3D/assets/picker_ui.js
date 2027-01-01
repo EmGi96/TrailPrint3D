@@ -384,7 +384,8 @@ var TP3D_UPGRADE_ROWS = [
     ['Shell & medal handles', false, true, 'PR_Plate.webp'],
     ['Jigsaw Puzzle Generator', tp3dPieceIcons(['square']), tp3dPieceIcons(['square', 'hex', 'radial']), 'PR_Jigzaw.webp'],
     ['Multi Tile Generator', false, true, 'PR_Multitile.webp'],
-    ['Sliding Puzzle Generator', false, true, 'PR_Sliding.webp']
+    ['Sliding Puzzle Generator', false, true, 'PR_Sliding.webp'],
+    ['Support Development', false, true]
 ];
 // *mapsGenerated*: set when opened for the every-100-generations support
 // prompt (see below) -- adds a thank-you note above the comparison.
