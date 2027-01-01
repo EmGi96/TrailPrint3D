@@ -377,6 +377,7 @@ def coloring_main(
     )
     from .mesh_ops import (
         merge_objects,  # deferred to avoid circular import at load time
+        world_top_z,
     )
     from .metadata import (
         writeMetadata,  # deferred to avoid circular import at load time
@@ -1149,10 +1150,17 @@ def coloring_main(
         bm.free()
         bpy.data.objects.remove(merged_object, do_unlink=True)
         return None
+    # The prism has to end above the map's highest point: whatever is taller is
+    # cut off flat, and Multi Extruder Mode then cuts the map down to it too.
+    base_z = min(v.co.z for v in bm.verts)
+    prism_height = max(
+        200.0, world_top_z(map) - (merged_object.location.z + base_z) + 10.0
+    )
+    lid_z = base_z + prism_height  # local; the terrain never reaches it
     geom = bm.faces[:]
     ret = bmesh.ops.extrude_face_region(bm, geom=geom)
     extruded_verts = [v for v in ret["geom"] if isinstance(v, bmesh.types.BMVert)]
-    bmesh.ops.translate(bm, verts=extruded_verts, vec=Vector((0, 0, 200)))
+    bmesh.ops.translate(bm, verts=extruded_verts, vec=Vector((0, 0, prism_height)))
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
     bm.to_mesh(merged_object.data)
     bm.free()
@@ -1210,9 +1218,9 @@ def coloring_main(
         result_zs = [v.co.z for v in new_mesh.vertices]
         z_max = max(result_zs)
     else:
-        z_max = 201.0  # treat empty as no-op
+        z_max = lid_z  # treat empty as no-op
 
-    if z_max > 150:
+    if z_max > lid_z - 1.0:
         # MANIFOLD refused / no-op'd (residual non-manifold cutter) — fall back to
         # the EXACT solver, which tolerates non-manifold inputs. Never FLOAT: it
         # produces self-intersecting garbage with hundreds of spurious loose parts.
@@ -1223,7 +1231,7 @@ def coloring_main(
             result_zs = [v.co.z for v in new_mesh.vertices]
             z_max = max(result_zs)
         else:
-            z_max = 201.0
+            z_max = lid_z
 
     old_mesh = merged_object.data
     merged_object.data = new_mesh
@@ -1234,7 +1242,7 @@ def coloring_main(
             f"  [coloring_main] boolean INTERSECT {solver_used} ({kind}): {time.time() - _t_bool:.3f}s"
             f"  verts={len(new_mesh.vertices)}  z=[{min(result_zs):.2f}, {z_max:.2f}]"
         )
-        if z_max > 150:
+        if z_max > lid_z - 1.0:
             print(
                 f"  [manifold-check] WARNING: EXACT fallback also failed — z_max={z_max:.1f}"
             )

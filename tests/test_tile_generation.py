@@ -12,6 +12,7 @@ import traceback
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import bmesh
 import bpy
 
 _REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -23,7 +24,7 @@ if "TrailPrint3D" not in bpy.context.preferences.addons:
 from shapely.affinity import translate
 from shapely.geometry import Polygon, box
 
-from TrailPrint3D.utils import terrain
+from TrailPrint3D.utils import mesh_ops, terrain
 from TrailPrint3D.utils.dataclasses import (
     ElevationSettings,
     GenerationError,
@@ -248,6 +249,129 @@ def test_trail_cutters_removed_when_projection_fails():
     assert not any("_dup_for_projection" in obj.name for obj in bpy.data.objects)
 
 
+def _tall_map(height, half=40.0):
+    """A solid cone-like map (flat bottom at 0) peaking at *height* mm."""
+    bpy.ops.mesh.primitive_grid_add(x_subdivisions=40, y_subdivisions=40, size=2 * half, location=(0, 0, 0))
+    tile = bpy.context.object
+    bm = bmesh.new()
+    bm.from_mesh(tile.data)
+    for v in bm.verts:
+        v.co.z = 5.0 + (height - 5.0) * (1.0 - max(abs(v.co.x), abs(v.co.y)) / half)
+    ret = bmesh.ops.extrude_face_region(bm, geom=bm.faces[:])
+    for v in ret["geom"]:
+        if isinstance(v, bmesh.types.BMVert):
+            v.co.z = 0.0
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+    bm.to_mesh(tile.data)
+    bm.free()
+    bpy.context.scene.cursor.location = (0, 0, 0)
+    bpy.context.view_layer.update()
+    return tile
+
+
+def _top_z(obj):
+    return max((obj.matrix_world @ v.co).z for v in obj.data.vertices)
+
+
+def test_elements_reach_the_top_of_tall_maps():
+    # Elements used to end at 199 mm; Multi Extruder Mode then cut every
+    # taller mountain down to that height.
+    for height in (120.0, 320.0):
+        gen = _tile_context()
+        tile = _tall_map(height)
+        bpy.context.scene.tp3d.elementMode = "MULTI_EXTRUDER"
+        gen.settings.elementMode = "MULTI_EXTRUDER"
+        gen.runtime.mapObject = tile
+        gen.runtime.sScaleHor = 1.0
+        gen.runtime.mapOutline = box(-40, -40, 40, 40)
+        forest = terrain.coloring_main(
+            gen, "FOREST", prebuilt_geom=box(-30, -30, 30, 30), min_area=0.1
+        )
+        bpy.context.view_layer.update()
+        assert abs(_top_z(forest) - height) < 0.5, _top_z(forest)
+        _cutter, recess_ok = mesh_ops.multi_extruder_shell(
+            forest, tile, 1.0, gen.runtime.mapOutline
+        )
+        assert recess_ok
+        assert abs(_top_z(tile) - (height - 1.0)) < 0.5, _top_z(tile)
+
+
+def test_merged_shape_reaches_the_top_of_tall_maps():
+    tile = _tall_map(320.0)
+    bpy.ops.mesh.primitive_plane_add(size=20, location=(0, 0, 0))
+    shape = mesh_ops.merge_with_map(tile, bpy.context.object, True)
+    bpy.context.view_layer.update()
+    assert abs(_top_z(shape) - 320.0) < 0.5, _top_z(shape)
+
+
+def _climbing_trail(height):
+    data = bpy.data.curves.new("_test_climb_Trail", "CURVE")
+    data.dimensions = "3D"
+    data.bevel_depth = 0.6
+    data.use_fill_caps = True
+    spline = data.splines.new("POLY")
+    spline.points.add(60)
+    for i, point in enumerate(spline.points):
+        x = -50.0 + i * 50.0 / 60
+        z = 5.0 + (height - 5.0) * max(0.0, 1.0 - abs(x) / 40.0)
+        point.co = (x, 0.3, z, 1)
+    trail = bpy.data.objects.new(data.name, data)
+    bpy.context.collection.objects.link(trail)
+    # Like primitives.create_curve_from_coordinates: closes the tube.
+    remesh = trail.modifiers.new("Remesh", "REMESH")
+    remesh.mode = "VOXEL"
+    remesh.voxel_size = 0.3
+    bpy.context.view_layer.update()
+    return trail
+
+
+def test_single_extruder_trail_climbs_tall_maps():
+    _tile_context()
+    tile = _tall_map(320.0)
+    trail = _climbing_trail(320.0)
+    result = mesh_ops.single_color_mode_curve(trail, tile)
+    assert result is not None
+    bpy.context.view_layer.update()
+    assert _top_z(result[0]) > 310.0, _top_z(result[0])
+
+
+def _cut_trail(failing_solvers):
+    """Run the round trail's cut with a boolean that does nothing for
+    *failing_solvers*. Returns (result object or None, warnings)."""
+    tile = _tall_map(60.0)
+    trail = _climbing_trail(60.0)
+    dup = tile.copy()
+    dup.data = tile.data.copy()
+    dup.name = "_test_trail_cut"
+    bpy.context.collection.objects.link(dup)
+    real = mesh_ops.boolean_operation
+
+    def _boolean(a, b, operation="DIFFERENCE", solver="MANIFOLD", use_self=False):
+        if solver in failing_solvers:
+            return a
+        return real(a, b, operation, solver=solver, use_self=use_self)
+
+    with (
+        patch.object(mesh_ops, "boolean_operation", _boolean),
+        patch("TrailPrint3D.progress.WarningsOverlay.add_warning") as warn,
+    ):
+        mesh_ops.intersect_trail_with_existing_box(dup, trail)
+    bpy.context.view_layer.update()
+    return bpy.data.objects.get("_test_trail_cut"), warn.call_count
+
+
+def test_trail_cut_retries_and_never_leaves_a_block():
+    for failing, survives in ((), True), (("EXACT",), True), (("EXACT", "MANIFOLD"), False):
+        result, warnings = _cut_trail(failing)
+        if survives:
+            assert result is not None and warnings == 0, failing
+            assert 50.0 < _top_z(result) < 65.0, _top_z(result)
+            bpy.data.objects.remove(result, do_unlink=True)
+        else:
+            assert result is None, "The uncut block must not stay in the scene"
+            assert warnings == 1
+
+
 def test_empty_element_mesh_does_not_abort_booleans():
     gen = _tile_context()
     water_polygon = translate(box(-35, -40, -10, -20), xoff=-10781.4, yoff=7164.16)
@@ -272,6 +396,10 @@ if __name__ == "__main__":
     _run("trail cutters are removed on later failure", test_trail_cutters_removed_when_later_phase_fails)
     _run("trail cutters are removed on projection failure", test_trail_cutters_removed_when_projection_fails)
     _run("empty element mesh does not abort booleans", test_empty_element_mesh_does_not_abort_booleans)
+    _run("elements reach the top of tall maps", test_elements_reach_the_top_of_tall_maps)
+    _run("merged shape reaches the top of tall maps", test_merged_shape_reaches_the_top_of_tall_maps)
+    _run("single extruder trail climbs tall maps", test_single_extruder_trail_climbs_tall_maps)
+    _run("trail cut retries and never leaves a block", test_trail_cut_retries_and_never_leaves_a_block)
     print(f"\n{_passed} passed, {_failed} failed")
     if _failed:
         raise SystemExit(1)

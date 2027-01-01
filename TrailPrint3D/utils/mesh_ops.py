@@ -194,6 +194,12 @@ def boolean_operation(
     return obj_a
 
 
+def world_top_z(obj):
+    """Highest world-space Z of mesh object *obj* (0.0 if it has no vertices)."""
+    mw = obj.matrix_world
+    return max(((mw @ v.co).z for v in obj.data.vertices), default=0.0)
+
+
 def prism_object(name, polygon, z_low, z_high, origin):
     """A new solid prism of the world-space *polygon* from *z_low* to
     *z_high*, placed at *origin* and built around it: maps sit far from the
@@ -1086,6 +1092,7 @@ def intersect_trail_with_existing_box(cutobject, trail):
     # (every caller relies on that), just built from clean geometry now.
     from . import geometry2d as g2d  # deferred to avoid circular import at load time
 
+    prism_span = None  # (bottom, top) of the clean prism, once it's built
     footprint = g2d.footprint_with_holes(cutobject, down_only=True)
     if footprint is not None and not footprint.is_empty:
         mc = [cutobject.matrix_world @ Vector(c) for c in cutobject.bound_box]
@@ -1106,6 +1113,7 @@ def intersect_trail_with_existing_box(cutobject, trail):
             cutobject.matrix_world = Matrix.Identity(4)
             cutobject.data = new_mesh
             bpy.data.meshes.remove(old_mesh)
+            prism_span = (bottom_z, top_z)
 
     print(f"Trail name {trail.name}")
 
@@ -1198,15 +1206,43 @@ def intersect_trail_with_existing_box(cutobject, trail):
 
         merged_object = bpy.context.active_object
 
-        bool_mod = cube.modifiers.new(name="Intersect", type="BOOLEAN")
-        bool_mod.operation = "INTERSECT"
-        bool_mod.object = merged_object
-        bpy.context.view_layer.objects.active = cube
-        bpy.ops.object.modifier_apply(modifier=bool_mod.name)
+        def _still_prism():
+            # A boolean that silently did nothing leaves the whole prism: a
+            # block in the tile's shape, 1000 mm above and below the map. Real
+            # trail geometry never reaches both of its ends.
+            if prism_span is None or not cube.data.vertices:
+                return False
+            zs = [v.co.z for v in cube.data.vertices]
+            return min(zs) < prism_span[0] + 1.0 and max(zs) > prism_span[1] - 1.0
+
+        prism_mesh = cube.data.copy()
+        clipped = False
+        for solver in ("EXACT", "MANIFOLD"):
+            boolean_operation(cube, merged_object, "INTERSECT", solver=solver)
+            if not _still_prism():
+                clipped = True
+                break
+            print(f"[TP3D trail] '{trail.name}': {solver} INTERSECT did nothing")
+            failed_mesh = cube.data
+            cube.data = prism_mesh.copy()
+            bpy.data.meshes.remove(failed_mesh)
+        bpy.data.meshes.remove(prism_mesh)
 
         bpy.data.objects.remove(merged_object, do_unlink=True)
         if robj2 != None:
             bpy.data.objects.remove(robj2, do_unlink=True)
+
+        if not clipped:
+            from .. import progress as _progress  # deferred to avoid circular import at load time
+
+            _progress.WarningsOverlay.add_warning(
+                _("Could not cut the trail '{name}' to the map -- it was left out.").format(
+                    name=trail.name
+                ),
+                "warn",
+            )
+            bpy.data.objects.remove(cube, do_unlink=True)
+            return
 
         if len(cube.data.polygons) == 0:
             # is_point_inside_cube above is only a coarse bbox/point pre-check —
@@ -2799,7 +2835,9 @@ def single_color_mode_curve(
         return None
 
     bottom_z = lowest_z - trailCutDepth
-    top_z = bottom_z + 100.0  # tall enough to clear any terrain
+    # Above the map's highest point, or a trail climbing further than this
+    # is cut off flat.
+    top_z = max(bottom_z + 100.0, world_top_z(projectionObj) + 10.0)
     if curve_z is not None:
         # ... and the trail itself: the groove cutter also cuts buildings.
         top_z = max(top_z, highest_z + 10.0)
@@ -4433,10 +4471,14 @@ def merge_with_map(
     # below the print's base plane).
     is_ocean = mergeobject.get("_tp3d_is_ocean", False)
 
+    # Above the map's highest point, or the shape is cut off flat there.
+    base_z = min((v.co.z for v in mergeobject.data.vertices), default=0.0)
+    height = max(200.0, world_top_z(mapobject) - base_z + 10.0)
+
     bpy.ops.object.mode_set(mode="EDIT")
     bpy.ops.mesh.select_all(action="SELECT")
     bpy.ops.mesh.extrude_region_move()
-    bpy.ops.transform.translate(value=(0, 0, 200))
+    bpy.ops.transform.translate(value=(0, 0, height))
     bpy.ops.object.mode_set(mode="OBJECT")
     mergeobject.location.z = -1
 
