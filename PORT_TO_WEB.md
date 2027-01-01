@@ -31,6 +31,13 @@ Entry format (newest at the top):
 
 <!-- Entries below -->
 
+## Picture for the Holder tool  (addon 4.1.0, 2027-01-01)
+- User sees: the Holder card in Post-processing shows a picture (a map standing in an orange stand) like the other tools, instead of the line icon.
+- Values: assets/pictures/tool/holder.webp, 256 x 200 px
+- Edge cases: the plain list view keeps the line icon.
+- Addon: generators/postProcessGenerator.html → TOOL_TILES
+- Web hint: copy the picture to src/pages/toolPictures/. Its render code is holder() in scripts/ui-images/render_tools.py, on the web app's branch claude/project-thread-r47zxr.
+
 ## "Support Development" in the Upgrade panel  (addon 4.1.0, 2027-01-01)
 - User sees: a last row "Support Development" in the Free-vs-Premium table: dash for Free, check for Premium. The web app already shows it.
 - Edge cases: the web app adds this row itself, so after the next sync it would be listed twice.

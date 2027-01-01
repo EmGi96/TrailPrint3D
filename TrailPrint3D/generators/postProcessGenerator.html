@@ -2611,8 +2611,8 @@ __COMMON_CSS__
         // The picture at the top of a tool's settings: what it adds to the map.
         // The others have picture buttons there instead (Backplate: its window).
         const TOOL_PICTURES = ['color_height', 'contour_lines', 'snow', 'backplate_text', 'magnets', 'dovetails', 'bottom_mark', 'heightmap'];
-        // Its picture in the list. Holder has none and keeps its icon.
-        const TOOL_TILES = { backplate: 'tool/backplate', trees: 'tree/mixed', text: 'shape/text-multi', svg: 'shape/svg-multi', pin: 'shape/pin' };
+        // Its picture in the list.
+        const TOOL_TILES = { backplate: 'tool/backplate', holder: 'tool/holder', trees: 'tree/mixed', text: 'shape/text-multi', svg: 'shape/svg-multi', pin: 'shape/pin' };
         TOOL_PICTURES.forEach(function(name) { TOOL_TILES[name] = 'tool/' + name; });
         document.querySelectorAll('.tool').forEach(function(tool) {
             const body = tool.querySelector('.tool-body');
