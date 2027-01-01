@@ -188,6 +188,18 @@ def test_page_has_no_paths():
     assert "coords" not in map_file.clean_page({"coords": {"north": 1, "south": 2, "east": 3, "west": 4}})
 
 
+def test_page_keeps_drawn_elements():
+    lake = {"kind": "water", "pts": [[47.0, 10.27], [47.0, 10.28], [47.01, 10.28]],
+            "edit": {"parts": "c1 s2 f3", "handles": [[0, 0.1, 0.2, -0.1, -0.2], [1, "x", 0, 0, 0]]}}
+    house = {"kind": "building", "pts": [[47.0, 10.29], [47.0, 10.291], [47.001, 10.291]], "height": 12, "roof": "onion"}
+    page = map_file.clean_page({**_PAGE, "drawn": [
+        {**lake, "onclick": "x"}, {**house, "edit": {"parts": "<b>"}}, {"kind": "volcano", "pts": lake["pts"]},
+        {"kind": "constructor", "pts": lake["pts"]}, {"kind": "road", "pts": [[47.0, 10.3]]}, "x"]})
+    lake["edit"]["handles"].pop()
+    assert page["drawn"] == [lake, house], page["drawn"]
+    assert "drawn" not in map_file.clean_page({**_PAGE, "drawn": "x"}) and "drawn" not in map_file.clean_page(_PAGE)
+
+
 def test_bad_files_are_refused():
     good = {"format": map_file.FORMAT, "version": 1,
             "recipe": {"generator": "map_generator", "page": {}, "request": {}, "settings": {}}}
@@ -228,6 +240,16 @@ def test_clean_trail():
         pass
     else:
         raise AssertionError("an unreadable trail must not be passed on")
+
+
+def test_clean_trail_keeps_how_it_was_drawn():
+    mark = '<extensions><drawn xmlns="https://trailprint3d.com/drawn">0 p1</drawn></extensions>'
+    drawn = _GPX.replace("<trk><trkseg>", f"<trk><name>Jo</name>{mark}<trkseg>")
+    clean = map_file.clean_trail({"name": "a.gpx", "text": drawn})["text"]
+    assert f"<name>a</name>{mark}<trkseg>" in clean and "150" not in clean
+    # Not for another line, and nothing else in its place.
+    for other in ("0 p1 s7", "0 p1 Jo1", "0"):
+        assert "drawn" not in map_file.clean_trail({"name": "a.gpx", "text": drawn.replace("0 p1", other)})["text"], other
 
 
 def test_recipe_survives_saving():
@@ -344,6 +366,7 @@ def test_link():
 def test_link_with_boundary_is_a_rectangle():
     result, shared = _link({"page": {**_PAGE, "gpxPaths": []}, "box": _BOX, "boundary": True}, api="OPENTOPODATA")
     assert result["missing"] == ["boundary", "elevation"]
+    assert _link({"page": {**_PAGE, "gpxPaths": [], "drawn": [{}]}, "box": _BOX})[0]["missing"] == ["drawn"]
     assert shared["shape"] == "rectangle" and shared["rotation"] == 0 and "api" not in shared["settings"]
 
 

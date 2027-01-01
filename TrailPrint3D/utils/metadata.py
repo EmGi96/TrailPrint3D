@@ -501,13 +501,14 @@ def stamp_generation_notes(obj, elements_on=True):
     element_source = str(getattr(tp3d, "elementSource", "") or "") if any_elements else ""
     # Elements switched off in the page's prefetch preview, per kind
     # ({"FOREST": [off, total]}) -- set for this run by the generator.
+    from . import drawn
     from .osm import exclusions  # deferred to avoid circular import at load time
 
     disabled = exclusions.get_excluded_summary() if elements_on else {}
     obj[GENERATION_NOTES_PROP] = json.dumps(
         {"warnings": warnings, "elements": elements, "elementsOn": bool(elements_on),
          "cacheDisabled": cache_disabled, "elementSource": element_source,
-         "disabledElements": disabled}
+         "disabledElements": disabled, "drawnElements": drawn.summary() if elements_on else []}
     )
 
 

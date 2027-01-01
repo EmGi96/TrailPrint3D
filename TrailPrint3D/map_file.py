@@ -278,6 +278,8 @@ def _ids(value):
 def clean_page(page):
     """The Map Generator page's own state (tp3dBuildStateSnapshot) with only
     the fields known here, each checked -- and no file paths."""
+    from .utils import drawn
+
     out = {}
     for key, low, high in (("lat", -90, 90), ("lng", -3600, 3600), ("zoom", 0, 25), ("shapeRotation", -360, 360)):
         if _is_number(page.get(key)) and low <= page[key] <= high:
@@ -314,6 +316,9 @@ def clean_page(page):
             "excluded": _ids(prefetch.get("excluded")),
             "hidden": _ids(prefetch.get("hidden")),
         }
+    drawn_elements = drawn.clean_drawn(page.get("drawn"), editable=True)
+    if drawn_elements:
+        out["drawn"] = drawn_elements
     return out
 
 
@@ -435,6 +440,12 @@ def record_step(collection, action, params, map_obj):
 # -- personal data in trails -----------------------------------------------
 
 
+# How a trail drawn on the page was drawn (premium/assets/draw_geometry.js
+# toGpx): only counts and letters. Kept, so it can still be edited.
+_DRAWN_MARK = re.compile(
+    r'<extensions><drawn xmlns="https://trailprint3d\.com/drawn">0(?: [psdf]\d{1,7})* [psdf](\d{1,7})</drawn></extensions>')
+
+
 def clean_trail(file):
     """The trail with only positions and elevations (no times, heart rate,
     device, ...). An IGC flight log stays one: it is built differently."""
@@ -461,12 +472,15 @@ def clean_trail(file):
             height = f"<ele>{round(ele, 2):g}</ele>" if _is_number(ele) else ""
             points.append(f'<trkpt lat="{lat:.7f}" lon="{lon:.7f}">{height}</trkpt>')
         out.append("<trkseg>" + "".join(points) + "</trkseg>")
+    drawn = _DRAWN_MARK.search(text)
+    # Its counts are of this very line.
+    mark = drawn[0] if drawn and len(segments) == 1 and int(drawn[1]) == len(segments[0]) - 1 else ""
     stem = re.sub(r"\.gpx$", "", name, flags=re.IGNORECASE)
     title = quoteattr(stem)[1:-1]
     return {
         "name": stem + ".gpx",
         "text": '<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="TrailPrint3D" '
-                f'xmlns="http://www.topografix.com/GPX/1/1"><trk><name>{title}</name>{"".join(out)}</trk></gpx>\n',
+                f'xmlns="http://www.topografix.com/GPX/1/1"><trk><name>{title}</name>{mark}{"".join(out)}</trk></gpx>\n',
     }
 
 

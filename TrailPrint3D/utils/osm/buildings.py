@@ -10,6 +10,7 @@ from mathutils.bvhtree import BVHTree  # type: ignore
 
 from ... import constants as const
 from ... import progress as _progress
+from .. import drawn
 from .. import geometry2d as g2d
 from ..dataclasses import GenerationContext
 from ..mesh_ops import recalculateNormals
@@ -1097,10 +1098,11 @@ def share_buildings(buildings_data, zones, recesses, min_side):
 
 def create_buildings(
     gen: GenerationContext, default_height=10, scaleHor=1.0, prefetched_tiles=None,
-    surface_obj=None,
+    surface_obj=None, mapped=True,
 ):
-    """Build every OSM building in the map area as one mesh, each footprint
-    draped onto the terrain. *surface_obj*, if given, is sampled for that
+    """Build every OSM building in the map area, and those drawn by hand, as
+    one mesh, each footprint draped onto the terrain. *mapped* False: only the
+    drawn ones. *surface_obj*, if given, is sampled for that
     terrain height instead of the map -- Multi Extruder Mode passes a copy
     with its water already lowered (terrain.water_lowered_surface)."""
 
@@ -1231,7 +1233,9 @@ def create_buildings(
     lats = math.ceil((maxLat - minLat) / lat_step)
     lons = math.ceil((maxLon - minLon) / lon_step)
 
-    if prefetched_tiles is not None:
+    if not mapped:
+        _tile_sources = []
+    elif prefetched_tiles is not None:
         # A prefetch dataset may be tiled differently than this tile's own
         # lat_step/lon_step grid -- e.g. one combined fetch shared across
         # every physical tile of a multi-tile batch (see
@@ -1271,8 +1275,14 @@ def create_buildings(
     # Way ids that are the outline of a building relation (see below).
     _building_relation_ways = set()
 
+    _fetch_failed = mapped and not _tile_sources  # area too big to fetch at all
+    # The drawn buildings are one more tile, which is there already. Mapped
+    # ones standing in them make room.
+    _drawn_data = drawn.building_data()
+    _drawn_outlines = drawn.building_outlines() if _drawn_data else []
+    if _drawn_data:
+        _tile_sources.append((None, _drawn_data))
     _maxcntr = len(_tile_sources)
-    _fetch_failed = not _tile_sources  # area too big to fetch at all
     for _idx, (bbox, data) in enumerate(_tile_sources, start=1):
         _cntr = _idx
         print(f"Buildings loop: {_cntr}/{_maxcntr}")
@@ -1283,7 +1293,7 @@ def create_buildings(
             )
 
         _t0 = time.time()
-        if prefetched_tiles is None:
+        if prefetched_tiles is None and bbox is not None:
             data = fetch_osm_data(bbox, "BUILDINGS")
         _t_fetch += time.time() - _t0
 
@@ -1462,6 +1472,8 @@ def create_buildings(
                 if poly is not None and holes is not None:
                     poly = g2d.validate(g2d.subtract(poly, holes))
             if poly is None or poly.is_empty:
+                continue
+            if data is not _drawn_data and drawn.replaced(poly, _drawn_outlines):
                 continue
 
             # An explicit height tag is real surveyed/modeled data and always

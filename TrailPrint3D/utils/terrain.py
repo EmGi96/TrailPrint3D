@@ -14,6 +14,7 @@ from shapely import clip_by_rect
 from shapely.geometry import LineString, MultiLineString, Point, Polygon, box
 
 from .. import progress as _progress
+from . import drawn as _drawn
 from . import min_area as _min_area
 from . import own_modes
 from .dataclasses import GenerationContext
@@ -751,7 +752,8 @@ def coloring_main(
                 _progress.WarningsOverlay.add_warning(
                     _rpt("Failed to fetch any elements from the API."), "warn"
                 )
-                return None
+                if kind not in gen.runtime.drawnRegions:
+                    return None
             # The API answered, there's just nothing of this kind here.
             _api_empty = True
         elif waterCreated == 0:
@@ -877,12 +879,17 @@ def coloring_main(
             if final_geom is None or final_geom.is_empty:
                 return _COLORING_EMPTY  # nothing left to color
 
+    _drawn_region = None
+    if not planned:
+        # What is drawn by hand (drawn.py), as it is drawn: not smoothed.
+        final_geom = _drawn.over_mapped(gen, kind, final_geom)
+        _drawn_region = gen.runtime.drawnRegions.get(kind)
+
     if _picture is not None and not _picture.has_landcover:
-        _picture.draw(
-            kind,
-            _g2d.subtract(final_geom, _g2d.union(_small_holes)) if _small_holes else final_geom,
-            separate=elementMode == own_modes.SINGLE,
-        )
+        _mapped_geom = final_geom
+        if _small_holes:
+            _mapped_geom = _g2d.union([_g2d.subtract(final_geom, _g2d.union(_small_holes)), _drawn_region])
+        _picture.draw(kind, _mapped_geom, separate=elementMode == own_modes.SINGLE)
 
     # DEBUG: dump the exact Shapely geometry at each stage as stacked wireframes so
     # the raw rings (incl. self-intersections / slivers) can be inspected directly.
@@ -912,8 +919,10 @@ def coloring_main(
             prepare(_river_marks)
 
     def _keep_patch(poly):
-        """Big enough, or a bit of a river (Smallest area)."""
+        """Big enough, a bit of a river (Smallest area), or drawn by hand."""
         if planned or poly.area >= col_Area:
+            return True
+        if _drawn_region is not None and _drawn_region.intersects(poly):
             return True
         return (
             poly.area >= _river_area
@@ -926,7 +935,7 @@ def coloring_main(
         if not kept:
             return _COLORING_FILTERED
         region_out["region"] = _g2d.union(kept)
-        region_out["rivers"] = river_lines
+        region_out["rivers"] = [*river_lines, *(gen.runtime.drawnRivers if kind == "WATER" else ())]
         return _COLORING_PAINTED
 
     if gen.texture.useTexture and elementMode == "PAINT":
@@ -2654,7 +2663,7 @@ def _smoothed_ocean_polys(open_chains, closed_loops, bbox_bl, rdp_eps):
     return _taubin_smooth_ocean_polys(ocean_polys, bbox_bl)
 
 
-def _build_ocean_mesh(open_chains, closed_loops, bbox_bl, tile):
+def _build_ocean_mesh(open_chains, closed_loops, bbox_bl, tile, gen=None):
     """Build the flat ocean mesh object from stitched coastline chains.
 
     *open_chains*  : chains that cross the tile boundary
@@ -2662,6 +2671,7 @@ def _build_ocean_mesh(open_chains, closed_loops, bbox_bl, tile):
     *bbox_bl*      : (min_x, min_y, max_x, max_y) in Blender local space
     *tile*         : the map mesh object (kept for signature compatibility;
                       unused here, same as the original)
+    *gen*          : leaves room for its drawn elements (drawn.py)
 
     Returns a Blender mesh object or None.
     """
@@ -2675,6 +2685,10 @@ def _build_ocean_mesh(open_chains, closed_loops, bbox_bl, tile):
         print(f"    [ocean mesh] coastline RDP epsilon = {rdp_eps}")
 
     ocean_polys = _smoothed_ocean_polys(open_chains, closed_loops, bbox_bl, rdp_eps)
+    if ocean_polys and gen is not None:
+        ocean_polys = _drawn.beside_ocean(gen, ocean_polys)
+        if not ocean_polys:
+            return None
 
     if not ocean_polys:
         if not open_chains and not closed_loops:
@@ -2820,7 +2834,9 @@ def createOcean(gen: GenerationContext, prefetched_coastline, scaleHor, tile):
         # Skip building any Blender mesh — return the Shapely polygon so the
         # texture rasterizer can paint it like every other OSM element.
         rdp_eps = _ocean_rdp_epsilon(bpy.context.scene.tp3d)
-        _ct_polys = _smoothed_ocean_polys(open_chains, closed_loops, bbox_bl, rdp_eps)
+        _ct_polys = _drawn.beside_ocean(
+            gen, _smoothed_ocean_polys(open_chains, closed_loops, bbox_bl, rdp_eps)
+        )
         if not _ct_polys:
             _progress.WarningsOverlay.add_warning(
                 _rpt("Could not build ocean polygon — ocean layer skipped."), "warn"
@@ -2830,7 +2846,7 @@ def createOcean(gen: GenerationContext, prefetched_coastline, scaleHor, tile):
         _flatten_painted_ocean(gen, tile, _ocean_geom)
         return _ColoringTextureResult(kind="OCEAN", polygon=_ocean_geom)
 
-    ocean_obj = _build_ocean_mesh(open_chains, closed_loops, bbox_bl, tile)
+    ocean_obj = _build_ocean_mesh(open_chains, closed_loops, bbox_bl, tile, gen)
     print(f"  [ocean] _build_ocean_mesh: {time.time() - _t_ocean:.3f}s")
     if ocean_obj is not None:
         print(
@@ -2972,7 +2988,7 @@ def createOceanFromWaterPolygons(gen: GenerationContext, scaleHor, tile):
             if merged is not None and not merged.is_empty:
                 ocean_polys = list(_g2d.iter_polygons(merged, min_area=1.0))
 
-    ocean_polys = _taubin_smooth_ocean_polys(ocean_polys, bbox_bl)
+    ocean_polys = _drawn.beside_ocean(gen, _taubin_smooth_ocean_polys(ocean_polys, bbox_bl))
     if not ocean_polys:
         _progress.WarningsOverlay.add_warning(
             _rpt("Could not build ocean polygon — ocean layer skipped."), "warn"

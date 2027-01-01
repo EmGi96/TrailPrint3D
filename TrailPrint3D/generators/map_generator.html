@@ -37,11 +37,6 @@
             <input type="number" id="objSizeInput" min="5" max="10000" step="1" value="100" title="Object Size">
         </div>
         <hr class="sidebar-divider">
-        <input type="file" id="gpxInput" accept=".gpx,.igc" style="display: none;">
-        <button class="btn-import" id="importGpx">Import GPX</button>
-        <div class="import-list" id="gpxList" style="display:none;"></div>
-        <button class="btn-clear" id="clearGpx" style="display:none;">Clear GPX</button>
-        <hr class="sidebar-divider">
         <div class="section-label">Shape</div>
         <div id="shapeToggle">
             <button class="shape-btn icon-btn" data-shape="rectangle" title="Rectangle">
@@ -61,8 +56,8 @@
             </button>
         </div>
         <div id="shapeImportRow">
-            <button id="importGeojson" class="shape-btn" title="Import a GeoJSON boundary as the map shape">GeoJSON</button>
-            <button id="importSvgShape" class="shape-btn" title="Import an SVG outline as the map shape">SVG</button>
+            <button id="importGeojson" class="shape-btn" title="Import a GeoJSON boundary as the map shape"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2zM9 4v14M15 6v14"/></svg><span>GeoJSON</span></button>
+            <button id="importSvgShape" class="shape-btn" title="Import an SVG outline as the map shape"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="12" width="9" height="9"/><circle cx="16" cy="8" r="5"/></svg><span>SVG</span></button>
         </div>
         <input type="file" id="geojsonInput" accept=".geojson,.json" style="display: none;">
         <div class="import-list" id="geojsonList" style="display:none;"></div>
@@ -70,6 +65,16 @@
         <input type="file" id="svgShapeInput" accept=".svg" style="display: none;">
         <div class="import-list" id="svgShapeList" style="display:none;"></div>
         <button class="btn-clear" id="clearSvgShape" style="display:none;">Clear SVG Shape</button>
+        <hr class="sidebar-divider">
+        <input type="file" id="gpxInput" accept=".gpx,.igc" style="display: none;">
+        <button class="btn-import" id="importGpx"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="5" r="2.5"/><path d="M8.5 19H16a3.5 3.5 0 0 0 0-7H8a3.5 3.5 0 0 1 0-7h7.5"/></svg><span>Import GPX</span></button>
+        <div id="drawRow">
+            <button id="drawModeBtn" class="btn-import locked" type="button" data-upgrade-panel="gpx" title="Draw your own trail on the map (Premium)"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="m15 5 4 4"/></svg><span>Draw GPX</span><span class="star" aria-label="Premium">★</span></button>
+            <button id="drawElementBtn" class="btn-import locked" type="button" data-upgrade-panel="element" title="Draw your own forests, lakes, rivers, roads and buildings (Premium)"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="m15 5 4 4"/></svg><span>Draw Element</span><span class="star" aria-label="Premium">★</span></button>
+        </div>
+        <div class="import-list" id="gpxList" style="display:none;"></div>
+        <button class="btn-clear" id="clearGpx" style="display:none;">Clear GPX</button>
+        <div class="import-list" id="drawnList" style="display:none;"></div>
         <div id="prefetchInfo"></div>
         <button class="btn-clear" id="clearPrefetch" style="display:none;">Clear Prefetch</button>
         <hr class="sidebar-divider">
@@ -108,7 +113,7 @@
             <button id="drawBtn" class="shape-btn icon-btn" title="Draw">
                 <svg viewBox="0 0 20 20" width="16" height="16" fill="currentColor"><path d="M13.586 3.586a2 2 0 112.828 2.828l-9.193 9.193-3.535.707.707-3.535 9.193-9.193z"/></svg>
             </button>
-            <button id="deleteBtn" class="shape-btn icon-btn" title="Delete the drawn area and the imported trails and shapes">
+            <button id="deleteBtn" class="shape-btn icon-btn" title="Delete the drawn area, trails, shapes and elements">
                 <svg viewBox="0 0 20 20" width="16" height="16" fill="currentColor"><path d="M6 2a1 1 0 00-1 1v1H2v2h1v11a2 2 0 002 2h10a2 2 0 002-2V6h1V4h-3V3a1 1 0 00-1-1H6zM5 6h10v11H5V6zm3 2v7h2V8H8zm4 0v7h2V8h-2z"/></svg>
             </button>
         </div>
@@ -322,6 +327,7 @@
                 objSize: document.getElementById('objSizeInput').value,
                 coords: coords,
                 prefetch: tp3dPrefetchState(),
+                drawn: tp3dDrawnElements,
                 gpxPaths: gpxPaths,
                 gpxNames: gpxNames,
                 gpxHidden: tp3dHiddenTrails()
@@ -462,6 +468,7 @@
                     updateSendState();
                     updateStatus();
                     tp3dRestorePrefetch(s.prefetch);
+                    tp3dSetDrawn(s.drawn);
                     // Done LAST, after coords is already restored above --
                     // setView() fires 'moveend' (bound to saveState further
                     // down), and saveState() reads the live `coords`
@@ -683,6 +690,8 @@
         // assets/rect_editor.js (inlined at the RECT_EDITOR token below), shared
         // with premium/map_generator_pe.html. Don't write that token itself in
         // a comment -- picker_server.py substitutes every occurrence.
+
+        __DRAWN_ELEMENTS_JS__
 
         function updateSendState() {
             var ready = !!coords || geojsonPaths.length > 0;
@@ -1015,6 +1024,7 @@
         document.getElementById('deleteBtn').addEventListener('click', function() {
             // Imported trails and shapes go too (rect_editor.js).
             tp3dClearImports();
+            tp3dSetDrawn([]);
             clearDrawnArea();
             updateStatus();
             updateSendState();
@@ -1212,6 +1222,7 @@
                 geojson_paths: geojsonPaths,
                 svg_path: svgShapePath,
                 excluded_ids: tp3dPrefetchExcludedIds(),
+                drawn_elements: tp3dDrawnElements,
                 excluded_summary: tp3dPrefetchExcludedSummary(),
                 resolution: parseInt(document.getElementById('resolutionSlider').value) || 8,
                 objSize: parseFloat(document.getElementById('objSizeInput').value) || 100,

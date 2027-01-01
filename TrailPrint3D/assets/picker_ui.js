@@ -377,7 +377,8 @@ function tp3dPieceIcons(names) {
 }
 // [feature, free, premium, example image] -- true/false render as a
 // check/dash; strings are HTML. The image (in trailprint3d.com's
-// images/howto/) shows on hovering the "?" after the feature name.
+// images/howto/, or one of the addon's own as 'folder/name': picker_server's
+// /picture/) shows on hovering the "?" after the feature name.
 var TP3D_UPGRADE_IMAGE_BASE = 'https://trailprint3d.com/images/howto/';
 var TP3D_UPGRADE_ROWS = [
     ['GPX trails per map', '1', 'Multiple', 'PR_MultipleGPX.webp'],
@@ -385,12 +386,22 @@ var TP3D_UPGRADE_ROWS = [
     ['Jigsaw Puzzle Generator', tp3dPieceIcons(['square']), tp3dPieceIcons(['square', 'hex', 'radial']), 'PR_Jigzaw.webp'],
     ['Multi Tile Generator', false, true, 'PR_Multitile.webp'],
     ['Sliding Puzzle Generator', false, true, 'PR_Sliding.webp'],
+    ['Draw your own GPX', false, true, 'draw/gpx'],
+    ['Draw your own elements', false, true, 'draw/element'],
     ['Support Development', false, true]
 ];
 // *mapsGenerated*: set when opened for the every-100-generations support
 // prompt (see below) -- adds a thank-you note above the comparison.
 // *owned*: opened from a premium page's badge.
-function tp3dShowUpgradePanel(mapsGenerated, owned) {
+// *about*: 'gpx' | 'element' when opened with the Map Generator's Draw GPX or
+// Draw Element button -- shows above the comparison what it does.
+var TP3D_UPGRADE_ABOUT = {
+    gpx: { picture: 'draw/gpx', alt: 'A trail drawn along the paths on the map',
+        text: '<b>Draw your own trails.</b> Click along the way and the line follows the paths, or draw it freely. Then print it like any GPX trail.' },
+    element: { picture: 'draw/element', alt: 'A lake, forests and buildings drawn on the map',
+        text: '<b>Draw your own map elements.</b> Forests, lakes, rivers, roads, buildings and more, with straight lines, curves or freehand. They are printed like those of the map.' }
+};
+function tp3dShowUpgradePanel(mapsGenerated, owned, about) {
     var modal = document.getElementById('tp3dUpgrade');
     if (!modal) {
         function cell(value) {
@@ -403,6 +414,7 @@ function tp3dShowUpgradePanel(mapsGenerated, owned) {
         modal.className = 'tp3d-modal';
         modal.innerHTML = '<div class="tp3d-modal-box upgrade-box"><div class="modal-header">'
             + '<span class="upgrade-title">Upgrade to Premium</span><button type="button" class="tp3d-modal-close-btn" title="Close">×</button></div>'
+            + '<div class="upgrade-draw" hidden><img width="720" height="405" alt=""><p></p></div>'
             + '<p class="upgrade-thanks" hidden></p>'
             + '<p class="upgrade-intro upgrade-lead">Premium unlocks every generator and tool in TrailPrint3D, and supports its development.</p>'
             + '<table class="upgrade-table"><thead><tr><th scope="col">Feature</th><th scope="col">Free</th>'
@@ -410,7 +422,7 @@ function tp3dShowUpgradePanel(mapsGenerated, owned) {
             + TP3D_UPGRADE_ROWS.map(function(row) {
                 var hint = row[3]
                     ? '<button type="button" class="preview-btn upgrade-preview-btn" data-preview-hover data-preview-img="'
-                        + TP3D_UPGRADE_IMAGE_BASE + row[3] + '" aria-label="Show an example: ' + row[0].replace(/&/g, '&amp;') + '">?</button>'
+                        + (row[3].indexOf('/') > 0 ? tp3dPictureUrl(row[3]) + '" data-preview-caption="Map: © OpenStreetMap contributors' : TP3D_UPGRADE_IMAGE_BASE + row[3]) + '" aria-label="Show an example: ' + row[0].replace(/&/g, '&amp;') + '">?</button>'
                     : '';
                 return '<tr><th scope="row"><span class="upgrade-feature">' + row[0] + hint + '</span></th>'
                     + cell(row[1]) + cell(row[2]) + '</tr>';
@@ -445,6 +457,13 @@ function tp3dShowUpgradePanel(mapsGenerated, owned) {
         ? 'Premium is active: every generator and tool in TrailPrint3D is unlocked. Thank you for supporting its development!'
         : 'Premium unlocks every generator and tool in TrailPrint3D, and supports its development.';
     modal.querySelector('.upgrade-get').hidden = !!owned;
+    var draw = modal.querySelector('.upgrade-draw'), shown = TP3D_UPGRADE_ABOUT[about];
+    draw.hidden = !shown;
+    if (shown) {
+        draw.querySelector('img').src = tp3dPictureUrl(shown.picture);
+        draw.querySelector('img').alt = shown.alt;
+        draw.querySelector('p').innerHTML = shown.text + ' <small>Map: © OpenStreetMap contributors</small>';
+    }
     var thanks = modal.querySelector('.upgrade-thanks');
     thanks.hidden = !mapsGenerated;
     if (mapsGenerated) {
@@ -510,7 +529,8 @@ function tp3dPremiumLogin(modal, action) {
 }
 document.addEventListener('click', function(event) {
     if (!event.target.closest) return;
-    if (event.target.closest('[data-upgrade-panel]')) tp3dShowUpgradePanel();
+    var upgrade = event.target.closest('[data-upgrade-panel]');
+    if (upgrade) tp3dShowUpgradePanel(0, false, upgrade.dataset.upgradePanel);
     else if (event.target.closest('[data-premium-panel]')) tp3dShowUpgradePanel(0, true);
 });
 

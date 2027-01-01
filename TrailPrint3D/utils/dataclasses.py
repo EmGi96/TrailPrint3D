@@ -165,6 +165,10 @@ class RuntimeState:
     # mapped ({"classes", "bounds"}).
     paintPicture: object = None
     landcoverMapped: dict = field(default_factory=dict)
+    # What is drawn on the map by hand (drawn.py plan()): {KIND: polygon in
+    # world space}, none over another, and the rivers' middle lines.
+    drawnRegions: dict = field(default_factory=dict)
+    drawnRivers: list = field(default_factory=list)
 
 
 @dataclass

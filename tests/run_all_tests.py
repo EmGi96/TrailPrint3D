@@ -82,6 +82,8 @@ _TEST_FILES = [
     "test_building_roofs.py",
     "test_color_by_height.py",
     "test_date_line.py",
+    "test_draw_data.py",
+    "test_drawn_elements.py",
     "test_element_colors.py",
     "test_online_access.py",
     "test_map_scale_ratio.py",

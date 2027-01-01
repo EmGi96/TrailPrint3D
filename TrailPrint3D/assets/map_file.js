@@ -113,6 +113,7 @@
     // What a link can't hold (map_link.build's "missing").
     var MISSING = {
         trail: 'the imported trail',
+        drawn: 'your drawn elements',
         boundary: 'the GeoJSON boundary (the link has the rectangle around it)',
         svg: 'the SVG shape (the link has the rectangle around it)',
         hidden: 'which elements you hid in the preview',

@@ -19,7 +19,7 @@ const assets = {
     MAP_INIT_JS: 'map_init.js', LOCATION_PANEL_JS: 'location_panel.js',
     ELEMENT_STATUS_JS: 'element_status.js', SETTINGS_MODAL_JS: 'settings_modal.js',
     HISTORY_PANEL_JS: 'history_panel.js', RECT_EDITOR_JS: 'rect_editor.js',
-    PREFETCH_JS: 'prefetch_layer.js', SHAPE_EXTRAS_JS: 'shape_extras.js',
+    PREFETCH_JS: 'prefetch_layer.js', DRAWN_ELEMENTS_JS: 'drawn_elements.js', SHAPE_EXTRAS_JS: 'shape_extras.js',
     TUTORIAL_JS: 'tutorial.js', MAP_TUTORIALS_JS: 'map_tutorials.js',
     EXPORT_FOLDER_JS: 'export_folder.js', MULTITILE_TUTORIALS_JS: 'multitile_tutorials.js',
     THREEMF_PROMO_JS: 'threemf_promo.js', TRANSLATE_JS: 'translate.js', PREVIEW_LIGHTING_JS: 'preview_lighting.js'
@@ -44,6 +44,11 @@ function renderPage(index, port) {
     for (const [token, file] of Object.entries(assets)) {
         tokens[token] = fs.readFileSync(path.join(addon, 'assets', file), 'utf8');
     }
+    // Draw mode comes with Premium.
+    const draw = names => names.map(name => path.join(addon, 'premium', 'assets', name)).filter(file => fs.existsSync(file))
+        .map(file => fs.readFileSync(file, 'utf8')).join('\n');
+    tokens.DRAW_MODE_CSS = draw(['draw_mode.css']);
+    tokens.DRAW_MODE_JS = draw(['draw_geometry.js', 'draw_mode.js']);
     // Same as picker_server.py: the sidebar's top row before picker_ui.js.
     // map_file.js comes first, like in picker_server's _PICKER_UI_JS_PATHS.
     tokens.PICKER_UI_JS = fs.readFileSync(path.join(addon, 'assets', 'map_file.js'), 'utf8') + '\n' + tokens.PICKER_UI_JS;
@@ -57,7 +62,7 @@ function renderPage(index, port) {
         .map(file => fs.readFileSync(path.join(addon, 'assets', file), 'utf8')).join('\n');
     // Same as picker_server.py: the generated icon outlines ride along.
     tokens.SHAPE_EXTRAS_JS = fs.readFileSync(path.join(addon, 'assets', 'text_icons.js'), 'utf8') + '\n' + tokens.SHAPE_EXTRAS_JS;
-    const look = ['fonts.css', 'look.css', 'elements_tab.css'].map(name => fs.readFileSync(path.join(addon, 'assets', 'look', name), 'utf8')).join('');
+    const look = ['fonts.css', 'look.css', 'elements_tab.css', 'drawn_elements.css'].map(name => fs.readFileSync(path.join(addon, 'assets', 'look', name), 'utf8')).join('');
     return fs.readFileSync(path.join(addon, pages[index]), 'utf8')
         .replace('</head>', () => '<style id="tp3d-look">' + look + '</style></head>')
         .replace(/__([A-Z_]+)__/g, (match, token) => {

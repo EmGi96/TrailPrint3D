@@ -1212,6 +1212,9 @@ _RECT_EDITOR_JS_PATH = _ASSETS_DIR / 'rect_editor.js'
 _AREA_JS_PATHS = (_ASSETS_DIR / 'area_dimensions.js', _ASSETS_DIR / 'area_snapping.js', _ASSETS_DIR / 'area_rotation.js',
                   _RECT_EDITOR_JS_PATH, _ASSETS_DIR / 'trail_lines.js')
 _PREFETCH_JS_PATH = _ASSETS_DIR / 'prefetch_layer.js'
+_DRAWN_ELEMENTS_JS_PATH = _ASSETS_DIR / 'drawn_elements.js'
+# Drawing trails and map elements (Premium), only on the Premium Map Generator.
+_DRAW_MODE_DIR = pathlib.Path(__file__).parent / 'premium' / 'assets'
 _SHAPE_EXTRAS_JS_PATH = _ASSETS_DIR / 'shape_extras.js'
 # Generated icon outlines (generate_text_icons.py) the Backplate top view in
 # shape_extras.js draws -- served as part of __SHAPE_EXTRAS_JS__.
@@ -1241,8 +1244,14 @@ _element_icons_js_cache: str | None = None
 def look_style() -> str:
     """The <style> of every generator page's look (assets/look/), for the end
     of its <head>."""
-    css = ''.join((_LOOK_DIR / name).read_text(encoding='utf-8') for name in ('fonts.css', 'look.css', 'elements_tab.css'))
+    css = ''.join((_LOOK_DIR / name).read_text(encoding='utf-8') for name in ('fonts.css', 'look.css', 'elements_tab.css', 'drawn_elements.css'))
     return f'<style id="tp3d-look">\n{css}</style>\n'
+
+
+def _draw_mode(*names) -> str:
+    """Draw mode's own files, one after the other; empty without Premium."""
+    paths = [_DRAW_MODE_DIR / name for name in names]
+    return '\n'.join(path.read_text(encoding='utf-8') for path in paths if path.is_file())
 
 
 def _element_icons_js() -> str:
@@ -2047,8 +2056,40 @@ class _Handler(BaseHTTPRequestHandler):
             self._do_get()
 
     def do_POST(self):
+        if self.path in ('/draw_paths', '/draw_heights'):
+            # Downloads map data, for up to a minute: the page's other
+            # requests don't wait for it.
+            self._draw_data()
+            return
         with self.server.request_lock:
             self._do_post()
+
+    def _draw_data(self):
+        """Draw mode (premium/assets/draw_mode.js): the paths a drawn trail
+        snaps to, or the heights along it. 400 for a request that makes no
+        sense, 502 when the data couldn't be loaded."""
+        from .utils import draw_data
+        answer, status = None, 502
+        try:
+            request = json.loads(self.rfile.read(int(self.headers.get('Content-Length', 0))))
+            # The handler's own copy of the settings: no bpy on this thread.
+            settings = json.loads(self.settings_state_json.decode('utf-8'))
+            if self.path == '/draw_paths':
+                paths = draw_data.paths(request, use_cache=not settings.get('disableCache'))
+                answer = None if paths is None else {'paths': paths}
+            else:
+                answer = {'heights': draw_data.heights(request['points'], settings.get('api') or 'MAPTERHORN')}
+        except (ValueError, TypeError, KeyError, AttributeError) as e:
+            print(f"[TP3D picker] {self.path}: {e}")
+            status = 400
+        except OSError as e:
+            print(f"[TP3D picker] {self.path}: {e}")
+        if answer is None:
+            self.send_response(status)
+            self.send_header('Content-Length', '0')
+            self.end_headers()
+            return
+        self._send_json(answer)
 
     def _send_asset(self, path, content_type):
         """Answer with one of the addon's own files; 404 for None."""
@@ -2590,6 +2631,9 @@ class _Handler(BaseHTTPRequestHandler):
             .replace('__HISTORY_PANEL_JS__', _HISTORY_PANEL_JS_PATH.read_text(encoding='utf-8'))
             .replace('__RECT_EDITOR_JS__', '\n'.join(path.read_text(encoding='utf-8') for path in _AREA_JS_PATHS))
             .replace('__PREFETCH_JS__', _PREFETCH_JS_PATH.read_text(encoding='utf-8'))
+            .replace('__DRAWN_ELEMENTS_JS__', _DRAWN_ELEMENTS_JS_PATH.read_text(encoding='utf-8'))
+            .replace('__DRAW_MODE_CSS__', _draw_mode('draw_mode.css'))
+            .replace('__DRAW_MODE_JS__', _draw_mode('draw_geometry.js', 'draw_mode.js'))
             .replace('__SHAPE_EXTRAS_JS__', _TEXT_ICONS_JS_PATH.read_text(encoding='utf-8') + '\n'
                      + _SHAPE_EXTRAS_JS_PATH.read_text(encoding='utf-8'))
             .replace('__TUTORIAL_JS__', _TUTORIAL_JS_PATH.read_text(encoding='utf-8'))
