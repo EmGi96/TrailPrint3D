@@ -494,6 +494,24 @@ def test_failed_booleans_drop_trail_instead_of_floating():
     assert not any(o.name.startswith("Test_Trail") for o in bpy.data.objects), "floating leftover"
 
 
+def test_densify_does_not_stack_faces():
+    # A triangle from a real trail's edge: two sides over the limit, one
+    # under. Splitting it used to leave faces on top of each other. Only
+    # these exact coordinates show it, not the same triangle at the origin.
+    sheet = bmesh.new()
+    try:
+        a = sheet.verts.new((-23.613502502441406, 34.98025894165039, 4.763847827911377))
+        b = sheet.verts.new((-23.0468807220459, 35.210289001464844, 4.772782325744629))
+        c = sheet.verts.new((-23.0468807220459, 35.546878814697266, 4.783634662628174))
+        sheet.faces.new((c, a, b))
+        mesh_ops._densify_sheet(sheet, 0.36)
+        assert max(e.calc_length() for e in sheet.edges) <= 0.36, "long edge left"
+        stacked = [len(e.link_faces) for e in sheet.edges if len(e.link_faces) > 2]
+        assert not stacked, f"edges shared by {stacked} faces"
+    finally:
+        sheet.free()
+
+
 def test_phase15_paint_mode_crossing_trails_and_road():
     """The real Phase 15 path: two crossing trails become strips with
     alternating materials that don't overlap, and the road under them is cut

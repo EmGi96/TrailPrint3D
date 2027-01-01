@@ -3182,7 +3182,11 @@ def _densify_sheet(sheet, max_edge):
         long_edges = [e for e in sheet.edges if e.calc_length() > max_edge]
         if not long_edges:
             break
-        bmesh.ops.subdivide_edges(sheet, edges=long_edges, cuts=1, use_grid_fill=True)
+        # use_single_edge: without it some triangles with a side under the
+        # limit come out as faces stacked on each other, doubled every pass.
+        bmesh.ops.subdivide_edges(
+            sheet, edges=long_edges, cuts=1, use_grid_fill=True, use_single_edge=True
+        )
         bmesh.ops.triangulate(sheet, faces=sheet.faces[:])
 
 
