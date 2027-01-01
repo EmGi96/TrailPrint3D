@@ -184,6 +184,35 @@ def test_flat_and_hopeless_outlines_stay_flat():
     assert {v[2] for v in verts} == {0.0, _HEIGHT}
 
 
+def test_courtyards_touching_in_a_point_stay_closed():
+    outer = box(0, 0, 9, 7)
+    at_wall = Polygon([(4, 0), (6, 2), (4, 4), (2, 2)])  # its corner is on the outer wall
+    at_corner = Polygon([(0, 0), (3, 1), (1, 3)])
+    pair = (box(2, 2, 4, 4), box(4, 4, 6, 6))  # two meet at a corner
+    for name, holes in (("wall", [at_wall]), ("corner", [at_corner]), ("pair", pair)):
+        poly = Polygon(outer.exterior, [h.exterior for h in holes])
+        assert poly.is_valid, name
+        for kind in (None, *_KINDS, "skillion", "pyramidal", "dome"):
+            verts, faces = _build(poly, kind)
+            _assert_closed(*_welded(verts, faces), f"{name} {kind}")
+            xs, ys = [v[0] for v in verts], [v[1] for v in verts]
+            assert (min(xs), min(ys), max(xs), max(ys)) == outer.bounds, name
+
+
+def test_a_spike_without_width_goes():
+    # What cutting a footprint can leave: a courtyard corner twice, a hair apart.
+    yard = [(2, 2), (4, 2), (4 + 1e-14, 2), (5, 2.5), (4, 2 + 1e-14), (4, 4), (2, 4)]
+    poly = Polygon(box(0, 0, 9, 7).exterior, [yard])
+    for kind in (None, *_KINDS):
+        _assert_closed(*_welded(*_build(poly, kind)), kind)
+
+
+def _welded(verts, faces):
+    ids = {}
+    of = [ids.setdefault(tuple(round(c, 5) for c in v), len(ids)) for v in verts]
+    return list(ids), [[of[i] for i in f] for f in faces]
+
+
 def test_skeleton_covers_the_outline():
     for name, poly in _SHAPES.items():
         poly = g2d.orient(poly)

@@ -183,6 +183,53 @@ def _poly_rings(poly):
     return ext, holes
 
 
+# Radius (mm) filled in where two rings of a footprint touch: too small to see
+# in print, wide enough for the walls to join.
+_TOUCH_PATCH_MM = 0.1
+# Corners closer together than this (mm) become one.
+_FOOTPRINT_GRID_MM = 1e-5
+
+
+def _clean_footprint(poly):
+    """*poly* ready to extrude into a clean solid.
+
+    Cutting footprints can leave the same corner twice, a hair apart, and
+    with it spikes without any width: those go. A courtyard that touches the
+    outer wall or another courtyard in a single point gets a tiny patch there:
+    that outline is valid, but extruded, its four walls share one vertical
+    edge (non-manifold). The patch only fills courtyards: the building's outer
+    outline stays as it is."""
+    import shapely  # deferred: optional at import time, see geometry2d
+
+    corners = shapely.points(np.concatenate(
+        [shapely.get_coordinates(ring)[:-1] for ring in (poly.exterior, *poly.interiors)]
+    ))
+    near = shapely.STRtree(corners).query(corners, predicate="dwithin", distance=_FOOTPRINT_GRID_MM)
+    # Only then: snapping a regular outline would spoil its symmetric roof.
+    if near.shape[1] > len(corners):
+        snapped = shapely.set_precision(poly, _FOOTPRINT_GRID_MM)
+        if snapped.geom_type == "Polygon" and not snapped.is_empty:
+            poly = g2d.orient(snapped)
+    if not poly.interiors:
+        return poly
+    rings = [poly.exterior, *poly.interiors]
+    touching = []
+    for i, ring in enumerate(rings):
+        corners = shapely.points(shapely.get_coordinates(ring)[:-1])
+        for j, other in enumerate(rings):
+            if i != j:
+                touching.extend(corners[shapely.distance(corners, other) < 1e-4])
+    if not touching:
+        return poly
+    patches = shapely.union_all(shapely.buffer(touching, _TOUCH_PATCH_MM, quad_segs=2))
+    inner = patches.intersection(shapely.Polygon(poly.exterior))
+    # The grid merges the corners both outlines compute for the same crossing.
+    joined = g2d.validate(shapely.union(poly, inner, grid_size=_FOOTPRINT_GRID_MM))
+    if joined is None or joined.geom_type != "Polygon":
+        return poly
+    return g2d.orient(joined)
+
+
 def _ring_indices(ring_coords, verts2d):
     """Return verts2d indices for each coord in ring_coords, using rounded lookup."""
     vert_map = {(round(x, 8), round(y, 8)): i for i, (x, y) in enumerate(verts2d)}
@@ -797,6 +844,7 @@ def _append_building(
     building_type: OSM building=* value, used only to detect stadiums/
         grandstands for the tiered-terrace treatment.
     """
+    poly = _clean_footprint(poly)
     ext, holes = _poly_rings(poly)
     if ext is None:
         return

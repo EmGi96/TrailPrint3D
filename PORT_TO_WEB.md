@@ -31,6 +31,13 @@ Entry format (newest at the top):
 
 <!-- Entries below -->
 
+## Buildings whose courtyard touches a wall are clean solids  (addon 4.1.0, 2027-01-01)
+- User sees: no more bad (non-manifold) edge in buildings whose courtyard touches the outer wall, or another courtyard, in a single point. Seen twice on a Munich map.
+- Values: each such point gets a patch of 0.1 mm radius before the building is extruded; rings count as touching below 0.0001 mm. Before that, a footprint with two corners closer than 0.00001 mm is snapped to a grid of that size, which removes doubled corners and spikes without width.
+- Edge cases: the patch only fills the courtyard side, so the outer outline never grows (map edges, puzzle seams). Applies to every roof shape.
+- Addon: utils/osm/buildings.py → _clean_footprint, called in _append_building
+- Web hint: where a building footprint becomes a solid in src/engine; check first whether the web app has the problem at all.
+
 ## No ocean warning on inland maps  (addon 4.1.0, 2027-01-01)
 - User sees: inland maps no longer get the warning "No ocean data found for this area — ocean layer skipped." on every generation (Ocean is on by default now).
 - Edge cases: the warning stays when the coastline download failed, and when the map has no coastline but its highest point is at or below 0 m (entirely at sea, so the ocean really is missing).
