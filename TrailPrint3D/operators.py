@@ -5426,15 +5426,19 @@ class TP3D_OT_map_generator(bpy.types.Operator):
         # always closes, even if something below raises an exception type
         # this method doesn't explicitly handle (the modal's own outer
         # except/finally reports the error but never touches the overlay).
+        from .utils import drawn
         from .utils.osm import exclusions
 
         # OSM elements the user switched off in the picker's prefetch preview
         # -- dropped from every fetched tile for this one generation only.
         exclusions.set_excluded(data.get("excluded_ids"), data.get("excluded_summary"))
+        # Likewise the elements drawn on the page by hand.
+        drawn.set_drawn(data.get("drawn_elements"))
         try:
             self._apply_result_body(context, data)
         finally:
             exclusions.clear_excluded()
+            drawn.clear_drawn()
             overlay.finish()
             _progress.WarningsOverlay.get().show()
 

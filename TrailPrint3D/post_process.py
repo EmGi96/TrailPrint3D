@@ -1822,6 +1822,14 @@ def generation_notes(map_obj):
                 parts.append(_rpt("{} of {} {}").format(off, total, label))
         if parts:
             add("info", _rpt("Elements disabled in the preview: {}").format(", ".join(parts)))
+    # Drawn on the generator page by hand (stamp_generation_notes).
+    by_hand = recorded.get("drawnElements")
+    if elements_on and isinstance(by_hand, list) and by_hand:
+        parts = [
+            f"{_rpt(str(entry[0]))} ({entry[1]})" if entry[1] != 1 else _rpt(str(entry[0]))
+            for entry in by_hand if isinstance(entry, list) and len(entry) == 2
+        ]
+        add("info", _rpt("Drawn by hand: {}").format(", ".join(parts)))
     # Where they came from (stamp_generation_notes; an older map: unknown).
     # Tiles from both sources show both lines (the page merges every tile's notes).
     source = recorded.get("elementSource")

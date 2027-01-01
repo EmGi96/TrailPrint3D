@@ -126,6 +126,12 @@ class PaintCanvas:
             self._draw(kinds == _LANDCOVER_KINDS.index(kind), kind.upper(), separate)
         self.has_landcover = True
 
+    def draw_by_hand(self, regions, tp3d):
+        """Draw what is drawn by hand ({KIND: polygon}) over the classes."""
+        for kind, region in regions.items():
+            self.pixels[coverage(region, self.bounds, self.width, self.height) & self._on_map] = _LAYER_INDEX[kind]
+            self.has_separate = self.has_separate or own_modes.element_mode(tp3d, kind) == own_modes.SINGLE
+
     def store(self, map_obj, colors):
         """Put the picture on *map_obj*. *colors*: {role: (r, g, b)}."""
         from .color_styles import srgb_to_hex
@@ -174,6 +180,7 @@ def begin(gen, tp3d):
     if runtime.landcoverMapped:
         canvas.draw_landcover(runtime.landcoverMapped["classes"], runtime.landcoverMapped["bounds"], tp3d)
         runtime.landcoverMapped = {}
+        canvas.draw_by_hand(runtime.drawnRegions, tp3d)
     return canvas
 
 

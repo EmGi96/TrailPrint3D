@@ -11,6 +11,7 @@ from bpy.app.translations import pgettext as _
 from bpy.app.translations import pgettext_rpt as _rpt
 from shapely import make_valid
 
+from .. import drawn
 from .. import geometry2d as g2d
 from ..dataclasses import GenerationContext, GenerationError
 
@@ -1201,8 +1202,9 @@ class RoadFootprint:
     widened: bool  # some were too thin
 
 
-def road_footprint(gen: GenerationContext, scaleHor=1.0, prefetched_tiles=None):
-    """The roads' RoadFootprint, clipped to the map. Raises GenerationError."""
+def road_footprint(gen: GenerationContext, scaleHor=1.0, prefetched_tiles=None, mapped=True):
+    """The roads' RoadFootprint, those drawn by hand included, clipped to the
+    map. *mapped* False: only the drawn ones. Raises GenerationError."""
     from ... import progress as _progress
     from ..geometry2d import debug_dump_polylines, map_footprint_polygon
     from .fetch_solo import fetch_tier_polylines
@@ -1216,8 +1218,9 @@ def road_footprint(gen: GenerationContext, scaleHor=1.0, prefetched_tiles=None):
         raise GenerationError(_rpt("Failed to load road configuration: {error}").format(error=e))
 
     # --- Fetch road polylines from OSM -----------------------------------
+    by_hand = drawn.road_lines()
     try:
-        tier_polylines = fetch_tier_polylines(
+        tier_polylines = {} if not mapped else fetch_tier_polylines(
             gen.runtime.tbMinLat,
             gen.runtime.tbMinLon,
             gen.runtime.tbMaxLat,
@@ -1232,6 +1235,13 @@ def road_footprint(gen: GenerationContext, scaleHor=1.0, prefetched_tiles=None):
     except Exception as e:
         raise GenerationError(_rpt("Failed to fetch road polylines from OSM: {error}").format(error=e))
 
+    if tier_polylines is None and by_hand:
+        _progress.WarningsOverlay.add_warning(
+            _rpt("Failed to fetch any elements from the API."), "warn"
+        )
+        tier_polylines = {}
+    if by_hand:
+        tier_polylines["highways"] = [*tier_polylines.get("highways", ()), *by_hand]
     if tier_polylines is None:
         raise GenerationError(_rpt("No road polylines fetched (tier_polylines is None)."))
 
@@ -1283,7 +1293,7 @@ def road_footprint(gen: GenerationContext, scaleHor=1.0, prefetched_tiles=None):
 
 def create_roads(
     gen: GenerationContext, default_height=10.0, scaleHor=1.0, terrain_tris=None,
-    prefetched_tiles=None, footprint=None,
+    prefetched_tiles=None, footprint=None, mapped=True,
 ):
     """
     Generate road geometry from OSM polylines and return the final mesh plus the road union polygon.
@@ -1296,6 +1306,7 @@ def create_roads(
             ``_triangulated_terrain_faces``), used to set the cutter's bottom Z exactly at
             the terrain surface's lowest point instead of the model's own bounding box.
         footprint: What road_footprint() returned, if it was needed before.
+        mapped: False for only the roads drawn by hand.
 
     Returns:
         tuple: (roads_mesh_object, road_union_polygon) on success, or None
@@ -1327,7 +1338,7 @@ def create_roads(
         _ov.set_fetch_progress("roads", 0.0)
 
     if footprint is None:
-        footprint = road_footprint(gen, scaleHor, prefetched_tiles)
+        footprint = road_footprint(gen, scaleHor, prefetched_tiles, mapped)
     verts_2d, tris, road_union = footprint.verts, footprint.tris, footprint.polygon
 
     # --- Z bounds from terrain --------------------------------------------

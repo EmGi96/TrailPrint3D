@@ -9,7 +9,7 @@ from bpy.app.translations import pgettext_rpt as _rpt
 from ... import constants as const
 from ... import progress as _progress
 from ... import temp
-from .. import own_modes, paint_picture
+from .. import drawn, own_modes, paint_picture
 from ..dataclasses import GenerationContext, GenerationError
 from ..keep_edge import outer_edge, strip_thin, warn_left_out
 from ..min_area import min_area
@@ -299,13 +299,20 @@ def _strips_cross_sunk_water(gen, tp3d):
     from ...props import any_road_active  # deferred to avoid circular import
     from ..terrain import effective_water_insert
 
+    mapped = gen.settings.elementSource == "OSM"
     return (
-        gen.settings.elementSource == "OSM"
-        and tp3d.show_water
+        # Land cover has water, but no strips: only a drawn road crosses it.
+        (not mapped or tp3d.show_water or "WATER" in gen.runtime.drawnRegions)
         and tp3d.col_wInsert > 0
         and (
-            any_road_active(tp3d)
-            or any(_extras.kind_active(tp3d, k) for k in _extras.EXTRA_KIND_NAMES)
+            drawn.has("road")
+            or (
+                mapped
+                and (
+                    any_road_active(tp3d)
+                    or any(_extras.kind_active(tp3d, k) for k in _extras.EXTRA_KIND_NAMES)
+                )
+            )
         )
         and effective_water_insert(tp3d) > 0
     )
@@ -407,6 +414,7 @@ def _rg_build_terrain_elements(
     gen.runtime.plannedAreas = {}
     gen.runtime.ski = ski_piece(bpy.context.scene.tp3d)
     gen.runtime.built = None
+    drawn.plan(gen, bpy.context.scene.tp3d)
     gen.runtime.paintPicture = paint_picture.begin(gen, bpy.context.scene.tp3d)
     _bld_mod._puzzle_buildings_data = None
     from ..terrain import (  # deferred to avoid circular import at load time
@@ -686,15 +694,25 @@ def _rg_build_terrain_elements(
         else:
             _set_chip(_ov, key, outcome)
 
+    def _warn_too_big(phase):
+        _progress.WarningsOverlay.add_warning(
+            _rpt("Map too big for {}.").format(_rpt(phase)), "warn"
+        )
+
     for key, flag_attr, max_size, phase, msg in COLORING_ELEMENTS:
         terrain[key] = None
         _from_landcover = key in _landcover_polys
-        if gen.settings.elementSource != "OSM" and not _from_landcover:
-            continue
-        if _from_landcover or (
+        # Turned on, and from OpenStreetMap.
+        _mapped = gen.settings.elementSource == "OSM" and (
             flag_attr(tp3d) if callable(flag_attr) else getattr(tp3d, flag_attr) == 1
-        ):
-            if _from_landcover or map_km <= max_size:
+        )
+        _fits = map_km <= max_size
+        # What is drawn by hand is built without the mapped ones, too.
+        _by_hand = key.upper() in gen.runtime.drawnRegions
+        if _from_landcover or _mapped or _by_hand:
+            if _by_hand and _mapped and not _fits:
+                _warn_too_big(phase)
+            if _from_landcover or _fits or _by_hand:
                 _advance_elem_progress(
                     phase, f"{phase}: building from land cover…" if _from_landcover else msg
                 )
@@ -709,7 +727,7 @@ def _rg_build_terrain_elements(
                 _result = coloring_main(
                     gen,
                     key.upper(),
-                    prefetched_tiles=_all_prefetched.get(key.upper(), {}),
+                    prefetched_tiles=_all_prefetched.get(key.upper(), {}) if _mapped and _fits else {},
                     cutter_out=_cutter_out,
                     prebuilt_geom=_landcover_polys.get(key),
                     min_area=_least,
@@ -778,10 +796,7 @@ def _rg_build_terrain_elements(
                     # One warning for the whole group, below.
                     _too_big_chips.add(_chip_key(key))
                     continue
-                phase_text = _rpt(phase)
-                _progress.WarningsOverlay.add_warning(
-                    _rpt("Map too big for {}.").format(phase_text), "warn"
-                )
+                _warn_too_big(phase)
 
     for _chip in sorted(_too_big_chips):
         _label = "Extras" if _chip == _extras.CHIP_KEY else "Railways"
@@ -912,16 +927,15 @@ def _build_planned_areas(gen, terrain, sources, prefetched):
     if not sources and "_line_polys" not in terrain:
         return
     roads = None
-    if (
-        sources
-        and gen.settings.elementSource == "OSM"
+    mapped = (
+        gen.settings.elementSource == "OSM"
         and any_road_active(tp3d)
         and gen.runtime.mapKm <= const.ROADS_MAXSIZE
-        and not own_modes.strip_apart(tp3d, "ROADS")
-    ):
+    )
+    if sources and (mapped or drawn.has("road")) and not own_modes.strip_apart(tp3d, "ROADS"):
         # Separate elements leave room for roads that stay on the map.
         terrain["_road_footprint"] = road_footprint(
-            gen, gen.runtime.sScaleHor or 1, prefetched.get("STREETS")
+            gen, gen.runtime.sScaleHor or 1, prefetched.get("STREETS"), mapped=mapped
         )
         roads = terrain["_road_footprint"].polygon
     order = _terrain_priority_order()
@@ -964,8 +978,15 @@ def _rg_build_buildings_and_roads(
     # Buildings — own creation function + intersection post-processing.
     # --------------------------------------------------
     terrain["buildings"] = None
-    if gen.settings.elementSource == "OSM" and tp3d.el_bActive == 1:
-        if map_km <= const.BUILDINGS_MAXSIZE:
+    _mapped = gen.settings.elementSource == "OSM" and tp3d.el_bActive == 1
+    _fits = map_km <= const.BUILDINGS_MAXSIZE
+    _by_hand = drawn.has("building")
+    if _mapped or _by_hand:
+        if _by_hand and _mapped and not _fits:
+            _progress.WarningsOverlay.add_warning(
+                _rpt("Map too big for {}.").format(_rpt("Buildings")), "warn"
+            )
+        if _fits or _by_hand:
             _advance_elem_progress("Buildings", "Fetching building data…")
             _ov.set_fetch_progress("buildings", 0.0)
             _ov.set_fetch_ready("buildings")
@@ -975,6 +996,7 @@ def _rg_build_buildings_and_roads(
                 gen.runtime.sScaleHor or 1,
                 prefetched_tiles=_all_prefetched.get("BUILDINGS"),
                 surface_obj=surface_obj,
+                mapped=_mapped and _fits,
             )
 
             if buildings is _bld_mod.BUILDINGS_EMPTY:
@@ -998,8 +1020,15 @@ def _rg_build_buildings_and_roads(
     # Roads — own creation function + clipping + material post-processing.
     # --------------------------------------------------
     terrain["roads"] = None
-    if gen.settings.elementSource == "OSM" and any_road_active(tp3d):
-        if map_km <= const.ROADS_MAXSIZE:
+    _mapped = gen.settings.elementSource == "OSM" and any_road_active(tp3d)
+    _fits = map_km <= const.ROADS_MAXSIZE
+    _by_hand = drawn.has("road")
+    if _mapped or _by_hand:
+        if _by_hand and _mapped and not _fits:
+            _progress.WarningsOverlay.add_warning(
+                _rpt("Map too big for {}.").format(_rpt("Roads")), "warn"
+            )
+        if _fits or _by_hand:
             _advance_elem_progress("Roads", "Fetching road data…")
             _ov.set_fetch_progress("roads", 0.0)
             _ov.set_fetch_ready("roads")
@@ -1033,6 +1062,7 @@ def _rg_build_buildings_and_roads(
                 terrain_tris=_terrain_tris_cache,
                 prefetched_tiles=_all_prefetched.get("STREETS"),
                 footprint=terrain.pop("_road_footprint", None),
+                mapped=_mapped and _fits,
             )
             if result is not None:
                 roads, roads_polygon = result

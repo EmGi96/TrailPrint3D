@@ -6,6 +6,8 @@ keep it from each other too."""
 
 from dataclasses import dataclass
 
+from . import drawn
+
 SHARED = "SHARED"
 RAISED = "RAISED"  # roads and other lines: standing on the map
 PAINT = "PAINT"
@@ -206,6 +208,8 @@ def element_label(tp3d, element):
 
 def element_on(tp3d, name):
     """Whether the element *name* (OwnElement.name) is part of the map."""
+    if drawn.on_map(name):
+        return True
     if tp3d.elementSource == "WORLDCOVER":
         flag = _LANDCOVER_FLAGS.get(name)
         return flag is not None and bool(getattr(tp3d, flag))
