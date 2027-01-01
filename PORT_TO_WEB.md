@@ -31,6 +31,12 @@ Entry format (newest at the top):
 
 <!-- Entries below -->
 
+## No ocean warning on inland maps  (addon 4.1.0, 2027-01-01)
+- User sees: inland maps no longer get the warning "No ocean data found for this area — ocean layer skipped." on every generation (Ocean is on by default now).
+- Edge cases: the warning stays when the coastline download failed, and when the map has no coastline but its highest point is at or below 0 m (entirely at sea, so the ocean really is missing).
+- Addon: utils/terrain.py → createOcean, createOceanFromWaterPolygons
+- Web hint: src/engine/generate.ts, where ocean.status === 'no-data' adds the warning
+
 ## Picture for the Holder tool  (addon 4.1.0, 2027-01-01)
 - User sees: the Holder card in Post-processing shows a picture (a map standing in an orange stand) like the other tools, instead of the line icon.
 - Values: assets/pictures/tool/holder.webp, 256 x 200 px

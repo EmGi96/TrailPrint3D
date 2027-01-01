@@ -2740,7 +2740,8 @@ def createOcean(gen: GenerationContext, prefetched_coastline, scaleHor, tile):
     ----------
     prefetched_coastline : dict  {bbox -> (data, from_cache)}
                            The COASTLINE slice of the prefetch result dict.
-                           May be empty if no coastline exists in this tile.
+                           Empty when the download failed; an inland tile
+                           has entries without coastline ways.
     scaleHor             : float  horizontal scale factor
     tile                 : bpy.types.Object  the map mesh (used for location)
 
@@ -2774,9 +2775,15 @@ def createOcean(gen: GenerationContext, prefetched_coastline, scaleHor, tile):
             _debug_add_polyline(f"raw_chain_{ri}", rc, z=0.2)
 
     if not raw_chains:
-        _progress.WarningsOverlay.add_warning(
-            _rpt("(No ocean data found for this area — ocean layer skipped)."), "warn"
-        )
+        # No coastline is normal for an inland map. Warn only when the download
+        # failed (no tiles at all) or the whole map lies at sea, where the
+        # ocean is missing because there is no coast to build it from.
+        elevations = gen.runtime.tileVerts
+        at_sea = elevations is not None and len(elevations) > 0 and max(elevations) <= 0
+        if not prefetched_coastline or at_sea:
+            _progress.WarningsOverlay.add_warning(
+                _rpt("(No ocean data found for this area — ocean layer skipped)."), "warn"
+            )
         return None
 
     open_chains, closed_loops = _stitch_coastline_chains(raw_chains)
@@ -2899,6 +2906,7 @@ def createOceanFromWaterPolygons(gen: GenerationContext, scaleHor, tile):
         merge_with_map,
     )  # deferred, same convention as createOcean
     from .osm.water_polygons import (
+        is_dataset_ready,
         query_ocean_polygon,
     )  # deferred to avoid circular import at load time
 
@@ -2919,9 +2927,12 @@ def createOceanFromWaterPolygons(gen: GenerationContext, scaleHor, tile):
     )
 
     if poly is None or poly.is_empty:
-        _progress.WarningsOverlay.add_warning(
-            _rpt("No ocean found in this area (water-polygon dataset)."), "warn"
-        )
+        # Normal for an inland map; only a dataset that couldn't be downloaded
+        # is worth a warning.
+        if not is_dataset_ready():
+            _progress.WarningsOverlay.add_warning(
+                _rpt("(No ocean data found for this area — ocean layer skipped)."), "warn"
+            )
         return None
 
     tp3d_ctx = bpy.context.scene.tp3d

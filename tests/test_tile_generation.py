@@ -153,6 +153,44 @@ def test_ocean_overlapping_hex_is_preserved():
         assert ocean.data.materials[0].name == "WATER"
 
 
+def _ocean_warnings(prefetched, elevations, dataset_ready=None):
+    """Warnings from building the ocean of a map without any coastline."""
+    gen = _tile_context()
+    gen.runtime.tileVerts = elevations
+    overlay = terrain._progress.WarningsOverlay
+    overlay.clear()
+    try:
+        if dataset_ready is None:
+            assert terrain.createOcean(gen, prefetched, 1, gen.runtime.mapObject) is None
+        else:
+            module = "TrailPrint3D.utils.osm.water_polygons"
+            with (
+                patch(f"{module}.query_ocean_polygon", return_value=None),
+                patch(f"{module}.is_dataset_ready", return_value=dataset_ready),
+            ):
+                assert _ocean_dataset(gen) is None
+        return [message for message, _icon in overlay._messages]
+    finally:
+        overlay.clear()
+
+
+def _ocean_dataset(gen):
+    return terrain.createOceanFromWaterPolygons(gen, 1, gen.runtime.mapObject)
+
+
+def test_inland_map_has_no_ocean_warning():
+    no_coast = {(42.5, -70.9, 42.6, -70.8): ({"elements": []}, False)}
+    assert _ocean_warnings(no_coast, [310.0, 420.0]) == []
+    assert _ocean_warnings(None, [310.0, 420.0], dataset_ready=True) == []
+
+
+def test_missing_ocean_data_still_warns():
+    no_coast = {(42.5, -70.9, 42.6, -70.8): ({"elements": []}, False)}
+    assert len(_ocean_warnings({}, [310.0, 420.0])) == 1, "failed download"
+    assert len(_ocean_warnings(None, [310.0], dataset_ready=False)) == 1, "failed dataset"
+    assert len(_ocean_warnings(no_coast, [0.0, -12.0])) == 1, "map entirely at sea"
+
+
 def _add_trail(gen):
     data = bpy.data.curves.new("_test_long_Trail", "CURVE")
     data.dimensions = "3D"
@@ -392,6 +430,8 @@ def test_empty_element_mesh_does_not_abort_booleans():
 if __name__ == "__main__":
     _run("ocean outside hex is absent for both sources", test_ocean_outside_hex_is_absent)
     _run("ocean overlapping hex is preserved for both sources", test_ocean_overlapping_hex_is_preserved)
+    _run("inland map has no ocean warning", test_inland_map_has_no_ocean_warning)
+    _run("missing ocean data still warns", test_missing_ocean_data_still_warns)
     _run("bbox-corner ocean does not abort trail and roads", test_corner_ocean_does_not_abort_trail_and_roads)
     _run("trail cutters are removed on later failure", test_trail_cutters_removed_when_later_phase_fails)
     _run("trail cutters are removed on projection failure", test_trail_cutters_removed_when_projection_fails)
