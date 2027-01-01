@@ -12,6 +12,8 @@ import traceback
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+import numpy as np
+
 _REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
@@ -113,19 +115,78 @@ def test_stac_absent_coverage_differs_from_service_failure():
         assert post.call_count == 1
 
 
-def test_partial_fetch_failure_cannot_be_filled_as_water():
+def test_partial_fetch_failure_stays_unpainted():
+    """A chunk that failed is no open sea: it stays unclassified."""
     def fetch(*args, **kwargs):
         if args[3] < 36:
             return "successful-chunk.png"
         raise satellite.SatelliteFetchError("outage")
 
     with patch.object(satellite, "_get_cached_crop", side_effect=fetch):
+        tiled = satellite.get_cached_landcover_image(35.9, 36.1, -112.2, -112.1)
+    assert len(tiled.tiles) == 2 and satellite.failed_chunks(tiled) == 1
+
+    def read_chunk(path):
+        return np.ones((tiled.total_height, tiled.total_width, 4), np.float32) * (
+            np.array(satellite._LANDCOVER_PALETTE[10], np.float32) / 255.0)
+
+    classes = satellite._classify_pixels_to_ids(
+        satellite._stitch_canvas(tiled, read_chunk)[..., :3] * 255.0)
+    assert set(np.unique(classes)) == {10, satellite._UNKNOWN_CLASS}
+
+
+def test_total_fetch_failure_raises():
+    with patch.object(satellite, "_get_cached_crop", side_effect=satellite.SatelliteFetchError("outage")):
         try:
             satellite.get_cached_landcover_image(35.9, 36.1, -112.2, -112.1)
         except satellite.SatelliteFetchError:
             pass
         else:
-            raise AssertionError("Failed chunk must not be returned as missing coverage")
+            raise AssertionError("Nothing downloaded must not be returned as missing coverage")
+
+
+def test_search_ignores_tiles_that_only_touch():
+    touching = {"id": "touching", "bbox": [36, 3, 39, 6]}
+    right = {"id": "right", "bbox": [36, 0, 39, 3]}
+    response = _response(200)
+    with patch.object(satellite.requests, "post", return_value=response) as post:
+        response.json.return_value = {"features": [touching] * 7 + [right]}
+        assert satellite._stac_search("esa-worldcover", 0, 3, 36, 39)["id"] == "right"
+        assert post.call_args.kwargs["json"]["limit"] >= 30
+        response.json.return_value = {"features": [touching]}
+        assert satellite._stac_search("esa-worldcover", 0, 3, 36, 39) is None
+
+
+def test_small_patches_at_the_coast_stay_land():
+    grid = np.full((40, 60), 80, np.int32)
+    # A 20 x 40 coast of 2 x 2 patches, each far below the limit of 30 px.
+    rows, cols = np.mgrid[0:20, 0:40]
+    grid[:20, :40] = np.array([10, 30, 60])[(rows // 2 + cols // 2) % 3]
+    grid[30:33, 50:53] = 10  # an island of 9 px
+    old = satellite._denoise_landcover_classes(grid, 30)
+    assert (old[:20, :40] == 80).any() or (old == grid)[:20, :40].all()
+    new = satellite._denoise_keeping_coast(grid, 30, 5)
+    assert satellite._is_land(new[:20, :40]).all(), "coast turned into sea"
+    assert (new[30:33, 50:53] == -1).all(), "island between the limits stays unpainted"
+    assert (new[20:30] == 80).all()
+    # Below Smallest island it goes to the sea.
+    assert (satellite._denoise_keeping_coast(grid, 30, 10)[30:33, 50:53] == 80).all()
+    assert (satellite._denoise_keeping_coast(grid, 0, 10)[30:33, 50:53] == 80).all()
+    # Both off: untouched. Beside a missing part its size is unknown: it stays.
+    assert np.array_equal(satellite._denoise_keeping_coast(grid, 0, 0), grid)
+    grid[30:33, 53:] = satellite._UNKNOWN_CLASS
+    assert (satellite._denoise_keeping_coast(grid, 30, 10)[30:33, 50:53] == 10).all()
+
+
+def test_lakes_below_the_size_still_go():
+    grid = np.full((40, 40), 10, np.int32)
+    grid[10:13, 10:13] = 80
+    assert (satellite._denoise_keeping_coast(grid, 30, 2) == 10).all()
+
+
+def test_wetland_is_greenspace():
+    assert satellite._LANDCOVER_KIND_MAP[90] == "greenspace"
+    assert satellite._LANDCOVER_KIND_MAP[80] == "water"
 
 
 def test_prefetch_failure_warns_and_removes_stale_landcover():
@@ -169,7 +230,7 @@ def test_debug_photo_failure_preserves_successful_landcover():
     fake_bpy = Mock()
     fake_bpy.context.scene.tp3d.disableCache = True
     fake_bpy.app.debug = True
-    landcover = object()
+    landcover = satellite.TiledCrop([], 0, 0, 0, 0)
     with patch.object(terrain_gen, "bpy", fake_bpy), \
             patch.object(terrain_gen, "any_landcover_active", return_value=True), \
             patch.object(progress.ProgressOverlay, "get", return_value=Mock()), \
@@ -221,7 +282,12 @@ _tests = [
     test_transient_failure_retries_then_succeeds,
     test_exhausted_retries_raise_without_final_sleep,
     test_stac_absent_coverage_differs_from_service_failure,
-    test_partial_fetch_failure_cannot_be_filled_as_water,
+    test_partial_fetch_failure_stays_unpainted,
+    test_total_fetch_failure_raises,
+    test_search_ignores_tiles_that_only_touch,
+    test_small_patches_at_the_coast_stay_land,
+    test_lakes_below_the_size_still_go,
+    test_wetland_is_greenspace,
     test_prefetch_failure_warns_and_removes_stale_landcover,
     test_debug_photo_failure_preserves_successful_landcover,
 ]

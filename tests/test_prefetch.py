@@ -929,14 +929,14 @@ def test_landcover_prefetch_then_generation_excludes_the_clicked_area():
 
     tp3d = bpy.context.scene.tp3d
     toggles = list(satellite._LANDCOVER_KIND_TOGGLE.values())
-    saved = {a: getattr(tp3d, a) for a in ["elementSource", "el_wcMinFeatureArea", *toggles]}
+    saved = {a: getattr(tp3d, a) for a in ["elementSource", "el_minArea", *toggles]}
     grid = _lc_class_grid()
     min_lat, max_lat, min_lon, max_lon = _LC_BBOX
     try:
         tp3d.elementSource = "WORLDCOVER"
         for attr in toggles:
             setattr(tp3d, attr, attr == "col_lcForestActive")
-        tp3d.el_wcMinFeatureArea = 0.0
+        tp3d.el_minArea = 0.0
         payload = {
             "bounds": {"south": min_lat, "north": max_lat, "west": min_lon, "east": max_lon},
             "type": "rectangle", "objSize": 100,

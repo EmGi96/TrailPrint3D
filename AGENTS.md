@@ -1,6 +1,6 @@
 # TrailPrint3D — Agent Coding Instructions
 
-This is a **Blender 5.1+ Python addon** using the Blender Extensions platform. Apply every rule in this file when reading or writing any `.py` file inside `TrailPrint3D/`. §18 (CHANGELOG) applies to the repo-root `CHANGELOG` file instead.
+This is a **Blender 5.1+ Python addon** using the Blender Extensions platform. Apply every rule in this file when reading or writing any `.py` file inside `TrailPrint3D/`. §18 (port queues) applies to every change, §19 (CHANGELOG) to the repo-root `CHANGELOG` file.
 
 ---
 
@@ -22,6 +22,8 @@ TrailPrint3D/                 - Blender addon package (installed as a Blender ex
   headless_ui.py               - local HTTP config UI for --background headless mode
   operators.py                 - all bpy.types.Operator subclasses
   panels.py                    - all bpy.types.Panel subclasses
+  map_file.py                  - map files (.tp3d, same format as the web app): records a map's settings + post-processing steps, writes / opens / replays them
+  map_link.py                  - the copy button's link that opens the map in the web app (no bpy)
   picker_server.py             - local HTTP map-picker window (draw a bbox, POST coords back to Blender)
   post_process.py              - Post-processing page backend: target maps, own undo snapshots, scene GLB, runs the post-process tools
   progress.py                  - GPU progress overlay + WarningsOverlay
@@ -59,6 +61,7 @@ TrailPrint3D/                 - Blender addon package (installed as a Blender ex
     mesh_ops.py                  - bmesh utilities
     metadata.py                  - custom property helpers
     osm.py                       - Overpass / OSM fetching and caching
+    paint_picture.py             - the map as Paint would color it, for Post-processing's Compare
     presets.py                   - CSV preset load/save
     primitives.py                - curve / mesh creation helpers
     scene.py                     - scene-level helpers (show_message_box, etc.)
@@ -88,6 +91,8 @@ tests/                         - standalone test suite, run inside Blender's own
   test_geometry2d.py            - unit tests for utils/geometry2d.py
   test_gpx.py                   - tests for the GPX reader
   test_osm_pipeline.py          - unit/integration tests for the OSM data pipeline
+  test_paint_picture.py         - Compare's painted picture: what is drawn, where, and what the page gets
+  test_map_file.py              - map files (record, clean, open, replay) and links to a map
   test_post_process.py          - Post-processing page backend: targets, apply/undo of every tool, GLB, previews
   test_updater.py               - unit tests for updater.py
   Resources/                    - GPX/GeoJSON fixture files used by the tests above
@@ -393,7 +398,16 @@ This produces a `.zip` in the repo root that can be installed via Blender → Pr
 
 ---
 
-## 18. CHANGELOG Format
+## 18. Port Queues — Keep the Addon and the Web App in Step
+
+The TrailPrint3D web app (`../TP3D_Webanwendung`) mirrors this addon; users should get the same behaviour in both.
+
+- **Outgoing**: after a change users will notice, add an entry to the repo-root `PORT_TO_WEB.md` in the same task, with the exact values, labels and edge cases (format at the top of that file). Premium changes go into `premium/PORT_TO_WEB.md` instead (gitignored). Skip Blender-only changes (list in the file). This applies to any change, not only `.py` files, and does not need an explicit request, unlike the CHANGELOG (§19).
+- **Incoming**: `../TP3D_Webanwendung/PORT_TO_ADDON.md` (and `../TP3D_Webanwendung/premium/PORT_TO_ADDON.md`) list web-app changes this addon still needs. When the user asks to port or sync from the web app, work through them and delete each entry from the web app's file once done or found not to apply.
+
+---
+
+## 19. CHANGELOG Format
 
 The repo-root `CHANGELOG` file (no extension) tracks user-facing changes per version.
 

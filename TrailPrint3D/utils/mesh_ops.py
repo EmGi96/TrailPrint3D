@@ -4,7 +4,10 @@ import time
 import bmesh  # type: ignore
 import bpy  # type: ignore
 from bpy.app.translations import pgettext_iface as _  # type: ignore
+from bpy.app.translations import pgettext_rpt as _rpt  # type: ignore
 from mathutils import Matrix, Vector  # type: ignore
+
+from .. import constants as const
 
 
 class TP3D_MeshSelectionError(Exception):
@@ -197,6 +200,63 @@ def world_top_z(obj):
     return max(((mw @ v.co).z for v in obj.data.vertices), default=0.0)
 
 
+def prism_object(name, polygon, z_low, z_high, origin):
+    """A new solid prism of the world-space *polygon* from *z_low* to
+    *z_high*, placed at *origin* and built around it: maps sit far from the
+    world origin, where world coordinates lose precision. None if there is
+    nothing to build. The caller removes it."""
+    from shapely.affinity import translate as _shp_translate
+
+    from . import geometry2d as _g2d
+
+    if polygon is None or polygon.is_empty:
+        return None
+    ox, oy, oz = (float(c) for c in origin)
+    polygon = _shp_translate(polygon, xoff=-ox, yoff=-oy)
+    verts, faces = [], []
+    for poly in _g2d.iter_polygons(polygon):
+        for part in _g2d.iter_polygons(_g2d.validate(poly, force=True)):
+            _extrude_flat_polygon(_g2d, part, z_low - oz, z_high - oz, verts, faces)
+    if not verts:
+        return None
+    mesh = bpy.data.meshes.new(name)
+    mesh.from_pydata(verts, [], faces)
+    mesh.update()
+    _clean_solid_mesh(mesh)
+    prism = bpy.data.objects.new(name, mesh)
+    bpy.context.collection.objects.link(prism)
+    prism.location = (ox, oy, oz)
+    bpy.context.view_layer.update()
+    return prism
+
+
+def strip_cutter(obj, polygon, bottom):
+    """A solid that cuts the world-space *polygon* out of everything above
+    *bottom*, or None."""
+    from . import geometry2d as _g2d
+    from .osm.roads import _build_extruded_mesh
+
+    points, tris = [], []
+    for part in _g2d.iter_polygons(polygon) if polygon is not None and not polygon.is_empty else ():
+        part = _g2d.orient(part)
+        exterior = list(part.exterior.coords)[:-1]
+        holes = [list(r.coords)[:-1] for r in part.interiors if len(r.coords) >= 4]
+        made = _g2d._cdt_triangulate(part, exterior, holes)
+        if made:
+            base = len(points)
+            points.extend(made[0])
+            tris += [(a + base, b + base, c + base) for a, b, c in made[1]]
+    if not points or not tris:
+        return None
+    top = max((obj.matrix_world @ Vector(c)).z for c in obj.bound_box) + 20.0
+    location = obj.matrix_world.translation
+    cutter = _build_extruded_mesh(
+        points, tris, bottom, top, origin=(float(location.x), float(location.y))
+    )
+    recalculateNormals(cutter)
+    return cutter
+
+
 def grown_cutter(obj, tolerance):
     """A new solid prism of *obj*'s footprint grown by *tolerance* mm, over
     *obj*'s own height -- to cut a recess with a gap around *obj* (a
@@ -314,6 +374,25 @@ class keep_target_materials:
         return False
 
 
+def cut_prism(target, cutter):
+    """Cut *cutter*, one of ours made from a flat outline, out of *target*:
+    with MANIFOLD, whatever is_mesh_manifold() says of the cutter. Where its
+    outline touches itself one edge has four faces, which MANIFOLD can handle,
+    while EXACT breaks big meshes (a town's roads). EXACT only where MANIFOLD
+    can't do it."""
+    if not target.data.vertices or not cutter.data.vertices:
+        return
+
+    def counts():
+        return (len(target.data.vertices), len(target.data.edges), len(target.data.polygons))
+
+    before = counts()
+    if is_mesh_manifold(target):
+        boolean_operation(target, cutter)
+    if counts() == before:
+        boolean_operation(target, cutter, solver="EXACT")
+
+
 def cut_from(target, cutter):
     """Boolean DIFFERENCE of *cutter* from *target* that doesn't silently do
     nothing: MANIFOLD when both are watertight, else EXACT, and a retry with
@@ -330,6 +409,51 @@ def cut_from(target, cutter):
     if solver == "MANIFOLD" and counts() == before:
         boolean_operation(target, cutter, "DIFFERENCE", solver="EXACT")
     return counts() != before
+
+
+# A separate piece is no thinner than this (mm) under a slot, or the slot goes
+# all the way through it.
+_THINNEST = 0.2
+
+
+def slot_goes_through(slot_floor, floor):
+    """Whether a slot with that floor goes all the way through a piece with
+    this one: under it the piece would be too thin to print."""
+    return round(slot_floor, 4) < round(floor, 4) + _THINNEST
+
+
+def lowest_z(obj):
+    mw = obj.matrix_world
+    return min((mw @ v.co).z for v in obj.data.vertices)
+
+
+def cut_slot(piece, cutter):
+    """Cut *cutter*, a prism with a flat floor (a trail groove, a road's slot),
+    out of the separate *piece*, which has one, too: all the way through where
+    it would leave only a film."""
+    if not piece.data.vertices or not cutter.data.vertices:
+        return
+    floor, bottom = lowest_z(piece), lowest_z(cutter)
+    if not slot_goes_through(bottom, floor) or bottom < floor - 0.5:
+        cut_prism(piece, cutter)
+        return
+    deep = cutter.copy()
+    deep.data = cutter.data.copy()
+    bpy.context.collection.objects.link(deep)
+    try:
+        inverse = deep.matrix_world.inverted()
+        for v in deep.data.vertices:
+            at = deep.matrix_world @ v.co
+            if at.z < bottom + 1e-3:
+                at.z = floor - 1.0
+                v.co = inverse @ at
+        deep.data.update()
+        bpy.context.view_layer.update()
+        cut_prism(piece, deep)
+    finally:
+        mesh = deep.data
+        bpy.data.objects.remove(deep, do_unlink=True)
+        bpy.data.meshes.remove(mesh)
 
 
 def splitCurves(obj):
@@ -1984,6 +2108,13 @@ def cut_into_puzzle_pieces(
             piece_obj["outline_wkt"] = _shapely_translate(
                 poly, xoff=-piece_obj.location.x, yoff=-piece_obj.location.y
             ).wkt
+            from .osm import trees as _osm_trees  # deferred to avoid circular import
+
+            _osm_trees.to_piece(
+                piece_obj,
+                terrain_obj.location,
+                _shapely_translate(poly, xoff=-piece_obj.location.x, yoff=-piece_obj.location.y),
+            )
 
             # Multi Extruder shells: the same outline, so each slice fills
             # exactly this piece's part of the recess. The 3D cursor still
@@ -2571,7 +2702,7 @@ def _smooth_polyline_2d(pts, passes=3):
 
 
 def single_color_mode_curve(
-    crv, map, keepTolTrail=False, cutDepth=2, projectionObj=None
+    crv, map, keepTolTrail=False, cutDepth=2, projectionObj=None, edge=None
 ):
     """Build the single-color-mode trail strip + groove cutter for one curve.
 
@@ -2610,6 +2741,10 @@ def single_color_mode_curve(
         bm_d.free()
 
     lowest_z = None
+    # Snap Trail to Terrain off: the piece reaches up to the trail's own
+    # elevation, where that is above the terrain (a flight).
+    curve_z = None
+    highest_z = -float("inf")
 
     if crv.type == "CURVE":
         mw = crv.matrix_world
@@ -2623,6 +2758,7 @@ def single_color_mode_curve(
                 w = mw @ Vector((p.co.x, p.co.y, p.co.z))
                 if lowest_z is None or w.z < lowest_z:
                     lowest_z = w.z
+                highest_z = max(highest_z, w.z)
                 line.append((w.x, w.y))
             coords_list.append(line)
         if not coords_list:
@@ -2633,8 +2769,22 @@ def single_color_mode_curve(
         # operators, which left curves in states that crashed object.convert.
         coords_list = [_smooth_polyline_2d(c, passes=3) for c in coords_list]
 
+        from .io_gpx import trail_snaps_to_terrain  # deferred to avoid circular import at load time
+
+        if not trail_snaps_to_terrain(crv, bpy.context.scene.tp3d.overwritePathElevation):
+            if highest_z - lowest_z < 1e-6:
+                from .. import progress as _progress  # deferred to avoid circular import at load time
+
+                _progress.WarningsOverlay.add_warning(
+                    _rpt("The trail has no elevation data, so it follows the terrain."), "warn"
+                )
+            else:
+                curve_z = _trail_curve_z_lookup(crv, 0.0, 0.0, 0.0, pathThickness / 2 + 0.5)
+            # The groove follows the ground, not the curve above or below it.
+            lowest_z = _lowest_ground(projectionObj, coords_list)
+
         print(
-            f"[TP3D trail] '{crv.name}': {len(coords_list)} spline(s), pts per spline={[len(s) for s in coords_list]}, lowest_z={lowest_z:.4f}"
+            f"[TP3D trail] '{crv.name}': {len(coords_list)} spline(s), pts per spline={[len(s) for s in coords_list]}, lowest_z={lowest_z}"
         )
         print(
             f"[TP3D trail] pathThickness={pathThickness} tol={tol} trailCutDepth={trailCutDepth}"
@@ -2662,6 +2812,24 @@ def single_color_mode_curve(
         bpy.data.objects.remove(crv, do_unlink=True)
         return None
 
+    if lowest_z is not None:
+        # On water sunk by Water Insert the groove could open the map's
+        # bottom: keep some of the map under it. Never reached without an
+        # insert.
+        map_bottom = min((map.matrix_world @ Vector(c)).z for c in map.bound_box)
+        floor = map_bottom + min(const.INSERT_FLOOR, minThickness / 2)
+        lowest_z = max(lowest_z, floor + trailCutDepth)
+
+    if edge is not None and ribbon is not None and not ribbon.is_empty:
+        from .keep_edge import strip_thin  # deferred to avoid circular import at load time
+
+        whole = ribbon
+        ribbon = edge.piece(ribbon, tol, strip_thin(pathThickness), "Trail")
+        if ribbon is not None and ribbon is not whole and thick_ribbon is not None:
+            # No groove where the edge left the trail out.
+            thick_ribbon = thick_ribbon.intersection(ribbon.buffer(tol + 0.001))
+        thick_ribbon = edge.slot(thick_ribbon)
+
     if ribbon is None or ribbon.is_empty or lowest_z is None:
         bpy.data.objects.remove(crv, do_unlink=True)
         return None
@@ -2670,6 +2838,9 @@ def single_color_mode_curve(
     # Above the map's highest point, or a trail climbing further than this
     # is cut off flat.
     top_z = max(bottom_z + 100.0, world_top_z(projectionObj) + 10.0)
+    if curve_z is not None:
+        # ... and the trail itself: the groove cutter also cuts buildings.
+        top_z = max(top_z, highest_z + 10.0)
     trail_height = bpy.context.scene.tp3d.singleColorModeHeight
     # The trail groove cuts to trailCutDepth below the surface, matching other
     # SCM elements. Roads are excluded from the trail footprint in 2D before
@@ -2735,7 +2906,11 @@ def single_color_mode_curve(
     # not on the flat bottom face.  Extrude-region on a partial selection
     # creates non-manifold edges at the top/side-wall boundary; vertex
     # translation never changes topology.
-    if trail_height > 0:
+    if curve_z is not None and _raise_to_own_elevation(
+        crv, curve_z, bottom_z, trail_height, max(0.2, pathThickness * 0.3)
+    ):
+        _dbg_manifold(crv.data, "trail strip at its own elevation")
+    elif trail_height > 0:
         _bm = bmesh.new()
         _bm.from_mesh(crv.data)
         _bottom_threshold = bottom_z + 1e-3
@@ -2845,16 +3020,17 @@ def _trail_centerlines(crv, ox=0.0, oy=0.0):
     return lines
 
 
-def _trail_curve_z_lookup(crv, ox, oy, oz, radius, spacing):
+def _trail_curve_z_lookup(crv, ox, oy, oz, radius):
     """Lookup of trail CURVE CRV's own elevation, relative to world point
-    (OX, OY, OZ): returns f(x, y) -> the highest curve Z within RADIUS of
-    (x, y), or None where the curve doesn't pass. Segments are sampled every
-    SPACING mm so sparse points still cover the stretch between them. Double
+    (OX, OY, OZ): returns f(x, y) -> the curve's Z where it comes closest to
+    (x, y), measured between its points, or None where it doesn't pass within
+    RADIUS. Where it passes more than once, the highest pass counts. Double
     precision, like _trail_centerlines."""
-    from mathutils.kdtree import KDTree
+    from shapely import STRtree
+    from shapely.geometry import LineString, Point
 
     m = [[float(c) for c in row] for row in crv.matrix_world]
-    pts = []
+    segments = []  # (a, b), None between two splines: never one pass
     for spline in crv.data.splines:
         raw = spline.points if len(spline.points) > 0 else spline.bezier_points
         world = []
@@ -2864,24 +3040,32 @@ def _trail_curve_z_lookup(crv, ox, oy, oz, radius, spacing):
                 tuple(m[r][0] * x + m[r][1] * y + m[r][2] * z + m[r][3] - o for r, o in ((0, ox), (1, oy), (2, oz)))
             )
         if len(world) == 1:
-            pts.append(world[0])
-        for (ax, ay, az), (bx, by, bz) in zip(world, world[1:]):
-            n = max(1, math.ceil(math.hypot(bx - ax, by - ay) / spacing))
-            for k in range(n):
-                t = k / n
-                pts.append((ax + (bx - ax) * t, ay + (by - ay) * t, az + (bz - az) * t))
-        if len(world) > 1:
-            pts.append(world[-1])
-    if not pts:
+            world *= 2
+        segments += [*zip(world, world[1:]), None]
+    owner = [i for i, segment in enumerate(segments) if segment is not None]
+    if not owner:
         return None
-    kd = KDTree(len(pts))
-    for i, (x, y, _z) in enumerate(pts):
-        kd.insert((x, y, 0.0), i)
-    kd.balance()
+    tree = STRtree([LineString((segments[i][0][:2], segments[i][1][:2])) for i in owner])
 
     def lookup(x, y):
-        hits = kd.find_range((x, y, 0.0), radius)
-        return max(pts[idx][2] for _co, idx, _d in hits) if hits else None
+        best = pass_z = None
+        nearest = previous = float("inf")
+        for i in sorted(owner[k] for k in tree.query(Point(x, y), predicate="dwithin", distance=radius)):
+            if i != previous + 1:  # another pass
+                if pass_z is not None:
+                    best = pass_z if best is None else max(best, pass_z)
+                nearest, pass_z = float("inf"), None
+            previous = i
+            (ax, ay, az), (bx, by, bz) = segments[i]
+            dx, dy = bx - ax, by - ay
+            length2 = dx * dx + dy * dy
+            t = 0.0 if length2 < 1e-12 else min(1.0, max(0.0, ((x - ax) * dx + (y - ay) * dy) / length2))
+            distance = math.hypot(ax + dx * t - x, ay + dy * t - y)
+            if distance < nearest:
+                nearest, pass_z = distance, az + (bz - az) * t
+        if pass_z is not None:
+            best = pass_z if best is None else max(best, pass_z)
+        return best
 
     return lookup
 
@@ -2986,6 +3170,70 @@ def _clean_trail_sheet(bm):
             bmesh.utils.vert_separate(v, boundary)
 
 
+def _densify_sheet(sheet, max_edge):
+    """Split the triangles of terrain sheet SHEET until no edge is longer than
+    MAX_EDGE (mm), at most 6 times over."""
+    # Triangulate first: the boolean leaves concave n-gons along the
+    # trail's edge, and subdivide_edges' fill folds those into overlapping
+    # faces that every later pass copies again (edges shared by 4, 8, 16
+    # faces -- an open, inside-out strip). Triangles always split cleanly.
+    bmesh.ops.triangulate(sheet, faces=sheet.faces[:])
+    for _pass in range(6):
+        long_edges = [e for e in sheet.edges if e.calc_length() > max_edge]
+        if not long_edges:
+            break
+        bmesh.ops.subdivide_edges(sheet, edges=long_edges, cuts=1, use_grid_fill=True)
+        bmesh.ops.triangulate(sheet, faces=sheet.faces[:])
+
+
+def _raise_to_own_elevation(obj, curve_z, bottom_z, height, max_edge):
+    """Build the top of Single Extruder trail piece OBJ (identity matrix,
+    flat bottom at BOTTOM_Z) anew: HEIGHT mm above CURVE_Z(x, y), the trail's
+    own elevation, and above the terrain where that is higher. Its outline and
+    bottom stay. False (OBJ unchanged) when none of it is above the terrain."""
+    sheet = _element_top_sheet(obj)
+    try:
+        _clean_trail_sheet(sheet)
+        if not sheet.faces:
+            return False
+        _densify_sheet(sheet, max_edge)
+        above = False
+        bottom = sheet.verts[:]
+        ret = bmesh.ops.extrude_face_region(sheet, geom=sheet.faces[:])
+        for v in ret["geom"]:
+            if isinstance(v, bmesh.types.BMVert):
+                own = curve_z(v.co.x, v.co.y)
+                if own is not None and own > v.co.z:
+                    v.co.z = own
+                    above = True
+                v.co.z += height
+        if not above:
+            return False
+        for v in bottom:
+            v.co.z = bottom_z
+        _orient_closed_outward(sheet)
+        sheet.to_mesh(obj.data)
+        obj.data.update()
+        return True
+    finally:
+        sheet.free()
+
+
+def _lowest_ground(obj, lines):
+    """The lowest Z of map OBJ under the world-space 2D LINES, or None where
+    they all miss it."""
+    from shapely import segmentize
+    from shapely.geometry import LineString
+
+    from .osm.roads import GroundSampler, _triangulated_terrain_faces
+
+    ground = GroundSampler(_triangulated_terrain_faces(obj))
+    heights = [
+        ground.z(x, y) for line in lines for x, y in segmentize(LineString(line), 0.5).coords
+    ]
+    return min((z for z in heights if z is not None), default=None)
+
+
 def _orient_closed_outward(bm):
     """Point every face of closed mesh BM outward, per connected piece.
 
@@ -3066,9 +3314,9 @@ def extruded_trail_strip(
     and follows the terrain along the trail. No groove is cut into TARGET.
 
     FOLLOW_CURVE_Z (default: Snap Trail to Terrain off; always for an IGC
-    trail, see io_gpx.OWN_ELEVATION_KEY): HEIGHT is only the minimum -- where
-    the curve's own elevation (e.g. a flight's GPS altitude) is higher, the
-    top rises to it.
+    trail, see io_gpx.OWN_ELEVATION_KEY): where the curve's own elevation
+    (e.g. a flight's GPS altitude) is above the terrain, the top sits HEIGHT
+    mm above that instead.
 
     EXCLUDE: optional world-space Shapely geometry left out of the ribbon
     (earlier trails, so crossing trails don't overlap).
@@ -3189,10 +3437,10 @@ def extruded_trail_strip(
     z_probe = max(v.co.z for v in sheet.verts) + 10.0
     bvh = BVHTree.FromBMesh(sheet)
     step = max(0.2, half_width)
-    # The curve's own elevation, so the top can rise above terrain + HEIGHT
+    # The curve's own elevation, the base of the top where it's above the terrain
     # (read before CRV is turned into the strip below).
     curve_z = (
-        _trail_curve_z_lookup(crv, ox, oy, oz, half_width + step, step * 0.5)
+        _trail_curve_z_lookup(crv, ox, oy, oz, half_width + step)
         if follow_curve_z
         else None
     )
@@ -3200,12 +3448,11 @@ def extruded_trail_strip(
     for line in lines:
         stations, heights = _trail_section_profile(line, half_width, step, bvh, z_probe)
         if curve_z is not None:
-            # Heights are the base the top sits HEIGHT above: lift each to
-            # curve Z - HEIGHT, so the top lands on the curve where it's higher.
+            # Heights are the base the top sits HEIGHT above.
             for i, (x, y) in enumerate(stations):
                 cz = curve_z(x, y) if heights[i] is not None else None
                 if cz is not None:
-                    heights[i] = max(heights[i], cz - height)
+                    heights[i] = max(heights[i], cz)
         heights = _fill_and_smooth(heights, _EXTRUDED_TRAIL_SMOOTH_PASSES)
         if heights is not None:
             profiles.append((stations, heights))
@@ -3214,17 +3461,7 @@ def extruded_trail_strip(
     # the terrain's own (possibly coarse) triangles. Splitting a planar
     # triangle keeps the bottom exactly on the terrain.
     max_edge = max(0.2, half_width * 0.6)
-    # Triangulate first: the boolean leaves concave n-gons along the
-    # trail's edge, and subdivide_edges' fill folds those into overlapping
-    # faces that every later pass copies again (edges shared by 4, 8, 16
-    # faces -- an open, inside-out strip). Triangles always split cleanly.
-    bmesh.ops.triangulate(sheet, faces=sheet.faces[:])
-    for _pass in range(6):
-        long_edges = [e for e in sheet.edges if e.calc_length() > max_edge]
-        if not long_edges:
-            break
-        bmesh.ops.subdivide_edges(sheet, edges=long_edges, cuts=1, use_grid_fill=True)
-        bmesh.ops.triangulate(sheet, faces=sheet.faces[:])
+    _densify_sheet(sheet, max_edge)
 
     kd = None
     owners = []
@@ -3535,12 +3772,15 @@ def remeshClearing(obj, voxelSize2, tolerance, map_obj=None):
 
 
 def single_color_mode_mesh_remesh(
-    original, map, tolerance=None, map_outline=None, shared_bottom_z=None, min_tolerance=0.025
+    original, map, tolerance=None, map_outline=None, shared_bottom_z=None, min_tolerance=0.025,
+    edge=None, footprint=None,
 ):
     """Cut *original*'s footprint (grown by *tolerance*) out of *map* as a
     recess the element then sits in as its own part. *min_tolerance*: the
     smallest gap used -- 0 together with tolerance 0 gives an exact fit
-    (the Post-processing page's MEM, Multi Extruder Mode)."""
+    (the Post-processing page's MEM, Multi Extruder Mode). *edge*: the kept
+    outer edge (keep_edge.OuterEdge) the recess stays out of. *footprint*:
+    the recess itself, planned beforehand (piece_plan.py), used as it is."""
 
     # Original = Element usually
 
@@ -3558,12 +3798,15 @@ def single_color_mode_mesh_remesh(
     # downward faces into a Shapely footprint -- which preserves those holes as
     # interior rings by construction -- dilate it by the tolerance gap, earcut
     # it into a flat manifold cap (holes intact), and extrude that into a prism.
-    fp = _g2d.footprint_with_holes(original, down_only=True)
+    planned = footprint is not None
+    fp = footprint if planned else _g2d.footprint_with_holes(original, down_only=True)
     if fp is None or fp.is_empty:
         print("[single_color_mode_mesh_remesh] empty footprint -- skipping element")
         return None
 
-    if tolerance > 0:
+    if planned:
+        pass
+    elif tolerance > 0:
         # Dilate the footprint OUTWARD by tolerance (mm) so the recess is
         # slightly larger than the element, leaving a clean printed gap around
         # it. Growing (not insetting) also: thickens thin rivers so they still
@@ -3609,13 +3852,17 @@ def single_color_mode_mesh_remesh(
 
     # simplify removes near-coincident boundary vertices left by buffer at concave
     # pinch points -- the same tolerance coloring_main uses after smoothing.
-    fp = fp.simplify(0.1)
+    fp = fp.simplify(0.01 if planned else 0.1)
     fp = _g2d.validate(fp)
     if fp is None or fp.is_empty:
         print(
             "[single_color_mode_mesh_remesh] footprint empty after simplify -- skipping"
         )
         return None
+    if edge is not None:
+        fp = edge.slot(fp)
+        if fp is None or fp.is_empty:
+            return None
 
     mw = original.matrix_world
     if map is not None and map.data.vertices:
@@ -3643,7 +3890,7 @@ def single_color_mode_mesh_remesh(
     part_objs = []
     for poly in _g2d.iter_polygons(fp):
         for sub_poly in _g2d.iter_polygons(_g2d.validate(poly, force=True)):
-            sub_poly = sub_poly.simplify(0.075)
+            sub_poly = sub_poly.simplify(0.005 if planned else 0.075)
             if sub_poly is None or sub_poly.is_empty:
                 continue
             p_verts, p_faces = [], []
@@ -3683,17 +3930,19 @@ def single_color_mode_mesh_remesh(
     boolean.solver = "MANIFOLD"
     applyModifier(map, boolean)
 
-    # Pull the element's bottom vertices down to match the shared recess depth.
+    # Move the element's bottom to the shared recess depth: its lowest
+    # vertices down to it, or (sunk water, kept off the map's bottom) all
+    # those below it up.
     if shared_bottom_z is not None:
         mw = original.matrix_world
         elem_bottom_z = min((mw @ v.co).z for v in original.data.vertices)
-        if shared_bottom_z < elem_bottom_z - 1e-4:
+        if abs(shared_bottom_z - elem_bottom_z) > 1e-4:
             # Scale z only: world_z = mw[2][0]*x + mw[2][1]*y + mw[2][2]*z + mw[2][3]
             # For bottom verts x/y don't change, so solve: shared_bottom_z = mw[2][2]*v.co.z + offset
             mw_inv = mw.inverted()
             bm = bmesh.new()
             bm.from_mesh(original.data)
-            threshold = elem_bottom_z + 1e-4
+            threshold = max(elem_bottom_z, shared_bottom_z) + 1e-4
             for v in bm.verts:
                 if (mw @ v.co).z <= threshold:
                     world_co = mw @ v.co
@@ -4346,6 +4595,7 @@ def merge_active_with_map(map_obj, active_obj):
     from .scene import (
         show_message_box,  # deferred to avoid circular import at load time
     )
+    from .trail_strips import cut_trail_at_strips
 
     if map_obj is None:
         show_message_box("No Map Selected")
@@ -4381,6 +4631,7 @@ def merge_active_with_map(map_obj, active_obj):
             )
 
             writeMetadata(dup, "TRAIL")
+            cut_trail_at_strips(map_obj, dup)
 
     elif active_obj.type == "CURVE":
         if not single_extruder_active(bpy.context.scene.tp3d):
@@ -4410,6 +4661,7 @@ def merge_active_with_map(map_obj, active_obj):
                     )
 
                     set_origin_to_3d_cursor(duplicate)
+                    cut_trail_at_strips(map_obj, duplicate)
                 except ReferenceError:
                     pass
         else:
@@ -4506,16 +4758,10 @@ def projection(operation, Mapobject, obj, color=None):
             # No usable paint image -- fall through to the per-face material path.
 
         if color is not None:
-            from .color import set_material_srgb
+            from .color import paint_material
 
-            mat_name = "PAINT_" + "".join(f"{c:02X}" for c in rgb8)
-            mat = bpy.data.materials.get(mat_name)
-            if mat is None:
-                mat = bpy.data.materials.new(mat_name)
-                mat.use_nodes = True
-            set_material_srgb(mat, rgb8)
             obj.data.materials.clear()
-            obj.data.materials.append(mat)
+            obj.data.materials.append(paint_material(rgb8))
         merge_with_map(Mapobject, obj)
 
         # obj.location.z += 1

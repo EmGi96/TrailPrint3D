@@ -19,8 +19,9 @@ from .props import (
     ensure_road_types,
     estimate_map_km,
 )
-from .utils import color_styles, get_effective_cl_values, get_map_z_extent
+from .utils import color_styles, get_effective_cl_values, get_map_z_extent, own_modes
 from .utils.osm import extras as _osm_extras
+from .utils.terrain import water_insert_margin
 from .utils.generation_snapshot import (
     GenerationSnapshot,
     format_generation_setting_label,
@@ -133,19 +134,21 @@ def _draw_header_and_update_banner(layout, props):
         header.operator(
             "tp3d.dismiss_update", text="", icon="X", emboss=False
         ).version = latest_str
-        col = box.column(align=True)
-        col.scale_y = 1.3
         if temp.PREMIUMVERSION:
             from . import patreon_login
 
+            if patreon_login.membership_inactive():
+                addon_preferences.draw_membership_inactive(box)
+        col = box.column(align=True)
+        col.scale_y = 1.3
+        if temp.PREMIUMVERSION:
             if patreon_login.logged_in():
                 col.operator(
                     "tp3d.install_premium", text=_("Download & Install"), icon="IMPORT"
                 )
             else:
-                col.operator(
-                    "tp3d.patreon_login", text=_("Log in with Patreon"), icon="URL"
-                ).install_after = True
+                addon_preferences.draw_login_buttons(box, install_after=True)
+                addon_preferences.draw_bought_once(box)
         else:
             col.operator(
                 "tp3d.install_update", text=_("Download & Install"), icon="IMPORT"
@@ -157,21 +160,21 @@ def _draw_header_and_update_banner(layout, props):
         row = layout.row(align=True)
         row.operator("tp3d.open_website", text=_("Patreon"), icon="URL")
         row.operator("tp3d.open_thangs", text=_("Thangs"), icon="URL")
-        # Patrons install Premium right here (patreon_login.py).
-        from . import patreon_login
+        # Members install Premium right here (patreon_login.py).
+        from . import patreon_login, premium_switch
 
-        if patreon_login.logged_in():
+        if patreon_login.logged_in() and premium_switch.active():
+            # Logged in again after a log out: the files are still there.
+            layout.label(text=_("Premium is switched on when Blender is restarted."), icon="INFO")
+        elif patreon_login.logged_in():
             layout.operator(
                 "tp3d.install_premium", text=_("Install Premium"), icon="IMPORT"
             )
         elif patreon_login.status == "waiting":
-            layout.label(text=_("Waiting for the Patreon login..."), icon="TIME")
+            layout.label(text=_("Waiting for the login..."), icon="TIME")
         else:
-            layout.operator(
-                "tp3d.patreon_login",
-                text=_("Patron? Log in to install Premium"),
-                icon="USER",
-            )
+            layout.label(text=_("Already a member? Install Premium:"), icon="USER")
+            addon_preferences.draw_login_buttons(layout)
     layout.operator("tp3d.join_discord", text=_("Join our Discord"), icon="URL")
     version_str = ".".join(str(x) for x in const.ADDON_VERSION)
     if temp.PREMIUMVERSION:
@@ -452,11 +455,11 @@ def _draw_shape_extras(box, props):
         body = box.column(align=True)
         if props.plateMode == "SOLID_PLATE":
             body.prop(props, "plateThickness")
-            body.prop(props, "outerBorderSize")
+            body.prop(props, "plateBorder")
             body.prop(props, "plateBevel")
             body.prop(props, "plateInsertValue")
         elif props.plateMode == "SHELL":
-            body.prop(props, "plateThickness", text=_("Shell Extra Height"))
+            body.prop(props, "shellExtraHeight")
             body.prop(props, "shellWallThickness")
 
     def _draw_text_group(extras, props):
@@ -554,7 +557,7 @@ def _draw_trail_box(layout, props):
     # An IGC trail is always extruded (props.igc_trail_generation).
     height_row.enabled = props.trailStyle == "EXTRUDED" or is_igc_path(props.file_path)
     height_row.prop(props, "trailHeight")
-    _elem_scm = props.elementMode == "SINGLECOLORMODE_REMESH"
+    _elem_scm = own_modes.forces_separate_trail(props)
     scm_row = col.row(align=True)
     scm_row.enabled = not _elem_scm
     scm_row.prop(
@@ -620,8 +623,47 @@ def _draw_element_box(layout, props):
         semSetting = elementSettings.column(align=True)
         semSetting.enabled = _elem_scm
         semSetting.prop(props, "toleranceElements", text=_("Tolerance"))
+        if own_modes.any_single_area(props):
+            box.prop(props, "el_minPartWidth")
+        box.prop(props, "el_minArea")
+        if _elem_scm or props.singleColorMode or own_modes.any_single_extruder(props):
+            box.prop(props, "el_keepEdge")
         if props.elementMode == "MULTI_EXTRUDER":
             box.prop(props, "elementShellThickness")
+        _own_modes_box(box, props)
+
+    # The elements that are on, each with the print mode of all or its own.
+    def _own_modes_box(box, props):
+        sub = box.box()
+        row = sub.row(align=True)
+        row.prop(
+            props,
+            "own_modes_expanded",
+            text="",
+            emboss=False,
+            icon="TRIA_DOWN" if props.own_modes_expanded else "TRIA_RIGHT",
+        )
+        row.label(text=_("Print Mode per Element"))
+        if not props.own_modes_expanded:
+            return
+        col = sub.column(align=True)
+        for element in own_modes.OWN_ELEMENTS:
+            if not own_modes.element_on(props, element.name):
+                continue
+            split = col.split(factor=0.4, align=True)
+            split.label(text=_(own_modes.element_label(props, element)))
+            split.prop(props, element.mode_attr, text="")
+            if element.is_area:
+                _own_fit_row(col, props, element.kinds[0], props, element.gap_attr, element.thickness_attr)
+
+    # The gap or thickness that comes with an own print mode.
+    def _own_fit_row(layout, props, kind, owner, gap_attr, thickness_attr):
+        if not own_modes.has_own_fit(props, kind):
+            return
+        mode = own_modes.element_mode(props, kind)
+        attr = {own_modes.SINGLE: gap_attr, own_modes.MULTI: thickness_attr}.get(mode)
+        if attr:
+            layout.prop(owner, attr)
 
     def _draw_osm_elements(box, props):
         def _draw_water_category(box, props):
@@ -646,9 +688,6 @@ def _draw_element_box(layout, props):
                     if props.col_wBodiesActive
                     else "CHECKBOX_DEHLT",
                 )
-                bodyThresh = col.row(align=True)
-                bodyThresh.enabled = props.col_wBodiesActive
-                bodyThresh.prop(props, "col_wArea", text=_("Area Threshold"))
                 row = col.row(align=True)
                 row.prop(
                     props,
@@ -703,14 +742,13 @@ def _draw_element_box(layout, props):
                     else "CHECKBOX_DEHLT",
                 )
                 flatten_row.prop(props, "col_wInsert")
-                _insert_cap = max(
-                    0.0, props.minThickness - const.WATER_INSERT_MARGIN
-                )
+                _insert_margin = water_insert_margin(props)
+                _insert_cap = max(0.0, props.minThickness - _insert_margin)
                 if props.col_wInsert > _insert_cap:
                     col.label(
                         text=_(
                             "Insert is capped to {:.1f}mm (Extra Map Height - {}mm)"
-                        ).format(_insert_cap, const.WATER_INSERT_MARGIN),
+                        ).format(_insert_cap, _insert_margin),
                         icon="INFO",
                     )
 
@@ -721,7 +759,6 @@ def _draw_element_box(layout, props):
             label,
             icon,
             max_size_const,
-            area_prop=None,
         ):
             is_active = getattr(props, active_prop)
             sub = _create_box_with_header(
@@ -730,8 +767,6 @@ def _draw_element_box(layout, props):
             if not is_active:
                 return sub
             settings = sub.column(align=True)
-            if area_prop:
-                settings.prop(props, area_prop, text=_("Area Threshold"))
             est_km = estimate_map_km(props)
             if est_km is not None and est_km > max_size_const:
                 warning = settings.column(align=True)
@@ -779,11 +814,19 @@ def _draw_element_box(layout, props):
                         )
                 # An Area slot's open ways become lines too, so both use Width.
                 body.prop(slot, "width")
-                if slot.geometry == "AREA":
-                    body.prop(slot, "area")
+                if slot.geometry == "LINE":
+                    body.prop(slot, "height")
+                body.prop(slot, "mode")
+                if slot.geometry != "LINE":
+                    _own_fit_row(body, props, f"CUSTOM{i + 1}", slot, "gap", "thick")
             add = col.row()
             add.enabled = count < 5
             add.operator("tp3d.custom_osm_add", icon="ADD")
+
+        def _ski_option(col, props, attr):
+            row = col.row(align=True)
+            row.separator(factor=2.0)
+            row.prop(props, attr, icon="CHECKBOX_HLT" if getattr(props, attr) else "CHECKBOX_DEHLT")
 
         def _draw_extras_category(box, props):
             # The less-used OSM elements (utils/osm/extras.py), one composite
@@ -814,25 +857,21 @@ def _draw_element_box(layout, props):
                         _osm_extras.DIFFICULTY_FLAG,
                         icon="CHECKBOX_HLT" if props.el_xSkiDifficulty else "CHECKBOX_DEHLT",
                     )
-            row = sub.row(align=True)
-            row.prop(props, "el_xLineWidth")
-            row.prop(props, "el_xLineHeight")
-            row = sub.row(align=True)
-            row.prop(props, "el_xArea")
-            # Like the trail's: separate pieces in any Element Mode; locked
-            # on in Single Extruder Mode, where every element already is one.
-            _elem_scm = props.elementMode == "SINGLECOLORMODE_REMESH"
-            sem_row = sub.row(align=True)
-            sem_row.enabled = not _elem_scm
-            sem_row.prop(
-                props,
-                "el_xSingleExtruder",
-                icon="CHECKBOX_HLT"
-                if props.el_xSingleExtruder or _elem_scm
-                else "CHECKBOX_DEHLT",
-            )
-            if _elem_scm:
-                sem_row.label(text=_("SEM Enabled"), icon="LOCKED")
+                    # Options of its separate pieces.
+                    if own_modes.strip_apart(props, "SKISLOPE"):
+                        if props.el_xSkiActive or props.el_xSkiAreaActive:
+                            _ski_option(col, props, "el_xSkiUnion")
+                        if props.el_xSkiActive and props.el_minPartWidth > 0:
+                            _ski_option(col, props, "el_xSkiGaps")
+            for flag, attrs in (
+                ("el_xSkiActive", ("ownSkiWidth", "ownSkiHeight")),
+                ("el_xRunwayActive", ("ownRunwayWidth", "ownRunwayHeight")),
+                ("el_xCityWallActive", ("el_xWallMultiplier", "ownWallHeight")),
+            ):
+                if getattr(props, flag):
+                    row = sub.row(align=True)
+                    for attr in attrs:
+                        row.prop(props, attr)
             if props.el_xCustomActive:
                 _draw_custom_osm(sub, props)
             if _osm_extras.any_active(props):
@@ -862,11 +901,6 @@ def _draw_element_box(layout, props):
                 const.BUILDINGS_MAXSIZE,
             )
             if props.el_bActive:
-                if props.elementMode == "SINGLECOLORMODE_REMESH":
-                    bsub.label(
-                        text=_("Not compatible with Single Extruder Mode"),
-                        icon="ERROR",
-                    )
                 bsub.prop(props, "el_bHeightMultiplier")
                 bsub.prop(props, "el_bMinPrintMM")
 
@@ -893,49 +927,18 @@ def _draw_element_box(layout, props):
                     rows=5,
                 )
                 # Not a road tier -- built like the line Extras, in its
-                # own color and width (utils/osm/extras.py).
-                rail = col.row(align=True)
-                rail.prop(
+                # own color (utils/osm/extras.py).
+                col.prop(
                     props,
                     "el_sRailwayActive",
                     icon="CHECKBOX_HLT" if props.el_sRailwayActive else "CHECKBOX_DEHLT",
                 )
-                rail_width = rail.row(align=True)
-                rail_width.enabled = props.el_sRailwayActive
-                rail_width.prop(props, "el_sRailwayWidth", text=_("Width"))
-                rail_width.prop(props, "el_sRailwayHeight", text=_("Height"))
-                if (
-                    props.elementMode == "PAINT"
-                    and _any_road
-                    and props.el_sHeight == 0
-                    and props.tex_include_roads == False
-                ):
-                    row = sub.row()
-                    row.alert = True
-                    row.label(
-                        text=_("Road Height must be > 0 in Paint mode"),
-                        icon="ERROR",
-                    )
-                if (
-                    props.elementMode == "MULTI_EXTRUDER"
-                    and _any_road
-                    and props.el_sHeight == 0
-                ):
-                    row = sub.row()
-                    row.alert = True
-                    row.label(
-                        text=_("Road Height must be > 0 in Multi Extruder mode"),
-                        icon="ERROR",
-                    )
                 row = sub.row(align=True)
                 row.prop(props, "el_sMultiplier")
                 row.prop(props, "el_sHeight")
-                # Only Single Extruder roads are cut into the map; Paint and
-                # Multi Extruder roads sit on it. The Extras' Single Extruder
-                # lines are cut in with the same tolerance and depth.
-                if props.elementMode not in ("PAINT", "MULTI_EXTRUDER") or (
-                    props.el_xSingleExtruder and props.show_extras
-                ):
+                sub.prop(props, "el_sFlush")
+                # Only separate roads and lines are cut into the map.
+                if own_modes.any_single_extruder(props):
                     row2 = sub.row(align=True)
                     row2.prop(props, "el_sCutTolerance")
                     row2.prop(props, "el_sCutDepth")
@@ -961,8 +964,8 @@ def _draw_element_box(layout, props):
             _("Forests"),
             "FORCE_WIND",
             const.FOREST_MAXSIZE,
-            area_prop="col_fArea",
         )
+        box.prop(props, "el_tActive")
         # Scree
         _create_element_category(
             box,
@@ -971,7 +974,6 @@ def _draw_element_box(layout, props):
             _("Scree"),
             "RNDCURVE",
             const.SCREE_MAXSIZE,
-            area_prop="col_scrArea",
         )
         # City Boundaries
         _create_element_category(
@@ -981,7 +983,6 @@ def _draw_element_box(layout, props):
             _("City Boundaries"),
             "HOME",
             const.CITY_MAXSIZE,
-            area_prop="col_cArea",
         )
         # Greenspaces
         _create_element_category(
@@ -991,7 +992,6 @@ def _draw_element_box(layout, props):
             _("Greenspaces"),
             "OUTLINER_OB_POINTCLOUD",
             const.GREENSPACE_MAXSIZE,
-            area_prop="col_grArea",
         )
         # Farmland
         _create_element_category(
@@ -1001,7 +1001,6 @@ def _draw_element_box(layout, props):
             _("Farmland"),
             "OUTLINER_OB_SURFACE",
             const.FARMLAND_MAXSIZE,
-            area_prop="col_faArea",
         )
         # Glaciers
         _create_element_category(
@@ -1011,14 +1010,13 @@ def _draw_element_box(layout, props):
             _("Glaciers"),
             "FREEZE",
             const.GLACIER_MAXSIZE,
-            area_prop="col_glArea",
         )
         _draw_extras_category(box, props)
         # Roads and Buildings
         _draw_3d_element_category(box, props)
 
     def _draw_worldcover_elements(box, props):
-        box.prop(props, "el_wcMinFeatureArea")
+        box.prop(props, "el_oMinIslandArea")
         lc_box = box.box()
         for prop_name, mat_name, label in _LANDCOVER_COLOR_ROWS:
             row = lc_box.row(align=True)
@@ -1050,7 +1048,6 @@ def _draw_element_box(layout, props):
 
 
 def _draw_appearance_box(layout, props):
-    _elem_scm = props.elementMode == "SINGLECOLORMODE_REMESH"
     box = _create_box_with_header(
         layout,
         props,
@@ -1081,23 +1078,11 @@ def _draw_appearance_box(layout, props):
             tex_row.prop(props, "tex_use_texture")
         trail_tex_row = box.row()
         trail_tex_row.enabled = (
-            not _elem_scm and not props.singleColorMode and props.tex_use_texture
+            not props.singleColorMode and props.tex_use_texture
         )
         trail_tex_row.prop(
             props,
             "tex_include_trail",
-        )
-        road_tex_row = box.row()
-        # Roads only exist with Map Elements on. Unlike the trail row, a Single
-        # Extruder trail doesn't block this -- painted roads don't touch the cutout.
-        road_tex_row.enabled = (
-            not _elem_scm
-            and props.tex_use_texture
-            and props.elementChoice
-        )
-        road_tex_row.prop(
-            props,
-            "tex_include_roads",
         )
     _draw_color_settings(box, props)
 

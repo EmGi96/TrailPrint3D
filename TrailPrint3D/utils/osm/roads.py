@@ -1,3 +1,5 @@
+import copy
+import math
 import time
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -54,13 +56,6 @@ ALLEY_SERVICE_TYPES: frozenset[str] = frozenset(
 )
 
 
-def roads_cut_into_map(element_mode) -> bool:
-    """Whether roads are built full depth and cut out of the map (Single
-    Extruder: a separate piece seated in a slot). Paint and Multi Extruder
-    roads sit on the terrain instead, with no cutout in the map."""
-    return element_mode not in ("PAINT", "MULTI_EXTRUDER")
-
-
 # ---------------------------------------------------------------------------
 # Config dataclass
 # ---------------------------------------------------------------------------
@@ -97,7 +92,8 @@ class RoadConfig:
             min_lon=tp3d.minLon,
             max_lat=tp3d.maxLat,
             max_lon=tp3d.maxLon,
-            street_width_multiplier=tp3d.el_sMultiplier,
+            # Older .blend files can still hold less than the property's minimum.
+            street_width_multiplier=max(0.2, tp3d.el_sMultiplier),
             enforce_min_width=tp3d.el_sEnforceMinWidth,
             exclude_alleys=True,
             tier_active=tier_active,
@@ -137,6 +133,13 @@ def _compute_half_width(
     if enforce_min and half_width < 0.2:
         return 0.2, True
     return half_width, False
+
+
+def road_half_width(tp3d, scale_hor: float) -> tuple[float, bool]:
+    """_compute_half_width with the scene's road settings (railways too)."""
+    return _compute_half_width(
+        scale_hor, max(0.2, float(tp3d.el_sMultiplier)), bool(tp3d.el_sEnforceMinWidth)
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -417,6 +420,112 @@ def _triangulated_terrain_faces(map_obj: bpy.types.Object) -> list:
     return tris
 
 
+# A strip standing in sunk water reaches this far (mm) into its bed.
+_BRIDGE_EMBED = 0.1
+# Ground less than this (mm) below its old height isn't sunk, only rounding.
+_SUNK_EPS = 0.01
+
+
+class GroundSampler:
+    """Height of a terrain given as triangles (_triangulated_terrain_faces)."""
+
+    def __init__(self, terrain_tris: list):
+        from mathutils.bvhtree import BVHTree
+
+        pts = np.asarray(terrain_tris, dtype=np.float64).reshape(-1, 3)
+        # Relative to one of its points: maps sit hundreds of km out, and
+        # mathutils computes in float32.
+        self._ox, self._oy = float(pts[0, 0]), float(pts[0, 1])
+        self._dz = 0.0
+        self._top = float(pts[:, 2].max()) + 10.0
+        local = pts - (self._ox, self._oy, 0.0)
+        faces = np.arange(len(pts)).reshape(-1, 3)
+        self._bvh = BVHTree.FromPolygons(local.tolist(), faces.tolist())
+
+    def shift(self, dz: float) -> None:
+        self._dz += dz
+
+    def z(self, x: float, y: float) -> float | None:
+        hit = self._bvh.ray_cast(
+            (x - self._ox, y - self._oy, self._top), (0.0, 0.0, -1.0)
+        )[0]
+        return None if hit is None else float(hit.z) + self._dz
+
+
+class BridgedTerrain(list):
+    """Terrain triangles from before Water Insert sank the water, with the
+    terrain after it in *lowered*: strips keep their height over the water
+    and stand in it like a solid bridge."""
+
+    def __init__(self, tris: list, lowered: GroundSampler):
+        super().__init__(tris)
+        self.lowered = lowered
+
+    def shifted(self, dz: float) -> "BridgedTerrain":
+        """This terrain moved up by *dz* (with a sampler of its own)."""
+        lowered = copy.copy(self.lowered)
+        lowered.shift(dz)
+        return BridgedTerrain(
+            [tuple((x, y, z + dz) for x, y, z in tri) for tri in self], lowered
+        )
+
+
+def _ground_down_to_water(ground: list, tris: list, terrain_tris: list):
+    """Where a strip on *ground* (its clipped terrain, *tris* the triangles)
+    stands in sunk water: (ground, bottom Z per vertex, whether each triangle
+    does). The ground is unchanged, except where Flatten Water Surface
+    raised it. A triangle with any sunk water under it reaches down to it
+    with all its corners -- those on the bank then end inside the map --
+    so no gap is left under the strip along the shore."""
+    bottoms = [z for _x, _y, z in ground]
+    lowered = getattr(terrain_tris, "lowered", None)
+    if lowered is None:
+        return ground, bottoms, [False] * len(tris)
+    now = [lowered.z(x, y) for x, y, _z in ground]
+    wet = []
+    for tri in tris:
+        a, b, c = (ground[i] for i in tri)
+        low = None
+        for wa, wb, wc in ((.5, .5, 0.), (0., .5, .5), (.5, 0., .5), (1 / 3, 1 / 3, 1 / 3)):
+            x, y, z = (wa * p + wb * q + wc * r for p, q, r in zip(a, b, c))
+            under = lowered.z(x, y)
+            if under is not None and z - under > _SUNK_EPS:
+                low = under if low is None else min(low, under)
+        for i in tri:
+            if now[i] is not None and ground[i][2] - now[i] > _SUNK_EPS:
+                low = now[i] if low is None else min(low, now[i])
+        wet.append(low is not None)
+        if low is not None:
+            for i in tri:
+                bottoms[i] = min(bottoms[i], low - _BRIDGE_EMBED)
+    out = [
+        (x, y, max(z, under) if under is not None else z)
+        for (x, y, z), under in zip(ground, now)
+    ]
+    return out, bottoms, wet
+
+
+def bridge_geometry(terrain_tris: list, polygon):
+    """(verts, faces) of the solid between the sunk water within *polygon*
+    and the terrain's old height there, or (None, None) without any."""
+    if getattr(terrain_tris, "lowered", None) is None:
+        return None, None
+    ground, tris = g2d.clip_triangles_to_polygon(terrain_tris, polygon, 0.0)
+    if not tris:
+        return None, None
+    ground, bottoms, wet = _ground_down_to_water(ground, tris, terrain_tris)
+    tris = [t for t, w in zip(tris, wet) if w]
+    if not tris:
+        return None, None
+    used = sorted({i for t in tris for i in t})
+    index = {v: i for i, v in enumerate(used)}
+    return _build_variable_extruded_mesh(
+        [ground[v] for v in used],
+        [tuple(index[i] for i in t) for t in tris],
+        [bottoms[v] for v in used],
+    )
+
+
 def terrain_surface_min_z(terrain_tris: list) -> float:
     """Lowest Z among a terrain's upward-facing surface triangles (see
     ``_triangulated_terrain_faces``) -- the actual relief's lowest point,
@@ -574,9 +683,10 @@ def _build_variable_extruded_mesh(
 
 
 _LEVEL_TERRAIN_CACHE: dict = {}
-# level_road_tops: how fast (mm per mm) ground past one road width stops
-# counting.
-_LEVEL_FALLOFF = 1.0
+# _smooth_ground: grid cells per side at most, and how often it averages
+# (three box averages come close to a round, soft one).
+_LEVEL_MAX_CELLS = 2048
+_LEVEL_PASSES = 3
 # On the roads object (create_roads): the road width level_road_tops uses.
 _LEVEL_RADIUS_PROP = "tp3d_road_level_radius"
 
@@ -590,15 +700,12 @@ def road_level_radius(roads) -> float:
         return 0.0
 
 
-def _road_ground(terrain_tris: list, road_polygon, known=None):
-    """The ground of the whole road: (KDTree of its points in XY, relative
-    to (ox, oy) -- maps sit hundreds of km out and the KDTree is float32 --
-    their Z, ox, oy). The terrain clipped to the road: every terrain vertex
-    inside it plus where the terrain's edges cross the road's edge. Cached
-    for the last (terrain, road): a puzzle levels every piece against it."""
-    from mathutils.kdtree import KDTree
-
-    key = (id(terrain_tris), len(terrain_tris), id(road_polygon))
+def _road_ground(terrain_tris: list, road_polygon, width: float, known=None):
+    """_smooth_ground of the whole road, or None. The terrain clipped to the
+    road: every terrain vertex inside it plus where the terrain's edges cross
+    the road's edge. Cached for the last (terrain, road): a puzzle levels
+    every piece against it."""
+    key = (id(terrain_tris), len(terrain_tris), id(road_polygon), width)
     if _LEVEL_TERRAIN_CACHE.get("key") == key:
         return _LEVEL_TERRAIN_CACHE["ground"]
     if known is not None:
@@ -607,62 +714,199 @@ def _road_ground(terrain_tris: list, road_polygon, known=None):
         verts, _tris = g2d.clip_triangles_to_polygon(terrain_tris, road_polygon, 0.0)
     ground = None
     if verts:
-        pts = np.asarray(verts, dtype=np.float64)
-        ox, oy = float(pts[0, 0]), float(pts[0, 1])
-        kd = KDTree(len(pts))
-        for i, (x, y, _z) in enumerate(pts):
-            kd.insert((x - ox, y - oy, 0.0), i)
-        kd.balance()
-        ground = (kd, pts[:, 2].copy(), ox, oy)
+        ground = _smooth_ground(
+            np.asarray(verts, dtype=np.float64), road_polygon, width, _terrain_spacing(terrain_tris)
+        )
     _LEVEL_TERRAIN_CACHE.clear()
     # The key's objects are held too, so their ids can't be reused.
     _LEVEL_TERRAIN_CACHE.update(key=key, ground=ground, refs=(terrain_tris, road_polygon))
     return ground
 
 
+def _terrain_spacing(terrain_tris: list) -> float:
+    """The terrain grid's spacing (mm), from a sample of its triangles."""
+    sample = np.asarray(terrain_tris[:: max(1, len(terrain_tris) // 2000)], dtype=np.float64)
+    e1, e2 = sample[:, 1, :2] - sample[:, 0, :2], sample[:, 2, :2] - sample[:, 0, :2]
+    return math.sqrt(float(np.median(np.abs(e1[:, 0] * e2[:, 1] - e1[:, 1] * e2[:, 0]))))
+
+
+def _box_average(a, r):
+    """Mean over 2 r + 1 cells in both directions, zeros outside."""
+    for axis in (0, 1):
+        pad = [(0, 0), (0, 0)]
+        pad[axis] = (r + 1, r)
+        total = np.cumsum(np.pad(a, pad), axis=axis)
+        n = a.shape[axis]
+        a = (np.take(total, np.arange(2 * r + 1, 2 * r + 1 + n), axis=axis)
+             - np.take(total, np.arange(n), axis=axis)) / (2 * r + 1)
+    return a
+
+
+def _box_max(a, r):
+    """Largest value within *r* cells in both directions (values >= 0)."""
+    for axis in (0, 1):
+        pad = [(0, 0), (0, 0)]
+        pad[axis] = (r, r)
+        a = np.pad(a, pad)
+        size = 1
+        while size < 2 * r + 1:  # a window of *size* cells, doubled until it's full
+            step = min(size, 2 * r + 1 - size)
+            n = a.shape[axis]
+            a = np.maximum(np.take(a, np.arange(n - step), axis=axis),
+                           np.take(a, np.arange(step, n), axis=axis))
+            size += step
+    return a
+
+
+def _smooth_ground(points, road_polygon, width: float, spacing: float):
+    """Function (N x 2 points) -> the ground heights a road's top is built
+    on: *points* (the ground under the road, never the hillside beside it)
+    averaged over about one road width, so close to level across the road,
+    then raised smoothly where the terrain sticks out above that. nan where
+    the road isn't."""
+    import shapely
+
+    min_x, min_y, max_x, max_y = road_polygon.bounds
+    reach = max(width, 2.0 * spacing)
+    cell = max(width / 6.0, spacing / 2.0, max(max_x - min_x, max_y - min_y) / _LEVEL_MAX_CELLS)
+    x0, y0 = min_x - cell, min_y - cell
+    w, h = math.ceil((max_x - x0) / cell) + 2, math.ceil((max_y - y0) / cell) + 2
+
+    # The cells on the road: its inside, plus the four around every bit of
+    # outline (so a thin road can't fall between them).
+    shapely.prepare(road_polygon)
+    gx, gy = np.meshgrid(x0 + np.arange(w) * cell, y0 + np.arange(h) * cell)
+    mask = shapely.contains_xy(road_polygon, gx, gy)
+    rim = shapely.get_coordinates(shapely.segmentize(road_polygon.boundary, cell))
+    i, j = ((rim[:, 0] - x0) / cell).astype(int), ((rim[:, 1] - y0) / cell).astype(int)
+    for di, dj in ((0, 0), (1, 0), (0, 1), (1, 1)):
+        mask[j + dj, i + di] = True
+
+    # Each cell's own height: the ground points within 1.5 cells, nearer ones
+    # counting more. They lie at most two cells apart.
+    base = float(points[:, 2].min())
+    px, py = (points[:, 0] - x0) / cell, (points[:, 1] - y0) / cell
+    total, weights = np.zeros(h * w), np.zeros(h * w)
+    for di in range(-1, 3):
+        for dj in range(-1, 3):
+            i, j = np.floor(px).astype(int) + di, np.floor(py).astype(int) + dj
+            part = np.clip(1.5 - np.abs(px - i), 0.0, None) * np.clip(1.5 - np.abs(py - j), 0.0, None)
+            part[(i < 0) | (j < 0) | (i >= w) | (j >= h)] = 0.0
+            at_cell = np.clip(j, 0, h - 1) * w + np.clip(i, 0, w - 1)
+            total += np.bincount(at_cell, part * (points[:, 2] - base), h * w)
+            weights += np.bincount(at_cell, part, h * w)
+    mask &= weights.reshape(h, w) > 1e-9
+    ground = np.where(mask, (total / np.maximum(weights, 1e-9)).reshape(h, w), 0.0)
+
+    radius = max(1, round(reach * 0.6 / cell))
+    on_road = np.zeros((h, w))
+    on_road[mask] = 1.0
+
+    def soft(a):
+        for _pass in range(_LEVEL_PASSES):
+            a = _box_average(a, radius)
+        return a
+
+    share = np.where(mask, soft(on_road), 1.0)
+
+    def average(a):
+        return np.where(mask, soft(a) / share, 0.0)
+
+    even = average(ground)
+    # Where the terrain is higher than the average: lifted by the largest
+    # shortfall within the average's reach, itself averaged. Every value in
+    # that average is at least the cell's own shortfall, so it's covered.
+    lift = np.where(mask, np.maximum(0.0, ground - even), 0.0)
+    even += average(np.where(mask, _box_max(lift, radius * _LEVEL_PASSES), 0.0))
+
+    def at(xy):
+        fx, fy = (xy[:, 0] - x0) / cell, (xy[:, 1] - y0) / cell
+        i = np.clip(np.floor(fx).astype(int), 0, w - 2)
+        j = np.clip(np.floor(fy).astype(int), 0, h - 2)
+        u, v = np.clip(fx - i, 0.0, 1.0), np.clip(fy - j, 0.0, 1.0)
+        total, weights = np.zeros(len(xy)), np.zeros(len(xy))
+        for di, dj, part in (
+            (0, 0, (1 - u) * (1 - v)), (1, 0, u * (1 - v)), (0, 1, (1 - u) * v), (1, 1, u * v)
+        ):
+            part = part * on_road[j + dj, i + di]
+            total += part * even[j + dj, i + di]
+            weights += part
+        return np.where(weights > 1e-6, base + total / np.maximum(weights, 1e-6), np.nan)
+
+    return at
+
+
 def level_road_tops(
     top_verts: list, terrain_tris: list, height: float, radius: float, road_polygon=None,
     whole=False,
 ) -> list:
-    """A road top that's level across the road, like the extruded trail's
-    (mesh_ops.extruded_trail_strip). *top_verts* are terrain Z + *height*;
-    each is raised to the highest ground of the whole road (*road_polygon*)
-    within *radius* -- the road's width -- of it, plus *height*. A point on
-    one edge then reaches over to the other edge, so both edges of a
-    cross-section get the same top, and the road is never thinner than
-    *height*. Ground beside the road (the hillside) doesn't count. Depends
-    only on the point and the whole road, so neighbouring puzzle pieces'
-    roads meet. *whole*: *top_verts* already are the whole road
-    (finalize_roads), so its ground needn't be clipped again."""
+    """A smooth road top, close to level across the road. *top_verts* are
+    terrain Z + *height*; each is raised to the even ground of the whole road
+    (*road_polygon*, *radius* mm wide; _smooth_ground), plus *height*, so the
+    road is never thinner than *height*. Ground beside the road (the
+    hillside) doesn't count. Depends only on the point and the whole road, so
+    neighbouring puzzle pieces' roads meet. *whole*: *top_verts* already are
+    the whole road (finalize_roads), so its ground needn't be clipped again."""
     if not top_verts or radius <= 0 or road_polygon is None or road_polygon.is_empty:
         return top_verts
     known = [(x, y, z - height) for x, y, z in top_verts] if whole else None
-    ground = _road_ground(terrain_tris, road_polygon, known)
+    ground = _road_ground(terrain_tris, road_polygon, radius, known)
     if ground is None:
         return top_verts
-    kd, zs, ox, oy = ground
-    # Ground up to one width away counts in full; past it, less by
-    # _LEVEL_FALLOFF mm per mm, gone at two widths. No hard cut-off: the top
-    # then changes smoothly from point to point (a ground point flipping in
-    # or out at exactly one width would step it -- and two puzzle pieces'
-    # seam vertices, 1 um apart, could disagree).
-    reach = 2.0 * radius
-    out = []
-    for x, y, z in top_verts:
-        best = None
-        for _co, idx, d in kd.find_range((x - ox, y - oy, 0.0), reach):
-            g = float(zs[idx]) - _LEVEL_FALLOFF * max(0.0, d - radius)
-            if best is None or g > best:
-                best = g
-        if best is not None:
-            z = max(z, best + height)
-        out.append((x, y, z))
-    return out
+    even = ground(np.asarray(top_verts, dtype=np.float64)[:, :2]) + height
+    return [(x, y, max(z, e) if e == e else z)
+            for (x, y, z), e in zip(top_verts, even.tolist())]
 
 
 # ---------------------------------------------------------------------------
 # Public entry points
 # ---------------------------------------------------------------------------
+
+
+# Parts of a separate strip cut at the buildings that are too small (mm^2) or
+# too thin (mm; or this share of the strip's width) to print are left out.
+_LOOSE_BIT = 2.0
+_THIN_BIT = 0.4
+_THIN_BIT_SHARE = 0.75
+# A hair more than the tolerance, so the slot's side never lies in a wall.
+_BUILDING_CLEARANCE = 0.02
+
+
+def building_keepout(footprints: list, tolerance: float):
+    """What a separate strip's footprint must stay out of so that no building
+    stands over its slot (the strip grown by *tolerance*), or None."""
+    gap = max(0.025, float(tolerance)) + _BUILDING_CLEARANCE
+    return g2d.union([p.buffer(gap, join_style="mitre") for p in footprints])
+
+
+def strip_beside_buildings(strip, keepout, width: float):
+    """*strip* (a separate road or line, *width* mm wide) without what lies
+    in *keepout*, and without the bits too thin or small to print the cut
+    leaves. Returns (polygon or None, whether it lost over a quarter)."""
+    if strip is None or strip.is_empty or keepout is None or keepout.is_empty:
+        return strip, False
+    cut = strip.difference(keepout)
+    if strip.area - cut.area < 1e-6:
+        return strip, False
+    thin = min(_THIN_BIT, _THIN_BIT_SHARE * width) / 2.0
+    wide = (
+        cut.buffer(-thin, join_style="mitre").buffer(thin, join_style="mitre")
+        .intersection(cut)
+        # No hairlines along shared edges.
+        .buffer(-0.004, join_style="mitre").buffer(0.004, join_style="mitre")
+    )
+    # A bit that was small from the start and lost nothing stays.
+    small = [p for p in g2d.iter_polygons(strip) if p.area < _LOOSE_BIT]
+    kept = [
+        p
+        for p in g2d.iter_polygons(wide)
+        if p.area >= _LOOSE_BIT
+        or any(p.area > 0.95 * s.area and s.buffer(0.01).contains(p) for s in small)
+    ]
+    result = g2d.validate(g2d.union(kept)) if kept else None
+    if result is not None and result.is_empty:
+        result = None
+    return result, (result.area if result is not None else 0.0) < 0.75 * strip.area
 
 
 def compute_full_depth_bottom_z(
@@ -684,12 +928,59 @@ def compute_full_depth_bottom_z(
     Returns None if the polygon/tris yield no geometry under the footprint
     (caller should treat this the same as "no road here").
     """
+    # A negative height is a depth below the ground (flush_road_height).
     top_verts, _top_tris = g2d.clip_triangles_to_polygon(
-        terrain_tris, road_polygon, el_sHeight
+        terrain_tris, road_polygon, 0.0
     )
     if not top_verts:
         return None
-    return min(z for _x, _y, z in top_verts) - el_sHeight
+    return min(z for _x, _y, z in top_verts) + min(0.0, el_sHeight)
+
+
+# mm of map that always stay under a road level with the ground.
+_FLUSH_FLOOR = 0.2
+
+
+def flush_road_height(terrain_tris, road_polygon, el_sHeight, map_bottom, cut_depth=0.0):
+    """The height of roads that are level with the ground (Flush with
+    Terrain): minus their depth, as deep as they would be high. None where the
+    map is too thin for 0.2 mm of road."""
+    ground, tris = g2d.clip_triangles_to_polygon(terrain_tris, road_polygon, 0.0)
+    if not tris:
+        return None
+    _ground, bottoms, _wet = _ground_down_to_water(ground, tris, terrain_tris)
+    depth = min(max(0.2, el_sHeight), min(bottoms) - map_bottom - _FLUSH_FLOOR - cut_depth)
+    return -depth if depth >= 0.2 - 1e-6 else None
+
+
+def _flush_slab(terrain_tris, road_polygon, depth):
+    """(top vertices, triangles, bottom Z per vertex) of a road level with
+    the ground: the terrain itself, *depth* thick."""
+    ground, tris = g2d.clip_triangles_to_polygon(terrain_tris, road_polygon, 0.0)
+    if not tris:
+        return [], [], []
+    ground, bottoms, _wet = _ground_down_to_water(ground, tris, terrain_tris)
+    return ground, tris, [z - depth for z in bottoms]
+
+
+def flush_road_cutter(terrain_tris, road_polygon, depth, outline, top_z):
+    """(verts, faces) of what is cut out of the map for such a road: its slab
+    up to *top_z*, a hair past the map's *outline* where the road runs off it."""
+    from shapely.geometry import Point
+
+    ground, tris, bottoms = _flush_slab(terrain_tris, road_polygon, depth)
+    if not tris:
+        return None, None
+    top = [(x, y, top_z) for x, y, _z in ground]
+    if outline is not None and not outline.is_empty:
+        edge = outline.boundary
+        beyond = outline.buffer(0.02, join_style="mitre").boundary
+        for i, (x, y, z) in enumerate(top):
+            point = Point(x, y)
+            if edge.distance(point) < 2e-3:
+                out = beyond.interpolate(beyond.project(point))
+                top[i] = (out.x, out.y, z)
+    return _build_variable_extruded_mesh(top, tris, bottoms)
 
 
 def finalize_roads(
@@ -701,6 +992,8 @@ def finalize_roads(
     map_polygon=None,
     cut_depth: float = 0.05,
     level_radius: float = 0.0,
+    under_trail=None,
+    bottom_z=None,
 ) -> None:
     """Rebuild the road mesh's top surface from the terrain's own triangulated
     grid, clipped to the road footprint, so it shares the exact same
@@ -724,8 +1017,17 @@ def finalize_roads(
     full_depth=False (PAINT, MULTI_EXTRUDER): the bottom cap is the terrain
     surface and the top sits el_sHeight above it -- level across the road
     when *level_radius* (the road's width, road_level_radius) is given, see
-    level_road_tops.
+    level_road_tops. Over sunk water (BridgedTerrain) it stands in the water.
+    *under_trail*: the part of the road left out of *road_polygon* because a
+    trail lies on the map there: over sunk water it is filled up to the
+    ground's old height, so the trail has something to lie on.
+    *bottom_z*: the flat bottom of a full-depth strip that shares one with
+    others.
+    A negative *el_sHeight* (flush_road_height): the top is the ground itself,
+    and the road goes that deep into it.
     """
+    depth = max(0.0, -el_sHeight)
+    el_sHeight = max(0.0, el_sHeight)
     _t0 = 0
     _t1 = 0
     _t2 = 0
@@ -757,11 +1059,17 @@ def finalize_roads(
         return
 
     if full_depth:
-        bottom_z = min(z for _x, _y, z in top_verts) - el_sHeight - cut_depth
+        if bottom_z is None:
+            bottom_z = min(z for _x, _y, z in top_verts) - el_sHeight - depth - cut_depth
         bottom_zs = [bottom_z] * len(top_verts)
+    elif depth:
+        top_verts, top_tris, bottom_zs = _flush_slab(terrain_tris, road_polygon, depth)
     else:
         # top = terrain_z + el_sHeight; bottom = terrain_z (slab sits on surface, not inside it)
-        bottom_zs = [z - el_sHeight for _x, _y, z in top_verts]
+        ground, bottom_zs, _wet = _ground_down_to_water(
+            [(x, y, z - el_sHeight) for x, y, z in top_verts], top_tris, terrain_tris
+        )
+        top_verts = [(x, y, z + el_sHeight) for x, y, z in ground]
         # Level across the road (level_road_tops); the bottom stays on
         # the terrain.
         top_verts = level_road_tops(
@@ -771,6 +1079,14 @@ def finalize_roads(
     if dbg:
         _t1 = time.time()
     all_verts, faces = _build_variable_extruded_mesh(top_verts, top_tris, bottom_zs)
+    if under_trail is not None and not under_trail.is_empty and not full_depth:
+        if map_polygon is not None and not map_polygon.is_empty:
+            under_trail = under_trail.intersection(map_polygon)
+        verts, more = bridge_geometry(terrain_tris, under_trail)
+        if verts:
+            base = len(all_verts)
+            all_verts = list(all_verts) + verts
+            faces = list(faces) + [tuple(i + base for i in f) for f in more]
 
     if dbg:
         _t2 = time.time()
@@ -855,62 +1171,43 @@ def roads_geometry_for_polygon(
     road_polygon = _separate_pinched_parts(road_polygon)
     if road_polygon is None or road_polygon.is_empty:
         return None, None
+    if el_sHeight < 0:  # level with the ground, see flush_road_height
+        top_verts, top_tris, bottom_zs = _flush_slab(terrain_tris, road_polygon, -el_sHeight)
+        if not top_tris:
+            return None, None
+        return _build_variable_extruded_mesh(top_verts, top_tris, bottom_zs)
     top_verts, top_tris = g2d.clip_triangles_to_polygon(
         terrain_tris, road_polygon, el_sHeight
     )
     if not top_verts or not top_tris:
         return None, None
-    bottom_zs = [z - el_sHeight for _x, _y, z in top_verts]
+    ground, bottom_zs, _wet = _ground_down_to_water(
+        [(x, y, z - el_sHeight) for x, y, z in top_verts], top_tris, terrain_tris
+    )
+    top_verts = [(x, y, z + el_sHeight) for x, y, z in ground]
     top_verts = level_road_tops(top_verts, terrain_tris, el_sHeight, level_radius, whole_road)
     all_verts, faces = _build_variable_extruded_mesh(top_verts, top_tris, bottom_zs)
     return all_verts, faces
 
 
-def create_roads(
-    gen: GenerationContext, default_height=10.0, scaleHor=1.0, terrain_tris=None,
-    prefetched_tiles=None,
-):
-    """
-    Generate road geometry from OSM polylines and return the final mesh plus the road union polygon.
+@dataclass
+class RoadFootprint:
+    """All roads of a map seen from above."""
 
-    Args:
-        gen: Generation context (must contain mapObject, tile bounds, etc.)
-        default_height: Fallback height for extrusion if terrain data is missing.
-        scaleHor: Horizontal scaling factor.
-        terrain_tris: Optional pre-triangulated terrain surface (see
-            ``_triangulated_terrain_faces``), used to set the cutter's bottom Z exactly at
-            the terrain surface's lowest point instead of the model's own bounding box.
+    verts: list  # 2D points and triangles
+    tris: list
+    polygon: object
+    half_width: float
+    widened: bool  # some were too thin
 
-    Returns:
-        tuple: (roads_mesh_object, road_union_polygon) on success, or None
-        when no road lies inside the map footprint.
 
-    Raises:
-        GenerationError: On any critical failure (missing data, fetch error, mesh creation failure).
-    """
-    import time
-
-    from mathutils import Vector
-
+def road_footprint(gen: GenerationContext, scaleHor=1.0, prefetched_tiles=None):
+    """The roads' RoadFootprint, clipped to the map. Raises GenerationError."""
     from ... import progress as _progress
     from ..geometry2d import debug_dump_polylines, map_footprint_polygon
     from .fetch_solo import fetch_tier_polylines
 
-    # --- Input validation ------------------------------------------------
-    if gen is None:
-        raise GenerationError(_rpt("Generation context is None."))
-    if gen.runtime.mapObject is None:
-        raise GenerationError(_rpt("No map object assigned; cannot create roads."))
-    # Check that tile bounds are present and reasonable
-    required_bounds = ["tbMinLat", "tbMinLon", "tbMaxLat", "tbMaxLon"]
-    for attr in required_bounds:
-        if not hasattr(gen.runtime, attr) or getattr(gen.runtime, attr) is None:
-            raise GenerationError(_rpt("Missing tile bound: '{attr}'").format(attr=attr))
-
-    _t_setup = time.time()
     _ov = _progress.ProgressOverlay.get()
-    if _ov.active:
-        _ov.set_fetch_progress("roads", 0.0)
 
     # --- Configuration ---------------------------------------------------
     try:
@@ -965,6 +1262,74 @@ def create_roads(
         scaleHor, config.street_width_multiplier, config.enforce_min_width
     )
 
+    # --- Clip to map footprint -------------------------------------------
+    try:
+        map_fp = map_footprint_polygon(gen.runtime.mapObject)
+        if map_fp is None or map_fp.is_empty:
+            raise GenerationError(_rpt("Failed to obtain valid map footprint polygon."))
+    except Exception as e:
+        raise GenerationError(_rpt("Map footprint computation failed: {error}").format(error=e))
+
+    # --- Buffer tiers into polygons --------------------------------------
+    try:
+        verts_2d, tris, road_union = _buffer_tiers_to_polygons(
+            tier_polylines, half_width, map_fp
+        )
+    except Exception as e:
+        raise GenerationError(_rpt("Failed to buffer road polylines into polygons: {error}").format(error=e))
+
+    return RoadFootprint(verts_2d, tris, road_union, half_width, width_was_adjusted)
+
+
+def create_roads(
+    gen: GenerationContext, default_height=10.0, scaleHor=1.0, terrain_tris=None,
+    prefetched_tiles=None, footprint=None,
+):
+    """
+    Generate road geometry from OSM polylines and return the final mesh plus the road union polygon.
+
+    Args:
+        gen: Generation context (must contain mapObject, tile bounds, etc.)
+        default_height: Fallback height for extrusion if terrain data is missing.
+        scaleHor: Horizontal scaling factor.
+        terrain_tris: Optional pre-triangulated terrain surface (see
+            ``_triangulated_terrain_faces``), used to set the cutter's bottom Z exactly at
+            the terrain surface's lowest point instead of the model's own bounding box.
+        footprint: What road_footprint() returned, if it was needed before.
+
+    Returns:
+        tuple: (roads_mesh_object, road_union_polygon) on success, or None
+        when no road lies inside the map footprint.
+
+    Raises:
+        GenerationError: On any critical failure (missing data, fetch error, mesh creation failure).
+    """
+    import time
+
+    from mathutils import Vector
+
+    from ... import progress as _progress
+
+    # --- Input validation ------------------------------------------------
+    if gen is None:
+        raise GenerationError(_rpt("Generation context is None."))
+    if gen.runtime.mapObject is None:
+        raise GenerationError(_rpt("No map object assigned; cannot create roads."))
+    # Check that tile bounds are present and reasonable
+    required_bounds = ["tbMinLat", "tbMinLon", "tbMaxLat", "tbMaxLon"]
+    for attr in required_bounds:
+        if not hasattr(gen.runtime, attr) or getattr(gen.runtime, attr) is None:
+            raise GenerationError(_rpt("Missing tile bound: '{attr}'").format(attr=attr))
+
+    _t_setup = time.time()
+    _ov = _progress.ProgressOverlay.get()
+    if _ov.active:
+        _ov.set_fetch_progress("roads", 0.0)
+
+    if footprint is None:
+        footprint = road_footprint(gen, scaleHor, prefetched_tiles)
+    verts_2d, tris, road_union = footprint.verts, footprint.tris, footprint.polygon
+
     # --- Z bounds from terrain --------------------------------------------
     # A full_depth cutter only needs to reach exactly as deep as the road
     # piece it will later stand in for (see finalize_roads, which sits
@@ -983,22 +1348,6 @@ def create_roads(
         print(_("Warning: Could not compute bounding box Z, using fallback: {error}").format(error=e))
         bottom_z = -10.0
         top_z = default_height
-
-    # --- Clip to map footprint -------------------------------------------
-    try:
-        map_fp = map_footprint_polygon(gen.runtime.mapObject)
-        if map_fp is None or map_fp.is_empty:
-            raise GenerationError(_rpt("Failed to obtain valid map footprint polygon."))
-    except Exception as e:
-        raise GenerationError(_rpt("Map footprint computation failed: {error}").format(error=e))
-
-    # --- Buffer tiers into polygons --------------------------------------
-    try:
-        verts_2d, tris, road_union = _buffer_tiers_to_polygons(
-            tier_polylines, half_width, map_fp
-        )
-    except Exception as e:
-        raise GenerationError(_rpt("Failed to buffer road polylines into polygons: {error}").format(error=e))
 
     if not verts_2d or not tris:
         # No road inside the map footprint (e.g. a remote area) -- not an
@@ -1062,7 +1411,7 @@ def create_roads(
     if _ov.active:
         _ov.set_fetch_progress("roads", 1.0)
 
-    if width_was_adjusted:
+    if footprint.widened:
         _progress.WarningsOverlay.add_warning(
             _rpt("Some roads were too thin and made thicker"), "warn"
         )
@@ -1072,7 +1421,7 @@ def create_roads(
         f"{time.time() - _t_setup:.1f}s total"
     )
     # The road's width: how far level_road_tops reaches across it.
-    roads[_LEVEL_RADIUS_PROP] = 2.0 * half_width
+    roads[_LEVEL_RADIUS_PROP] = 2.0 * footprint.half_width
     gen.runtime.roadObj = roads
     gen.runtime.roadUnion = road_union
     return roads, road_union

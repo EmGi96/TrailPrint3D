@@ -141,6 +141,20 @@ async function tp3dRunBrowserChecks() {
             key(document.querySelector('#historyPanel'), 'Escape');
         }
     }
+    // Multi Tile: every map button stays in both of its modes (Draw / Extend).
+    var modeButtons = Array.from(document.querySelectorAll('.mode-choice'));
+    for (var modeButton of modeButtons) {
+        modeButton.click();
+        await tick();
+        ['#panBtn', '#drawBtn', '.draw-mode-btn[data-mode=corner]', '.draw-mode-btn[data-mode=center]', '#deleteBtn', '#coordSearchToggle'].forEach(function(selector) {
+            check(modeButton.textContent + ' mode shows ' + selector, document.querySelector(selector).getClientRects().length > 0);
+        });
+    }
+    if (modeButtons.length) {
+        document.querySelector('#drawBtn').click();
+        check('Draw area leaves Extend mode', document.querySelector('#modeDrawBtn').classList.contains('active'));
+        disarmDraw();
+    }
     var deleteBtn = document.querySelector('#deleteBtn');
     if (deleteBtn && typeof drawPrefetchResult === 'function') {
         drawPrefetchResult({

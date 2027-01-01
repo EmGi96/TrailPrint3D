@@ -81,6 +81,15 @@ def projection_origin(scene=None) -> tuple[float, float]:
         return 0.0, 0.0
 
 
+def projection_origin_lon(scene=None):
+    """The longitude the scene's maps are centred on, None if the scene has
+    no projection origin (see above)."""
+    scene = scene if scene is not None else bpy.context.scene
+    if scene.get(PROJECTION_ORIGIN_PROP) is None:
+        return None
+    return math.degrees(projection_origin(scene)[0] / const.R)
+
+
 def _scene_has_generated_objects(scene) -> bool:
     return any("Object type" in obj or "objType" in obj for obj in scene.objects)
 
@@ -102,6 +111,53 @@ def ensure_projection_origin(south, west, north, east, scene=None) -> bool:
     x2, y2 = mercator_km(north, east)
     scene[PROJECTION_ORIGIN_PROP] = ((x1 + x2) / 2, (y1 + y2) / 2)
     return True
+
+
+def near_lon(lon, centre):
+    """*lon* moved by whole turns to within 180 degrees of *centre*."""
+    if abs(lon - centre) <= 180.0 + 1e-9:
+        return lon
+    return lon + 360.0 * round((centre - lon) / 360.0)
+
+
+def unbroken_lon_cut(lons):
+    """Where to cut the longitudes of a trail that lies on both sides of the
+    180 degree meridian: every one below the cut belongs 360 degrees further
+    east. None if they are fine as they are (or go all around the world).
+
+    Mirrored by tp3dUnbrokenLonCut in assets/picker_ui.js. Longitudes past 180
+    are fine downstream, see io_geojson._unwrap_antimeridian."""
+    lons = sorted(lons)
+    if not lons or lons[-1] - lons[0] <= 180.0:
+        return None
+    gap, cut = max((b - a, b) for a, b in zip(lons, lons[1:]))
+    return cut if gap >= 160.0 else None
+
+
+def unbroken_segments(segments):
+    """Trail *segments* (lists of (lat, lon, ...) tuples) in one piece across
+    the 180 degree meridian instead of around the whole world."""
+    cut = unbroken_lon_cut([p[1] for seg in segments for p in seg])
+    if cut is None:
+        return segments
+    return [
+        [(p[0], p[1] + 360.0, *p[2:]) if p[1] < cut else p for p in seg]
+        for seg in segments
+    ]
+
+
+def segments_near_lon(segments, centre):
+    """unbroken_segments(), moved as a whole to the turn of the world the map
+    around longitude *centre* is on."""
+    segments = unbroken_segments(segments)
+    lons = [p[1] for seg in segments for p in seg]
+    if not lons:
+        return segments
+    middle = (min(lons) + max(lons)) / 2.0
+    turn = near_lon(middle, centre) - middle
+    if not turn:
+        return segments
+    return [[(p[0], p[1] + turn, *p[2:]) for p in seg] for seg in segments]
 
 
 def mercator_km(lat, lon) -> tuple[float, float]:

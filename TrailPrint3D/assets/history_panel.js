@@ -283,6 +283,29 @@ function tp3dApplyHistorySettings(entry) {
         });
     }
 
+    // Settings younger than the entry: the way maps were made without them.
+    // Once the values above are in, so nothing sent later undoes them.
+    function sendLater(key, value) {
+        return fetch('http://127.0.0.1:' + PORT + '/update_advanced_setting', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ key: key, value: value })
+        }).catch(function() {});
+    }
+    function sendMissing() {
+        var saved = entry.advancedSettings;
+        if (!saved) return Promise.resolve();
+        var chain = 'elMinArea' in saved
+            ? sendLater('elMinAreaOwn', !!saved.elMinAreaOwn)
+            : sendLater('_oldAreas', true);
+        ['elKeepEdge', 'elSFlush'].forEach(function(key) {
+            if (!(key in saved)) chain = chain.then(function() { return sendLater(key, false); });
+        });
+        if (!('elMinPartWidth' in saved)) chain = chain.then(function() { return sendLater('elMinPartWidth', 0); });
+        // From before elements had their own print mode: Blender works them out from the old settings.
+        if (!('ownRoadsMode' in saved)) chain = chain.then(function() { return sendLater('_oldPrintModes', true); });
+        return chain;
+    }
+
     function resync() {
         return fetch('http://127.0.0.1:' + PORT + '/get_source_state', { cache: 'no-store' })
             .then(function(r) { return r.json(); })
@@ -310,6 +333,7 @@ function tp3dApplyHistorySettings(entry) {
     }
 
     Promise.all(puts)
+        .then(sendMissing)
         .then(function() { return new Promise(function(resolve) { setTimeout(resolve, 700); }); })
         .then(resync)
         .then(function(s) {
@@ -666,6 +690,12 @@ function tp3dApplyHistorySettings(entry) {
         .then(function(r) { return r.json(); })
         .then(function(entry) { if (entry && entry.id) tp3dApplyHistorySettings(entry); })
         .catch(function() {});
+
+    // A page state from an opened map file can bring a GeoJSON boundary or an
+    // SVG shape along, which the page's own state never keeps (map_file.js).
+    if (typeof TP3D_IS_MAP_GENERATOR !== 'undefined' && typeof tp3dApplyStateSnapshot === 'function') {
+        tp3dApplyStateSnapshot = window.tp3dWithMapFileShape(tp3dApplyStateSnapshot);
+    }
 
     // Never blocks the actual Send-to-Blender request chained after it (see
     // each page's onclick) -- resolves to null on any failure instead of

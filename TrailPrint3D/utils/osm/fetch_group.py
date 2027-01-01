@@ -9,7 +9,9 @@ from bpy.app.translations import pgettext_rpt as _rpt
 from ... import constants as const
 from ... import progress as _progress
 from .bbox_snap import snap as snap_bbox
+from .date_line import near_date_line, request_elements, wrapped_parts
 from . import extras as _extras
+from . import trees as _trees
 from .fetch_utils import (
     OVERPASS_URL,
     _overpass_request,
@@ -64,6 +66,8 @@ def _make_cache_path(bbox, kind, settings=None):
         "bbox": [round(south, 7), round(west, 7), round(north, 7), round(east, 7)],
         "kind": cache_kind,
     }
+    if near_date_line(bbox):
+        payload["dateLine"] = 1  # tiles cached before date_line.py lack a side
     key = hashlib.sha256(
         json.dumps(payload, sort_keys=True).encode("utf-8")
     ).hexdigest()
@@ -186,6 +190,9 @@ def _build_union_query(south, west, north, east, kinds, settings=None):
 
     if "COASTLINE" in kinds:
         filters.append('way["natural"="coastline"]')
+
+    if _trees.KIND in kinds:
+        filters += _trees.FILTERS
 
     filters += _extras.overpass_filters(kinds)
 
@@ -414,14 +421,7 @@ def fetch_osm_combined(
         return result
 
     # ── 2. Build union query ──────────────────────────────────────────────
-    south, west, north, east = bbox
-    south = max(-90.0, min(90.0, south))
-    north = max(-90.0, min(90.0, north))
-    west = max(-180.0, min(180.0, west))
-    east = max(-180.0, min(180.0, east))
-
-    query = _build_union_query(south, west, north, east, missing, settings)
-    if query is None:
+    if _build_union_query(*bbox, missing, settings) is None:
         return result
 
     overpass_url = OVERPASS_URL
@@ -429,7 +429,7 @@ def fetch_osm_combined(
         f"  ({tile_progress[0]}/{tile_progress[1]})" if tile_progress else ""
     )
     print(
-        f"[fetch_osm_combined] requesting {missing} for bbox {(south, west, north, east)}{progress_suffix}"
+        f"[fetch_osm_combined] requesting {missing} for bbox {wrapped_parts(bbox)}{progress_suffix}"
     )
 
     # ── 3. Network request (hold semaphore only here) ─────────────────────
@@ -441,12 +441,12 @@ def fetch_osm_combined(
     )
     report(f"Waiting for Overpass{tile_label}…")
 
-    def _request():
+    def _request(*part):
         # The query itself may run for its full [timeout:120] budget, plus the
         # time it waits for a free slot on a busy server -- a client timeout
         # equal to that budget cut off answers that were just about to arrive.
         return _overpass_request(
-            query,
+            _build_union_query(*part, missing, settings),
             overpass_url,
             method="POST",
             timeout=_CLIENT_TIMEOUT_S,
@@ -456,9 +456,9 @@ def fetch_osm_combined(
 
     if semaphore is not None:
         with semaphore:
-            data = _request()
+            data = request_elements(bbox, _request)
     else:
-        data = _request()
+        data = request_elements(bbox, _request)
 
     if data is None:
         # Same thread as the request, so this is its own reason.
@@ -490,13 +490,19 @@ def fetch_osm_combined(
     # list so adding a relation's member ways doesn't rescan the whole bucket
     # for every relation. Keyed by type too: node/way/relation ids overlap.
     per_kind_seen: dict = {kind: set() for kind in missing}
+    slope_edges = _extras.slope_edges(elements)
     for element in elements:
         if element.get("type") == "node":
+            # The only feature that is a node: a single tree.
+            if _trees.KIND in per_kind and _trees.is_tree(element):
+                per_kind[_trees.KIND]["elements"].append(element)
             continue
         # One classic kind at most, plus any extras on top: a ski slope that
         # is also a highway=track must reach both STREETS and SKISLOPE.
         kinds_hit = [_classify_element(element, missing, settings)]
-        kinds_hit += _extras.classify(element, missing)
+        kinds_hit += _extras.classify(element, missing, slope_edges)
+        if _trees.KIND in per_kind and _trees.is_tree_row(element):
+            kinds_hit.append(_trees.KIND)
         for kind in kinds_hit:
             if kind is None:
                 continue

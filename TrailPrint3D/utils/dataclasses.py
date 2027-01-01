@@ -47,15 +47,16 @@ class RunSettings:
     disableCache: bool
     num_subdivisions: int
     plateThickness: float
-    outerBorderSize: int = 20
-    plateBevel: float = 0.0
+    plateBorder: float = 10.0
+    plateBevel: float = 1.0
     rectangleHeight: int = 100
     ellipseRatio: float = 0.75
     customFilePath: str = ""
     geojsonFilePath: str = ""
     tolerance: float = 0.2
-    shellWallThickness: float = 2.0
-    plateInsertValue: float = 0.0
+    shellWallThickness: float = 1.0
+    shellExtraHeight: float = 2.0
+    plateInsertValue: float = 1.0
     pathThickness: float = 1.2
     extrudedTrail: bool = False
     trailHeight: float = 0.6
@@ -146,6 +147,24 @@ class RuntimeState:
     shellObj: Object | None = None
     roadObj: Object | None = None
     roadUnion: Polygon | MultiPolygon | None = None
+    # 2D region (world space) of every element painted on the map, by kind.
+    paintedRegions: dict = field(default_factory=dict)
+    # The separate elements' regions, planned together before they are built
+    # ({key: part_plan.PlannedArea}), and everything ski as one piece
+    # (part_plan.SkiPiece).
+    plannedAreas: dict = field(default_factory=dict)
+    ski: object = None
+    # How the elements on the map were built (own_modes.Built).
+    built: object = None
+    # Keep outer edge (keep_edge.py): False, True, or the world-space outline
+    # the finished map gets when that isn't mapOutline (a rotated shape).
+    keepEdge: object = False
+    outerEdge: object = None
+    # The map as Paint would color it, for Post-processing's Compare
+    # (paint_picture.PaintCanvas), and WorldCover's classes for it as they are
+    # mapped ({"classes", "bounds"}).
+    paintPicture: object = None
+    landcoverMapped: dict = field(default_factory=dict)
 
 
 @dataclass

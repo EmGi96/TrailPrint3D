@@ -22,7 +22,7 @@ const assets = {
     PREFETCH_JS: 'prefetch_layer.js', SHAPE_EXTRAS_JS: 'shape_extras.js',
     TUTORIAL_JS: 'tutorial.js', MAP_TUTORIALS_JS: 'map_tutorials.js',
     EXPORT_FOLDER_JS: 'export_folder.js', MULTITILE_TUTORIALS_JS: 'multitile_tutorials.js',
-    THREEMF_PROMO_JS: 'threemf_promo.js', TRANSLATE_JS: 'translate.js'
+    THREEMF_PROMO_JS: 'threemf_promo.js', TRANSLATE_JS: 'translate.js', PREVIEW_LIGHTING_JS: 'preview_lighting.js'
 };
 const elementStates = Object.fromEntries([
     'water', 'forest', 'roads', 'city', 'greenspace', 'farmland',
@@ -30,13 +30,13 @@ const elementStates = Object.fromEntries([
 ].map(key => [key, true]));
 const icon = '<svg viewBox="0 0 20 20" aria-hidden="true"><path fill="currentColor" d="M2 2h16v16H2z"/></svg>';
 const settingsState = {elementMode: 'PAINT', scaleElevation: 1, minThickness: 2, elementSource: 'OSM', api: 'MAPTERHORN', disableCache: false, texIncludeTrail: false, texResolution: 2048};
-const advancedSettings = {_compositeMaster: {water: true, roads: true}, colWPondsActive: true, elSResidentialActive: true, toleranceElements: 0.12, elORdpEpsilon: 0, texIncludeRoads: false};
+const advancedSettings = {_compositeMaster: {water: true, roads: true}, colWPondsActive: true, elSResidentialActive: true, toleranceElements: 0.12, elORdpEpsilon: 0};
 function renderPage(index, port) {
     const tokens = {
         PORT: port, OBJSIZE: 100, DEM_BOUNDS_JS: 'var DEM_BOUNDS = null;',
         ELEMENT_ICONS_JS: 'var ELEMENT_ICONS = ' + JSON.stringify(Object.fromEntries(Object.keys(elementStates).map(key => [key, icon]))) + ';',
         ELEMENT_STATES_JS: 'var ELEMENT_STATES = ' + JSON.stringify(elementStates) + ';',
-        ELEMENT_SOURCE_JS: 'var ELEMENT_SOURCE = "OSM";',
+        ELEMENT_SOURCE_JS: 'var ELEMENT_SOURCE = "OSM"; var BUILDINGS_LIMIT_KM = 30;',
         SETTINGS_STATE_JS: 'var SETTINGS_STATE = ' + JSON.stringify(settingsState) + ';',
         ADVANCED_SETTINGS_STATE_JS: 'var ADVANCED_SETTINGS_STATE = ' + JSON.stringify(advancedSettings) + ';',
         COLOR_STYLES_JS: 'var TP3D_COLOR_STYLES = ' + JSON.stringify({builtIn: [], user: [], currentStyle: '', currentColors: {}, isModified: false}) + ';'
@@ -44,9 +44,22 @@ function renderPage(index, port) {
     for (const [token, file] of Object.entries(assets)) {
         tokens[token] = fs.readFileSync(path.join(addon, 'assets', file), 'utf8');
     }
+    // Same as picker_server.py: the sidebar's top row before picker_ui.js.
+    // map_file.js comes first, like in picker_server's _PICKER_UI_JS_PATHS.
+    tokens.PICKER_UI_JS = fs.readFileSync(path.join(addon, 'assets', 'map_file.js'), 'utf8') + '\n' + tokens.PICKER_UI_JS;
+    tokens.PICKER_UI_JS = fs.readFileSync(path.join(addon, 'assets', 'site_menu.js'), 'utf8') + '\n' + tokens.PICKER_UI_JS;
+    // Same as picker_server.py: the Elements tab before settings_modal.js.
+    tokens.SETTINGS_MODAL_JS = fs.readFileSync(path.join(addon, 'assets', 'elements_tab.js'), 'utf8') + '\n' + tokens.SETTINGS_MODAL_JS;
+    // Same as picker_server.py: the satellite background before map_init.js.
+    tokens.MAP_INIT_JS = fs.readFileSync(path.join(addon, 'assets', 'mapterhorn_layer.js'), 'utf8') + '\n' + tokens.MAP_INIT_JS;
+    // Same as picker_server.py: the drawn area's helpers around rect_editor.js.
+    tokens.RECT_EDITOR_JS = ['area_dimensions.js', 'area_snapping.js', 'area_rotation.js', 'rect_editor.js', 'trail_lines.js']
+        .map(file => fs.readFileSync(path.join(addon, 'assets', file), 'utf8')).join('\n');
     // Same as picker_server.py: the generated icon outlines ride along.
     tokens.SHAPE_EXTRAS_JS = fs.readFileSync(path.join(addon, 'assets', 'text_icons.js'), 'utf8') + '\n' + tokens.SHAPE_EXTRAS_JS;
+    const look = ['fonts.css', 'look.css', 'elements_tab.css'].map(name => fs.readFileSync(path.join(addon, 'assets', 'look', name), 'utf8')).join('');
     return fs.readFileSync(path.join(addon, pages[index]), 'utf8')
+        .replace('</head>', () => '<style id="tp3d-look">' + look + '</style></head>')
         .replace(/__([A-Z_]+)__/g, (match, token) => {
             if (!(token in tokens)) throw new Error('Unknown template token: ' + token);
             return tokens[token];
@@ -63,6 +76,13 @@ function startFixture(port = 0) {
             }
             response.writeHead(200, {'Content-Type': 'text/html; charset=utf-8'});
             response.end(renderPage(index, server.address().port).replace('</body>', '<script src="/checks.js"></script></body>'));
+            return;
+        }
+        const asset = url.pathname.match(/^\/(picture|look)\/([\w/.-]+)$/);
+        if (asset && !asset[2].includes('..')) {
+            const file = path.join(addon, 'assets', asset[1] === 'look' ? 'look/' + asset[2] : 'pictures/' + asset[2] + '.webp');
+            response.writeHead(200, {'Content-Type': asset[2].endsWith('.svg') ? 'image/svg+xml' : asset[1] === 'look' ? 'font/woff2' : 'image/webp'});
+            response.end(fs.readFileSync(file));
             return;
         }
         if (url.pathname === '/checks.js') {

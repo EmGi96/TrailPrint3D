@@ -786,6 +786,13 @@ def test_patreon_login_ignores_wrong_nonce_and_reports_not_patron():
         _wait_status(patreon_login)
         assert patreon_login.status == "not_patron"
         assert patreon_login.token() is None
+        assert patreon_login.membership_inactive()
+        # A new login takes the message away again.
+        url = patreon_login.start_login(open_browser=False)
+        assert not patreon_login.membership_inactive()
+        _callback(url, result="ok", token=_future_token())
+        _wait_status(patreon_login)
+        assert not patreon_login.membership_inactive()
 
 
 def test_patreon_login_rejects_malformed_token():
@@ -805,6 +812,106 @@ def test_patreon_login_expired_token_is_not_logged_in():
     with patch.dict(sys.modules, {"bpy": fake_bpy}):
         assert patreon_login.token() is None
         assert patreon_login.logged_in() is False
+
+
+def _thangs_login(answers, start=None, status_code=200):
+    """Run the Thangs login against a server that gives *answers* to
+    /thangs/check. Returns (patreon_login, requests made)."""
+    import requests as real_requests
+    patreon_login, fake_bpy, _ = _login_env()
+    calls = []
+    answers = list(answers)
+
+    def post(url, params=None, json=None, timeout=None):
+        calls.append((url.replace(patreon_login.SITE, ""), json))
+        if url.endswith("/thangs/start"):
+            answer = start if start is not None else {"url": "https://thangs.com/allow", "code": "c1"}
+        else:
+            answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return _make_response(status_code if url.endswith("/thangs/start") else 200, json_body=answer)
+
+    with patch.dict(sys.modules, {"bpy": fake_bpy}), patch.object(real_requests, "post", side_effect=post), \
+            patch.object(patreon_login, "THANGS_POLL", 0.01), patch.object(patreon_login.webbrowser, "open") as browser:
+        patreon_login.start_thangs_login()
+        _wait_status(patreon_login)
+    return patreon_login, calls, browser
+
+
+def test_thangs_login_waits_for_allow_and_saves_token():
+    import requests
+    token = _future_token()
+    patreon_login, calls, browser = _thangs_login(
+        [{"result": "waiting"}, requests.ConnectionError("offline"), {"result": "ok", "token": token}])
+    assert patreon_login.status == "ok" and patreon_login.token() == token
+    browser.assert_called_once_with("https://thangs.com/allow")
+    assert calls == [("/thangs/start", {})] + [("/thangs/check", {"code": "c1"})] * 3
+
+
+def test_thangs_login_not_member_offers_thangs_to_renew():
+    patreon_login, _, _ = _thangs_login([{"result": "not_member"}])
+    assert patreon_login.status == "not_patron" and patreon_login.membership_inactive()
+    assert patreon_login.renew_url().startswith("https://thangs.com/")
+
+
+def test_thangs_login_errors():
+    for answers, start in (([{"result": "error"}], None), ([{"result": "ok", "token": "nonsense"}], None),
+                           ([], {"result": "error"}), ([], {"url": "javascript:alert(1)", "code": "c1"})):
+        patreon_login, _, browser = _thangs_login(answers, start)
+        assert patreon_login.status == "error" and patreon_login.token() is None
+        assert browser.called == bool(answers)
+
+
+def test_thangs_login_is_replaced_by_a_patreon_login():
+    patreon_login, fake_bpy, _ = _login_env()
+    token = _future_token()
+
+    def post(url, **_):
+        # The late answer of the login that was replaced meanwhile.
+        if url.endswith("/thangs/check"):
+            time.sleep(0.2)
+            return _make_response(json_body={"result": "ok", "token": token})
+        return _make_response(json_body={"url": "https://thangs.com/allow", "code": "c1"})
+
+    with patch.dict(sys.modules, {"bpy": fake_bpy}), patch("requests.post", side_effect=post), \
+            patch.object(patreon_login, "THANGS_POLL", 0.01):
+        patreon_login.start_thangs_login(open_browser=False)
+        time.sleep(0.1)
+        url = patreon_login.start_login(open_browser=False)
+        time.sleep(0.4)
+        assert patreon_login.status == "waiting" and patreon_login.service == "patreon"
+        assert patreon_login.token() is None
+        _callback(url, result="error")
+        _wait_status(patreon_login)
+
+
+def test_log_out_of_premium_forgets_a_thangs_login_and_stops_a_waiting_one():
+    from TrailPrint3D import premium_switch
+    patreon_login, fake_bpy, folder = _login_env()
+    token = _future_token()
+    premium = os.path.join(folder, "pe.py")
+    open(premium, "w").close()
+
+    def post(url, **_):
+        if url.endswith("/thangs/check"):
+            time.sleep(0.2)
+            return _make_response(json_body={"result": "ok", "token": token})
+        return _make_response(json_body={"url": "https://thangs.com/allow", "code": "c1"})
+
+    with patch.dict(sys.modules, {"bpy": fake_bpy}), patch("requests.post", side_effect=post), \
+            patch.object(patreon_login, "THANGS_POLL", 0.01), patch.object(premium_switch, "_PREMIUM_FILE", premium):
+        patreon_login.start_thangs_login(open_browser=False)
+        _wait_status(patreon_login)
+        assert patreon_login.logged_in() and premium_switch.active()
+        premium_switch.log_out()
+        assert not patreon_login.logged_in() and premium_switch.logged_out()
+        assert not os.path.exists(os.path.join(folder, "trailprint3d_patreon_login.txt"))
+        patreon_login.start_thangs_login(open_browser=False)
+        time.sleep(0.1)
+        premium_switch.log_out()
+        time.sleep(0.4)  # the late answer must not log in again
+        assert patreon_login.status == "idle" and not patreon_login.logged_in()
 
 
 def _addon_zip(version, premium=True):
@@ -960,6 +1067,11 @@ if __name__ == "__main__":
     _run("patreon login: wrong nonce ignored, not_patron shown", test_patreon_login_ignores_wrong_nonce_and_reports_not_patron)
     _run("patreon login: malformed token rejected",              test_patreon_login_rejects_malformed_token)
     _run("patreon login: expired token -> logged out",            test_patreon_login_expired_token_is_not_logged_in)
+    _run("thangs login: waits for Allow, saves token",            test_thangs_login_waits_for_allow_and_saves_token)
+    _run("thangs login: no paid plan -> renew on Thangs",         test_thangs_login_not_member_offers_thangs_to_renew)
+    _run("thangs login: errors",                                  test_thangs_login_errors)
+    _run("thangs login: replaced by a Patreon login",             test_thangs_login_is_replaced_by_a_patreon_login)
+    _run("premium log out: forgets a Thangs login",              test_log_out_of_premium_forgets_a_thangs_login_and_stops_a_waiting_one)
     _run("premium download: token sent, install scheduled",       test_premium_download_sends_token_and_schedules_install)
     _run("premium download: 403 -> login expired",                test_premium_download_expired_login)
     _run("premium download: same version only over free",         test_premium_download_same_version_is_no_update_but_installs_over_free)

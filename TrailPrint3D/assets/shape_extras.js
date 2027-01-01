@@ -52,6 +52,7 @@ var LAYOUTS_BY_PLATE_MODE = {
 };
 var LAYOUTS_REQUIRING_PLATE = { OUTER_EDGE: true, FRONT_FACE: true, CURVED: true };
 var PLATE_LABELS = { NONE: 'None', SOLID_PLATE: 'Solid Plate', SHELL: 'Shell' };
+var PLATE_PICTURES = { NONE: 'plate/none', SOLID_PLATE: 'plate/solid', SHELL: 'plate/shell' };
 var LAYOUT_LABELS = { NONE: 'None', ON_MAP: 'On Map', OUTER_EDGE: 'Outer Edge', FRONT_FACE: 'Front Face', CURVED: 'Curved' };
 
 // Mirrors utils.text_layouts' *_FIELDS tables + _FIELD_TO_PROP/fields_for_layout,
@@ -107,6 +108,14 @@ function tp3dFieldIconShape(st, textProp) {
 
 var plateMode = SETTINGS_STATE.plateMode || 'NONE';
 var textLayout = SETTINGS_STATE.textLayout || 'NONE';
+// The Solid Plate and the Shell each remember their text layout while the
+// other is chosen.
+var layoutByPlate = {};
+// Settings only one of the two has: a map's backplate sets those of its own kind.
+var SETTING_PLATE = {
+    plateThickness: 'SOLID_PLATE', plateBorder: 'SOLID_PLATE', plateInsertValue: 'SOLID_PLATE', plateBevel: 'SOLID_PLATE',
+    handleStyle: 'SOLID_PLATE', shellWallThickness: 'SHELL', shellExtraHeight: 'SHELL'
+};
 
 // The target map's shape (PLATE_MODES_BY_SHAPE's keys), '' for none.
 function tp3dShapeExtraBase() {
@@ -164,7 +173,7 @@ function tp3dPushShapeSetting(key, value) {
 // What the tool's Apply sends (post_process._apply_backplate): the two
 // selections plus every popup field (post_process.BACKPLATE_SETTING_KEYS).
 var BACKPLATE_SETTING_KEYS = [
-    'plateThickness', 'outerBorderSize', 'plateInsertValue', 'plateBevel', 'shellWallThickness',
+    'plateThickness', 'plateBorder', 'plateInsertValue', 'plateBevel', 'shellWallThickness', 'shellExtraHeight',
     'handleStyle', 'ribbonSlots', 'ribbonCutoutWidth', 'ribbonSlotHeight',
     'textFont', 'textSize', 'textSizeTitle', 'textPlacement',
     'titlefield', 'textfield1', 'textfield2', 'textfield3', 'textfield4', 'textfield5', 'textfield6', 'textfield7',
@@ -217,7 +226,8 @@ function tp3dLoadBackplateSettings(data) {
     if (typeof data.textLayout === 'string') textLayout = data.textLayout;
     var settings = data.settings && typeof data.settings === 'object' ? data.settings : {};
     BACKPLATE_SETTING_KEYS.forEach(function(key) {
-        if (settings[key] != null) SETTINGS_STATE[key] = settings[key];
+        if (settings[key] == null || (SETTING_PLATE[key] && SETTING_PLATE[key] !== plateMode)) return;
+        SETTINGS_STATE[key] = settings[key];
     });
 }
 
@@ -318,7 +328,7 @@ function tp3dBuildShapeExtrasSection() {
     }
 
     label(left, 'Plate / Shell');
-    box(left, 'plateModeOptions', 'shape-extra-switch', 'Plate or shell');
+    box(left, 'plateModeOptions', 'shape-extra-switch seg-pics', 'Plate or shell');
     box(left, 'plateModeSettings', 'shape-extra-settings');
     box(left, 'handleSettings', 'shape-extra-settings');
 
@@ -382,13 +392,16 @@ function tp3dRefreshShapeExtras() {
                 button.textContent = '🔒 ' + labels[ident];
                 button.title = labels[ident] + ' is a Premium feature';
             }
+            if (labels === PLATE_LABELS) button.insertBefore(tp3dPicture(PLATE_PICTURES[ident]), button.firstChild);
             button.addEventListener('click', function() { onSelect(ident); });
             container.appendChild(button);
         });
     }
 
     renderOptions(document.getElementById('plateModeOptions'), validPlates, plateMode, PLATE_LABELS, function(value) {
+        layoutByPlate[plateMode] = textLayout;
         plateMode = value;
+        textLayout = layoutByPlate[value] || textLayout;
         tp3dRefreshShapeExtras();
         tp3dBackplateNotify();
     }, TP3D_SHAPE_EXTRAS_PREMIUM ? null : { SHELL: true });
@@ -602,15 +615,15 @@ function tp3dRenderPlateSettings(body) {
 
     if (plateMode === 'SOLID_PLATE') {
         tp3dShapeExtraNumberRow(body, 'plateThickness', 'Plate Height (mm)', { step: 0.5 });
-        tp3dShapeExtraNumberRow(body, 'outerBorderSize', 'Border Thickness (%)',
-            { step: 1, min: 0, max: 1000, integer: true, title: 'How thick the border is, as a percentage of the plate size' });
+        tp3dShapeExtraNumberRow(body, 'plateBorder', 'Border Thickness (mm)',
+            { step: 1, min: 0, max: 500, title: 'How far the plate reaches past the map on each side' });
         tp3dShapeExtraNumberRow(body, 'plateInsertValue', 'Map Inset Depth (mm)',
             { step: 0.5, title: 'How far down the map object should be in the plate' });
         tp3dShapeExtraNumberRow(body, 'plateBevel', 'Plate Bevel',
             { step: 0.1, min: 0, max: 50, title: 'Bevel the top and bottom edges of the plate (0 to disable)' });
     } else {
-        tp3dShapeExtraNumberRow(body, 'plateThickness', 'Shell Extra Height', { step: 0.5 });
-        tp3dShapeExtraNumberRow(body, 'shellWallThickness', 'Shell Width', { step: 0.1, min: 0.1 });
+        tp3dShapeExtraNumberRow(body, 'shellExtraHeight', 'Shell Extra Height (mm)', { step: 0.5, min: 0 });
+        tp3dShapeExtraNumberRow(body, 'shellWallThickness', 'Shell Width (mm)', { step: 0.1, min: 0.1 });
     }
 
 }
@@ -975,10 +988,10 @@ function tp3dDrawBackplatePreview() {
     var mapPts = tp3dBackplateMapOutline(base, size);
     var outerPts = null, cavityPts = null;
     if (plateMode === 'SOLID_PLATE') {
-        outerPts = tp3dExpandOutline(mapPts, size * num('outerBorderSize', 20) / 200, base);
+        outerPts = tp3dExpandOutline(mapPts, num('plateBorder', 10), base);
     } else if (plateMode === 'SHELL') {
         var tol = num('singleColorModeTolerance', 0.2);
-        outerPts = tp3dExpandOutline(mapPts, tol + num('shellWallThickness', 2), base);
+        outerPts = tp3dExpandOutline(mapPts, tol + num('shellWallThickness', 1), base);
         cavityPts = tp3dExpandOutline(mapPts, tol, base);
     }
 
@@ -1192,7 +1205,7 @@ function tp3dDrawBackplateSide(v) {
     var mb = tp3dBounds(v.mapPts), ob = tp3dBounds(v.outerPts || v.mapPts);
     var W = ob.maxx - ob.minx;
     var solid = plateMode === 'SOLID_PLATE', shell = plateMode === 'SHELL';
-    var t = solid || shell ? Math.max(0.1, num('plateThickness', 5)) : 0;
+    var t = solid || shell ? Math.max(0.1, shell ? num('shellExtraHeight', 2) : num('plateThickness', 5)) : 0;
     var d = solid ? Math.min(Math.max(0, num('plateInsertValue', 0)), t) : 0;
     var tol = num('singleColorModeTolerance', 0.2);
     var minT = Math.max(0.5, num('minThickness', 4));

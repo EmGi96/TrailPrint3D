@@ -280,8 +280,10 @@ def auto_export_puzzle(objects, name):
     auto-export (generation/output.py _rg_export): skipped when "Disable
     auto export" is on; one 3MF named *name* when the 3MF addon is
     installed and 3MF export isn't disabled; otherwise one file per object
-    -- OBJ in Paint mode so the per-face colors survive, STL otherwise.
+    -- OBJ with painted elements so the per-face colors survive, STL otherwise.
     """
+    from .utils.own_modes import anything_painted
+
     tp3d = bpy.context.scene.tp3d
     if tp3d.disable_auto_export:
         print("Auto export disabled, skipping export")
@@ -304,7 +306,7 @@ def auto_export_puzzle(objects, name):
         bpy.context.view_layer.objects.active = alive[0]
         export_selected_to_3mf(filename=name, is_auto=True)
     else:
-        exportformat = "OBJ" if tp3d.elementMode == "PAINT" else "STL"
+        exportformat = "OBJ" if anything_painted(tp3d) else "STL"
         for obj in alive:
             export_to_STL(obj, exportformat)
     bpy.ops.object.select_all(action="DESELECT")
@@ -399,6 +401,7 @@ def export_selected_to_3mf(
             material_to_srgb,
             tag_solid_color_for_paint_export,
         )
+        from .utils.generation.output import _ELEMENT_OBJECT_TYPES
 
         # The palette comes from a *textured* map -- Color by Height mountain
         # pieces are "MAP" objects too (copies of the map) but carry no paint
@@ -456,9 +459,11 @@ def export_selected_to_3mf(
                         _ccol = material_to_srgb(
                             _own_mat or bpy.data.materials.get("BLACK")
                         )
-                    elif obj_type in {"BUILDINGS", "ROADS", "TREES"}:
-                        # TREES: the Post-processing page's trees, in the
-                        # forest color they replaced on the ground.
+                    elif obj_type in _ELEMENT_OBJECT_TYPES or obj_type == "TREES":
+                        # Elements that are pieces of their own beside painted
+                        # ones, and what stands on the map. TREES: the
+                        # Post-processing page's trees, in the forest color
+                        # they replaced on the ground.
                         _own_mat = (
                             dup.data.materials[0]
                             if dup.data and dup.data.materials
@@ -527,23 +532,33 @@ def export_selected_to_3mf(
         # Multi Tile Generator objects also carry a MultitileIndex -- each
         # tile (with its own trail/element pieces) is its own group, instead
         # of every tile landing in one shared "Map" group.
+        # A piece printed apart from the map and what is a part of it (the bit
+        # of trail on a separate road) make one group, too.
+        from .utils.trail_strips import PART_OF_KEY
+
+        dup_of = {orig.name: dup for orig, dup in original_to_dup.items()}
+        part_of = {obj: dup_of.get(obj.get(PART_OF_KEY)) for obj in duplicates}
+        whole = {dup: orig for orig, dup in dup_of.items() if dup in part_of.values()}
         groups = {}
         ungrouped = []
         for obj in duplicates:
             group_id = obj.get("ExportGroup", 0)
-            if group_id > 0:
-                key = (obj.get("MultitileIndex", -1), group_id)
+            owner = part_of[obj] or (obj if obj in whole else None)
+            if owner is not None and group_id == 0:
+                groups.setdefault((obj.get("MultitileIndex", -1), 0, whole[owner]), []).append(obj)
+            elif group_id > 0:
+                key = (obj.get("MultitileIndex", -1), group_id, "")
                 groups.setdefault(key, []).append(obj)
             else:
                 ungrouped.append(obj)
 
         GROUP_NAMES = {1: "Map", 2: "Plate"}
         export_roots = []
-        for (tile_idx, g_id), members in sorted(groups.items()):
+        for (tile_idx, g_id, whole_name), members in sorted(groups.items()):
             if len(members) == 1:
                 export_roots.append(members[0])
                 continue
-            name = GROUP_NAMES.get(g_id, f"Group_{g_id}")
+            name = whole_name or GROUP_NAMES.get(g_id, f"Group_{g_id}")
             if tile_idx >= 0:
                 name = f"{name}_{tile_idx}"
             empty = bpy.data.objects.new(name, None)

@@ -4,6 +4,7 @@
 # Leaflet.js map.  The user draws a rectangle; clicking "Confirm → Blender"
 # POSTs the coordinates to /confirm and writes them to a temp JSON file that
 # the Blender operator polls via a modal timer.
+import hashlib
 import json
 import math
 import os
@@ -20,6 +21,7 @@ import time
 import uuid
 from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 from typing import cast
+from urllib.parse import unquote
 
 from . import constants as const
 
@@ -102,6 +104,9 @@ _MODEL_PREVIEW_PATH = pathlib.Path(tempfile.gettempdir()) / 'trailprint_model_pr
 _pending_post_process: 'queue.Queue[dict]' = queue.Queue()
 _post_process_job: dict = {'status': 'idle', 'seq': None, 'version': 0, 'result': None}
 _POST_PROCESS_GLB_PATH = pathlib.Path(tempfile.gettempdir()) / 'trailprint_post_process.glb'
+# The painted picture for the page's Compare (utils/paint_picture.py), taken
+# from the map on the main thread with the page info: GET /post_process_paint.png
+_post_process_paint: dict = {'png': None}
 
 # Every generator page's export-folder button (assets/export_folder.js).
 # 'scene' is the scene's own Export Path and 'default' the Default Export
@@ -498,7 +503,8 @@ def _open_in_window(server, op_id, failure_message) -> dict:
 
 # "My Maps" (picker_ui.js): POST /library_open {id} and /library_delete {id},
 # handled on the main thread by process_library_requests -- called next to
-# process_generator_switch from every generator operator's modal().
+# process_generator_switch from every generator operator's modal(). Also
+# POST /map_file_open, the text of a .tp3d map file (map_file.py).
 _pending_library: 'queue.Queue[dict]' = queue.Queue()
 
 
@@ -550,6 +556,19 @@ def process_library_requests(server) -> bool:
                 request["result"] = _open_in_window(
                     server, "post_process_generator",
                     "The map was loaded into Blender, but Post-processing couldn't open it.")
+                switched = request["result"]["ok"]
+        elif request["action"] == "open_map_file":
+            # A .tp3d map file (site menu): its settings go into the Map
+            # Generator, which opens in the page's window.
+            from . import map_file
+
+            try:
+                page = map_file.open_file(bpy.context, map_file.parse(request["text"]))
+            except map_file.MapFileError as e:
+                request["result"] = {"ok": False, "message": str(e)}
+            else:
+                set_pending_restore({"page": _history_key(pathlib.Path("map_generator.html")), "settings": page})
+                request["result"] = _open_in_window(server, "map_generator", "Could not open the Map Generator.")
                 switched = request["result"]["ok"]
         elif request["action"] == "rename":
             name = library.rename_map(scene, map_id, request.get("name", ""))
@@ -685,8 +704,12 @@ def post_process_glb_path() -> pathlib.Path:
     return _POST_PROCESS_GLB_PATH
 
 
+def set_post_process_paint(png: bytes | None) -> None:
+    _post_process_paint['png'] = png
+
+
 # Update notice on the Post-processing page (GET /update_status, POST
-# /update_action {action: dismiss|install|open}) -- the same notice as the
+# /update_action {action: dismiss|install|open|login|login_thangs|renew|bought_once}) -- the same notice as the
 # sidebar's (panels._draw_header_and_update_banner). The state is a
 # snapshot refreshed on the main thread (refresh_update_state), since the
 # dismissed version lives in the add-on preferences; actions are queued
@@ -716,11 +739,13 @@ def refresh_update_state() -> None:
         except (AttributeError, KeyError):
             pass
     _update_state.clear()
-    # Premium installs with the Patreon login (patreon_login.py): the notice
+    # Premium installs with the Patreon or Thangs login (patreon_login.py): the notice
     # offers to log in first.
     _update_state.update(status=status, version=version, premium=premium,
                          loggedIn=patreon_login.logged_in(),
                          loginWaiting=patreon_login.status == 'waiting',
+                         membershipInactive=premium and patreon_login.membership_inactive(),
+                         service=patreon_login.SERVICE_NAMES[patreon_login.service],
                          current='.'.join(str(x) for x in const.ADDON_VERSION))
 
 
@@ -728,7 +753,7 @@ def process_update_actions() -> None:
     """Run the update notice's queued button clicks. Main thread only."""
     import bpy  # type: ignore
 
-    from . import addon_preferences
+    from . import addon_preferences, patreon_login
 
     while True:
         try:
@@ -740,8 +765,14 @@ def process_update_actions() -> None:
             addon_preferences.get_prefs().dismissed_update_version = version
         elif action == 'open':
             bpy.ops.tp3d.open_premium_update()
+        elif action == 'renew':
+            bpy.ops.wm.url_open(url=patreon_login.renew_url())
+        elif action == 'bought_once':
+            bpy.ops.wm.url_open(url=patreon_login.THANGS_MODEL_URL)
         elif action == 'login':
             bpy.ops.tp3d.patreon_login(install_after=True)
+        elif action == 'login_thangs':
+            bpy.ops.tp3d.thangs_login(install_after=True)
         elif action == 'install':
             # Blocks this tick while the zip downloads, like the sidebar's
             # button; the install itself runs on a timer afterwards.
@@ -1169,12 +1200,17 @@ _HTML_PATH = pathlib.Path(__file__).parent / 'premium' / 'generators' / 'multiti
 # __PORT__ already gets substituted below.
 _ASSETS_DIR = pathlib.Path(__file__).parent / 'assets'
 _COMMON_CSS_PATH = _ASSETS_DIR / 'picker_common.css'
-_PICKER_UI_JS_PATH = _ASSETS_DIR / 'picker_ui.js'
-_MAP_INIT_JS_PATH = _ASSETS_DIR / 'map_init.js'
+_PICKER_UI_JS_PATHS = [_ASSETS_DIR / name for name in ('map_file.js', 'site_menu.js', 'picker_ui.js')]
+# The satellite background first: map_init.js lists it.
+_MAP_INIT_JS_PATHS = [_ASSETS_DIR / name for name in ('mapterhorn_layer.js', 'map_init.js')]
 _LOCATION_PANEL_JS_PATH = _ASSETS_DIR / 'location_panel.js'
 _ELEMENT_STATUS_JS_PATH = _ASSETS_DIR / 'element_status.js'
-_SETTINGS_MODAL_JS_PATH = _ASSETS_DIR / 'settings_modal.js'
+# The Elements tab first: settings_modal.js builds the popup with it.
+_SETTINGS_MODAL_JS_PATHS = [_ASSETS_DIR / name for name in ('elements_tab.js', 'settings_modal.js')]
 _RECT_EDITOR_JS_PATH = _ASSETS_DIR / 'rect_editor.js'
+# Served together as __RECT_EDITOR_JS__, in this order.
+_AREA_JS_PATHS = (_ASSETS_DIR / 'area_dimensions.js', _ASSETS_DIR / 'area_snapping.js', _ASSETS_DIR / 'area_rotation.js',
+                  _RECT_EDITOR_JS_PATH, _ASSETS_DIR / 'trail_lines.js')
 _PREFETCH_JS_PATH = _ASSETS_DIR / 'prefetch_layer.js'
 _SHAPE_EXTRAS_JS_PATH = _ASSETS_DIR / 'shape_extras.js'
 # Generated icon outlines (generate_text_icons.py) the Backplate top view in
@@ -1183,6 +1219,10 @@ _TEXT_ICONS_JS_PATH = _ASSETS_DIR / 'text_icons.js'
 # Every Material Design Icon (generate_mdi_icons.py) for the pages' icon
 # picker (picker_ui.js) -- GET /mdi_icons, fetched only once a page needs it.
 _MDI_ICONS_JSON_PATH = _ASSETS_DIR / 'mdi' / 'mdi_icons.json'
+# {"plate/shell": path}: assets/pictures/<folder>/<name>.webp by folder and name.
+_PICTURES = {f'{p.parent.name}/{p.stem}': p for p in (_ASSETS_DIR / 'pictures').glob('*/*.webp')}
+# The pages' look: colors, type and buttons, after each page's own styles.
+_LOOK_DIR = _ASSETS_DIR / 'look'
 _HISTORY_PANEL_JS_PATH = _ASSETS_DIR / 'history_panel.js'
 _TUTORIAL_JS_PATH = _ASSETS_DIR / 'tutorial.js'
 _MAP_TUTORIALS_JS_PATH = _ASSETS_DIR / 'map_tutorials.js'
@@ -1191,8 +1231,18 @@ _MULTITILE_TUTORIALS_JS_PATH = _ASSETS_DIR / 'multitile_tutorials.js'
 _EXPORT_FOLDER_JS_PATH = _ASSETS_DIR / 'export_folder.js'
 _THREEMF_PROMO_JS_PATH = _ASSETS_DIR / 'threemf_promo.js'
 _TRANSLATE_JS_PATH = _ASSETS_DIR / 'translate.js'
+_PREVIEW_LIGHTING_JS_PATH = _ASSETS_DIR / 'preview_lighting.js'
+_I18N_DIR = _ASSETS_DIR / 'i18n'
+_I18N_CODE_RE = re.compile(r'^[A-Za-z0-9-]{2,16}$')
 
 _element_icons_js_cache: str | None = None
+
+
+def look_style() -> str:
+    """The <style> of every generator page's look (assets/look/), for the end
+    of its <head>."""
+    css = ''.join((_LOOK_DIR / name).read_text(encoding='utf-8') for name in ('fonts.css', 'look.css', 'elements_tab.css'))
+    return f'<style id="tp3d-look">\n{css}</style>\n'
 
 
 def _element_icons_js() -> str:
@@ -1216,6 +1266,85 @@ _active_url: str | None = None
 # Set by /confirm with stay_open; see take_embedded_progress_port().
 _embedded_progress_port: int | None = None
 _STATE_PATH = pathlib.Path(tempfile.gettempdir()) / 'trailprint_picker_state.json'
+
+
+_picker_proc: sp.Popen | None = None
+_picker_page_id: str | None = None
+_close_listener: HTTPServer | None = None
+_picker_lock = threading.Lock()
+
+
+def _picker_page_meta() -> str:
+    """Give each macOS document its own close token, including on reload."""
+    global _picker_page_id
+    if sys.platform != 'darwin':
+        return ''
+    with _picker_lock:
+        _picker_page_id = uuid.uuid4().hex
+        if _close_listener is None:
+            return ''
+        port = _close_listener.server_address[1]
+        return f'<meta name="tp3d-picker-page" content="{_picker_page_id}" data-port="{port}">'
+
+
+class _CloseHandler(BaseHTTPRequestHandler):
+    """Takes a page's "I'm closing" note (picker_ui.js pagehide)."""
+
+    def do_POST(self):
+        if self.headers.get('Content-Length') == '32':
+            _schedule_browser_close(self.rfile.read(32).decode('ascii', errors='replace'))
+        self.send_response(204)
+        self.end_headers()
+
+    def log_message(self, *args):
+        pass
+
+
+def _start_close_listener() -> None:
+    """Listen for closing pages for as long as the browser runs. Not on the
+    page's own server: that one stops at Generate, while the window stays
+    open to show the progress."""
+    global _close_listener
+    listener = ThreadingHTTPServer(('127.0.0.1', 0), _CloseHandler)
+    threading.Thread(target=listener.serve_forever, daemon=True).start()
+    with _picker_lock:
+        _close_listener = listener
+
+
+def _stop_close_listener(listener) -> None:
+    listener.shutdown()
+    listener.server_close()
+
+
+def close_picker_browser(page_id: str | None = None) -> None:
+    """Terminate only the isolated app launched by this Blender instance."""
+    global _picker_proc, _picker_page_id, _close_listener
+    with _picker_lock:
+        if page_id is not None and page_id != _picker_page_id:
+            return
+        proc, _picker_proc = _picker_proc, None
+        listener, _close_listener = _close_listener, None
+        _picker_page_id = None
+    if listener is not None:
+        # shutdown() waits for the loop to end; don't hold up Blender for it.
+        threading.Thread(target=_stop_close_listener, args=(listener,), daemon=True).start()
+    if proc is not None and proc.poll() is None:
+        try:
+            proc.terminate()
+        except OSError as exc:
+            print(f"[TP3D picker] Could not close the browser: {exc}")
+
+
+def _schedule_browser_close(page_id: str) -> None:
+    # On reload pagehide may arrive before OR after the replacement GET.
+    # A new document invalidates the old token either way.
+    with _picker_lock:
+        if not page_id or page_id != _picker_page_id:
+            return
+    timer = threading.Timer(1.0, close_picker_browser, args=(page_id,))
+    timer.daemon = True
+    timer.start()
+
 
 # Per-generator generation history (assets/history_panel.js's right-hand
 # drawer) -- one JSON file per picker page, keyed by html_path.stem the same
@@ -1442,6 +1571,90 @@ def _mark_tutorial_complete(tutorial_id: str) -> dict:
 _DEFAULTS_DIR = pathlib.Path(const.generator_defaults_dir)
 _DEFAULTS_MAX_ENTRIES = 200
 _DEFAULTS_NAME_MAX = 60
+
+# Persisted Web UI language choice (see assets/translate.js). Stored alongside
+# tutorials_completed.json so it survives the ephemeral --user-data-dir browser
+# profiles that start_picker() creates on every launch.
+_I18N_LANG_PATH = _TUTORIAL_PROGRESS_PATH.parent / 'picker_language.json'
+
+
+def _read_i18n_lang() -> str:
+    try:
+        data = json.loads(_I18N_LANG_PATH.read_text(encoding='utf-8'))
+        lang = data.get('lang', '') if isinstance(data, dict) else ''
+        if not isinstance(lang, str):
+            return ''
+        return lang if (lang == '' or _I18N_CODE_RE.fullmatch(lang)) else ''
+    except (OSError, ValueError):
+        return ''
+
+
+def _write_i18n_lang(lang: str) -> str:
+    cleaned = lang.strip() if isinstance(lang, str) else ''
+    if cleaned and not _I18N_CODE_RE.fullmatch(cleaned):
+        cleaned = ''
+    try:
+        _I18N_LANG_PATH.parent.mkdir(parents=True, exist_ok=True)
+        _I18N_LANG_PATH.write_text(json.dumps({'lang': cleaned}), encoding='utf-8')
+    except OSError as e:
+        print(f"[TP3D picker] Failed to write language preference {_I18N_LANG_PATH}: {e}")
+    return cleaned
+
+
+def _list_i18n_manifest() -> dict:
+    """Discover bundled JSON translation catalogs in assets/i18n/*.json."""
+    source_meta: dict = {
+        'code': 'en',
+        'label': 'English',
+        'short': 'EN',
+        'browserTranslationTag': ' (Browser translation)',
+        'originalLabel': '\u21a9 English (original)',
+        'selectTitle': 'Switch language',
+        'selectAriaLabel': 'Switch language',
+    }
+    languages: list[dict] = []
+    if _I18N_DIR.is_dir():
+        for path in sorted(_I18N_DIR.glob('*.json')):
+            code = path.stem
+            if not _I18N_CODE_RE.fullmatch(code):
+                continue
+            try:
+                raw = json.loads(path.read_text(encoding='utf-8'))
+            except (OSError, ValueError):
+                continue
+            if not isinstance(raw, dict):
+                continue
+            meta = raw.get('_meta') if isinstance(raw.get('_meta'), dict) else {}
+            entry = {
+                'code': str(meta.get('code') or code),
+                'label': str(meta.get('label') or code),
+                'short': str(meta.get('short') or code.upper()),
+                'browserTranslationTag': str(meta.get('browserTranslationTag') or source_meta['browserTranslationTag']),
+                'originalLabel': str(meta.get('originalLabel') or source_meta['originalLabel']),
+                'selectTitle': str(meta.get('selectTitle') or source_meta['selectTitle']),
+                'selectAriaLabel': str(meta.get('selectAriaLabel') or source_meta['selectAriaLabel']),
+            }
+            if code.lower() == 'en':
+                source_meta.update(entry)
+            else:
+                languages.append(entry)
+    return {
+        'sourceMeta': source_meta,
+        'languages': languages,
+        'savedLang': _read_i18n_lang(),
+    }
+
+
+def _read_i18n_catalog(code: str) -> bytes | None:
+    if not _I18N_CODE_RE.fullmatch(code):
+        return None
+    path = _I18N_DIR / f'{code}.json'
+    if not path.is_file():
+        return None
+    try:
+        return path.read_bytes()
+    except OSError:
+        return None
 
 
 _FONT_TYPES = {'.ttf': 'font/ttf', '.otf': 'font/otf', '.ttc': 'font/collection', '.woff': 'font/woff'}
@@ -1701,6 +1914,28 @@ def _free_port() -> int:
             return s.getsockname()[1]
 
 
+_PICKER_PROFILE_PREFIX = 'trailprint_picker_profile_'
+_STALE_PROFILE_SECONDS = 24 * 60 * 60
+
+
+def _sweep_stale_profiles() -> None:
+    """Delete browser profiles whose own cleanup never finished (Blender was
+    closed first, or the window outlived the cleanup's retries). Only those
+    untouched for a day: a newer one may belong to a picker that is still
+    open, in this Blender or another one."""
+    limit = time.time() - _STALE_PROFILE_SECONDS
+    for profile in pathlib.Path(tempfile.gettempdir()).glob(f'{_PICKER_PROFILE_PREFIX}*'):
+        try:
+            # A running browser keeps rewriting files at the profile's top
+            # level and in Default, which the folder's own date doesn't show.
+            newest = max(p.stat().st_mtime for p in
+                         (profile, *profile.iterdir(), *profile.glob('Default/*')))
+        except OSError:  # locked, or being removed by its own cleanup
+            continue
+        if newest < limit:
+            shutil.rmtree(profile, ignore_errors=True)
+
+
 # Opera (and Opera GX, same exe name) is Chromium-based but ignores --app and
 # just opens an empty tab, so it is deliberately left out: Opera users fall
 # through to the Edge/Chrome candidates in _find_chromium(), like Firefox users.
@@ -1767,6 +2002,13 @@ def _find_chromium() -> str | None:
     return None
 
 
+def _script_json(value: bytes) -> str:
+    """JSON for use inside a page's <script>: a "</script>" in a text (an
+    opened map file brings texts from someone else) must not end it, nor a
+    "__TOKEN__" in one be filled in."""
+    return value.decode('utf-8').replace('<', '\\u003c').replace('__', '_\\u005f')
+
+
 class _Handler(BaseHTTPRequestHandler):
     result_path: str = ''
     existing_maps_json: bytes = b'[]'
@@ -1807,6 +2049,29 @@ class _Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         with self.server.request_lock:
             self._do_post()
+
+    def _send_asset(self, path, content_type):
+        """Answer with one of the addon's own files; 404 for None."""
+        if path is None:
+            self.send_response(404)
+            self.end_headers()
+            return
+        body = path.read_bytes()
+        self.send_response(200)
+        self.send_header('Content-Type', content_type)
+        self.send_header('Content-Length', str(len(body)))
+        self.send_header('Cache-Control', 'max-age=3600')
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _send_json(self, value):
+        body = json.dumps(value).encode('utf-8')
+        self.send_response(200)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
     def _do_get(self):
         if self.path == '/support_prompt':
@@ -1895,6 +2160,14 @@ class _Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
+        if self.path == '/map_file_pending':
+            # map_file.js: whether this is the Map Generator, and what an
+            # opened map file still has to do there (map_file.pending).
+            from . import map_file
+
+            is_map = _GENERATOR_OF_PAGE.get(pathlib.Path(self.html_path).stem) == 'map_generator'
+            self._send_json({'mapGenerator': is_map, 'pending': map_file.pending() if is_map else None})
+            return
         if self.path == '/slicer_profiles':
             # Main-thread-built snapshot, see process_slicer_profile_requests.
             body = self.slicer_profiles_json
@@ -1930,6 +2203,18 @@ class _Handler(BaseHTTPRequestHandler):
             self.send_header('Cache-Control', 'max-age=3600')
             self.end_headers()
             self.wfile.write(body)
+            return
+        if self.path.startswith('/picture/'):
+            # Example pictures on the pages' buttons (picker_ui.js's tp3dPicture).
+            self._send_asset(_PICTURES.get(self.path[len('/picture/'):]), 'image/webp')
+            return
+        if self.path.startswith('/look/'):
+            # The pages' font (assets/look/fonts.css) and logo (site_menu.js).
+            if self.path == '/look/logo.svg':
+                self._send_asset(_LOOK_DIR / 'logo.svg', 'image/svg+xml')
+                return
+            fonts = {f'/look/{font.name}': font for font in _LOOK_DIR.glob('*.woff2')}
+            self._send_asset(fonts.get(self.path), 'font/woff2')
             return
         if self.path.startswith('/font_file'):
             # The font file itself, so a page can draw text in the font
@@ -2040,6 +2325,10 @@ class _Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
+        if self.path == '/premium_state':
+            from . import premium_switch
+            self._send_json(premium_switch.state())
+            return
         if self.path == '/update_status':
             # The Post-processing page's update notice -- see refresh_update_state.
             body = json.dumps(_update_state).encode('utf-8')
@@ -2066,6 +2355,19 @@ class _Handler(BaseHTTPRequestHandler):
                 return
             self.send_response(200)
             self.send_header('Content-Type', 'model/gltf-binary')
+            self.send_header('Content-Length', str(len(body)))
+            self.send_header('Cache-Control', 'no-store')
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if self.path == '/post_process_paint.png' or self.path.startswith('/post_process_paint.png?'):
+            body = _post_process_paint['png']
+            if body is None:
+                self.send_response(404)
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.send_header('Content-Type', 'image/png')
             self.send_header('Content-Length', str(len(body)))
             self.send_header('Cache-Control', 'no-store')
             self.end_headers()
@@ -2186,6 +2488,29 @@ class _Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
+        if self.path == '/i18n/manifest.json':
+            body = json.dumps(_list_i18n_manifest(), ensure_ascii=False).encode('utf-8')
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json; charset=utf-8')
+            self.send_header('Cache-Control', 'no-store')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if self.path.startswith('/i18n/') and self.path.endswith('.json'):
+            code = self.path[len('/i18n/'):-len('.json')]
+            body = _read_i18n_catalog(code)
+            if body is None:
+                self.send_response(404)
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json; charset=utf-8')
+            self.send_header('Cache-Control', 'no-store')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if self.path.startswith('/get_history_render?'):
             from urllib.parse import parse_qs, urlparse
             query = parse_qs(urlparse(self.path).query)
@@ -2240,27 +2565,30 @@ class _Handler(BaseHTTPRequestHandler):
             return
         body = (
             self.html_path.read_text(encoding='utf-8')
+            .replace('<head>', '<head>' + _picker_page_meta(), 1)
             # Addon version in the browser tab/window title of every generator
             # page. Done first, before any token is filled in, so only the
             # page's own <head> <title> is touched, never an injected one.
             .replace('</title>', f" v{'.'.join(str(x) for x in const.ADDON_VERSION)}</title>", 1)
+            .replace('</head>', look_style() + '</head>', 1)
             .replace('__PORT__', str(cast(tuple[str, int], self.server.server_address)[1]))
             .replace('__OBJSIZE__', str(self.obj_size))
             .replace('__COMMON_CSS__', _COMMON_CSS_PATH.read_text(encoding='utf-8'))
-            .replace('__PICKER_UI_JS__', _PICKER_UI_JS_PATH.read_text(encoding='utf-8'))
+            .replace('__PICKER_UI_JS__', '\n'.join(path.read_text(encoding='utf-8') for path in _PICKER_UI_JS_PATHS))
             .replace('__DEM_BOUNDS_JS__', 'var DEM_BOUNDS = ' + self.dem_bounds_json.decode('utf-8') + ';')
-            .replace('__MAP_INIT_JS__', _MAP_INIT_JS_PATH.read_text(encoding='utf-8'))
+            .replace('__MAP_INIT_JS__', '\n'.join(path.read_text(encoding='utf-8') for path in _MAP_INIT_JS_PATHS))
             .replace('__LOCATION_PANEL_JS__', _LOCATION_PANEL_JS_PATH.read_text(encoding='utf-8'))
             .replace('__ELEMENT_ICONS_JS__', _element_icons_js())
             .replace('__ELEMENT_STATES_JS__', 'var ELEMENT_STATES = ' + self.element_states_json.decode('utf-8') + ';')
-            .replace('__ELEMENT_SOURCE_JS__', 'var ELEMENT_SOURCE = ' + json.dumps(self.element_source) + ';')
+            .replace('__ELEMENT_SOURCE_JS__', 'var ELEMENT_SOURCE = ' + json.dumps(self.element_source)
+                     + '; var BUILDINGS_LIMIT_KM = ' + json.dumps(const.BUILDINGS_MAXSIZE) + ';')
             .replace('__ELEMENT_STATUS_JS__', _ELEMENT_STATUS_JS_PATH.read_text(encoding='utf-8'))
-            .replace('__SETTINGS_STATE_JS__', 'var SETTINGS_STATE = ' + self.settings_state_json.decode('utf-8') + ';')
-            .replace('__ADVANCED_SETTINGS_STATE_JS__', 'var ADVANCED_SETTINGS_STATE = ' + self.advanced_settings_json.decode('utf-8') + ';')
+            .replace('__SETTINGS_STATE_JS__', 'var SETTINGS_STATE = ' + _script_json(self.settings_state_json) + ';')
+            .replace('__ADVANCED_SETTINGS_STATE_JS__', 'var ADVANCED_SETTINGS_STATE = ' + _script_json(self.advanced_settings_json) + ';')
             .replace('__COLOR_STYLES_JS__', 'var TP3D_COLOR_STYLES = ' + self.color_styles_json.decode('utf-8') + ';')  # ── COLOR STYLES
-            .replace('__SETTINGS_MODAL_JS__', _SETTINGS_MODAL_JS_PATH.read_text(encoding='utf-8'))
+            .replace('__SETTINGS_MODAL_JS__', '\n'.join(path.read_text(encoding='utf-8') for path in _SETTINGS_MODAL_JS_PATHS))
             .replace('__HISTORY_PANEL_JS__', _HISTORY_PANEL_JS_PATH.read_text(encoding='utf-8'))
-            .replace('__RECT_EDITOR_JS__', _RECT_EDITOR_JS_PATH.read_text(encoding='utf-8'))
+            .replace('__RECT_EDITOR_JS__', '\n'.join(path.read_text(encoding='utf-8') for path in _AREA_JS_PATHS))
             .replace('__PREFETCH_JS__', _PREFETCH_JS_PATH.read_text(encoding='utf-8'))
             .replace('__SHAPE_EXTRAS_JS__', _TEXT_ICONS_JS_PATH.read_text(encoding='utf-8') + '\n'
                      + _SHAPE_EXTRAS_JS_PATH.read_text(encoding='utf-8'))
@@ -2270,6 +2598,7 @@ class _Handler(BaseHTTPRequestHandler):
             .replace('__MULTITILE_TUTORIALS_JS__', _MULTITILE_TUTORIALS_JS_PATH.read_text(encoding='utf-8'))
             .replace('__EXPORT_FOLDER_JS__', _EXPORT_FOLDER_JS_PATH.read_text(encoding='utf-8'))
             .replace('__THREEMF_PROMO_JS__', _THREEMF_PROMO_JS_PATH.read_text(encoding='utf-8'))
+            .replace('__PREVIEW_LIGHTING_JS__', _PREVIEW_LIGHTING_JS_PATH.read_text(encoding='utf-8'))
             .replace('__TRANSLATE_JS__', _TRANSLATE_JS_PATH.read_text(encoding='utf-8'))
             .encode('utf-8')
         )
@@ -2341,6 +2670,29 @@ class _Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
+        if self.path == '/premium_state':
+            # Log out / log in again in the window behind the "✓ Premium"
+            # badge (picker_ui.js). The page then asks GET /premium_state
+            # until the login in the browser is done.
+            from . import patreon_login, premium_switch
+            length = int(self.headers.get('Content-Length', 0))
+            try:
+                action = json.loads(self.rfile.read(length)).get('action')
+            except (json.JSONDecodeError, AttributeError):
+                action = None
+            error = False
+            try:
+                if action == 'logout':
+                    premium_switch.log_out()
+                elif action == 'login':
+                    patreon_login.start_login()
+                elif action == 'login_thangs':
+                    patreon_login.start_thangs_login()
+            except OSError as e:
+                print(f"TrailPrint3D: could not change the Premium login: {e}")
+                error = True
+            self._send_json({**premium_switch.state(), 'error': error})
+            return
         if self.path == '/toggle_element':
             length = int(self.headers.get('Content-Length', 0))
             body = self.rfile.read(length)
@@ -2411,7 +2763,7 @@ class _Handler(BaseHTTPRequestHandler):
                 action = json.loads(self.rfile.read(length)).get('action')
             except (json.JSONDecodeError, AttributeError):
                 action = None
-            if action in ('dismiss', 'install', 'open', 'login'):
+            if action in ('dismiss', 'install', 'open', 'login', 'login_thangs', 'renew', 'bought_once'):
                 if action == 'install':
                     _update_state['status'] = 'installing'
                 _pending_update_actions.put(action)
@@ -2563,6 +2915,39 @@ class _Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(out)
             return
+        if self.path == '/map_file_open':
+            length = int(self.headers.get('Content-Length', 0))
+            text = self.rfile.read(length).decode('utf-8', errors='replace')
+            request = {'action': 'open_map_file', 'text': text, 'done': threading.Event()}
+            _pending_library.put(request)
+            if request['done'].wait(timeout=60):
+                reply = request['result']
+            else:
+                reply = {'ok': False, 'message': 'Blender did not respond, please try again.'}
+            self._send_json(reply)
+            return
+        if self.path == '/map_file_dismiss':
+            from . import map_file
+
+            self.rfile.read(int(self.headers.get('Content-Length', 0)))
+            map_file.dismiss()
+            self._send_json({'ok': True})
+            return
+        if self.path == '/map_link':
+            # The Map Generator's copy button: a link that opens this map in
+            # the web app (map_link.build).
+            from . import map_link
+
+            try:
+                data = json.loads(self.rfile.read(int(self.headers.get('Content-Length', 0))))
+                reply = {'ok': True, **map_link.build(
+                    data, json.loads(self.settings_state_json), json.loads(self.advanced_settings_json),
+                    json.loads(self.element_states_json), json.loads(self.color_styles_json))}
+            except (KeyError, TypeError, ValueError) as e:
+                print(f"[TP3D picker] could not make a map link: {e}")
+                reply = {'ok': False}
+            self._send_json(reply)
+            return
         if self.path == '/switch_generator':
             # Answered once the main thread has opened the other generator
             # (process_generator_switch): {ok, next_url | message}.
@@ -2589,7 +2974,6 @@ class _Handler(BaseHTTPRequestHandler):
                          '/delete_slicer_profile', '/rename_slicer_profile'):
             # Answered once the main thread has handled the request
             # (process_slicer_profile_requests): {ok, message, state}.
-            from urllib.parse import unquote
 
             length = int(self.headers.get('Content-Length', 0))
             body = self.rfile.read(length)
@@ -2669,6 +3053,21 @@ class _Handler(BaseHTTPRequestHandler):
             saved = (_write_page_defaults(self.defaults_path, entries) if isinstance(entries, list)
                      else _read_page_defaults(self.defaults_path))
             resp = json.dumps(saved).encode('utf-8')
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(resp)))
+            self.end_headers()
+            self.wfile.write(resp)
+            return
+        if self.path == '/set_i18n_lang':
+            length = int(self.headers.get('Content-Length', 0))
+            body = self.rfile.read(length)
+            try:
+                lang = json.loads(body).get('lang', '')
+            except (ValueError, AttributeError):
+                lang = ''
+            saved = _write_i18n_lang(lang)
+            resp = json.dumps({'ok': True, 'lang': saved}).encode('utf-8')
             self.send_response(200)
             self.send_header('Content-Type', 'application/json')
             self.send_header('Content-Length', str(len(resp)))
@@ -2878,8 +3277,15 @@ class _Handler(BaseHTTPRequestHandler):
                 '/upload_geojson': 'boundary.geojson',
                 '/upload_svg': 'shape.svg',
             }
-            raw_name = self.headers.get('X-Filename', default_names[self.path])
-            safe = ''.join(c if c.isalnum() or c in '-_.' else '_' for c in raw_name)
+            raw_name = unquote(self.headers.get('X-Filename', default_names[self.path]))
+            raw_name = pathlib.Path(raw_name).name
+            safe = ''.join(c if c.isalnum() or c in '-_.' else '_' for c in raw_name).lstrip('.')
+            if not safe:
+                safe = default_names[self.path]
+            if self.path == '/upload_gpx':
+                # Two different trails can both be called activity.gpx: the
+                # content's hash keeps the second from replacing the first.
+                safe = f'{hashlib.sha256(body).hexdigest()[:16]}_{safe}'
             out_path = pathlib.Path(tempfile.gettempdir()) / f'trailprint_{safe}'
             try:
                 out_path.write_bytes(body)
@@ -3091,7 +3497,7 @@ def start_picker(result_path: str, existing_maps: list | None = None, existing_t
     """
     global _active_server, _pending_toggles, _pending_settings, _pending_advanced_settings, _pending_prefetch
     global _pending_model_previews, _pending_3mf_install, _pending_color_styles, _pending_slicer_profiles
-    global _pending_post_process
+    global _pending_post_process, _picker_page_id, _picker_proc
     if _active_server is not None:
         try:
             _active_server.shutdown()
@@ -3200,6 +3606,14 @@ def start_picker(result_path: str, existing_maps: list | None = None, existing_t
     url = f'http://127.0.0.1:{port}/'
     global _active_url
     _active_url = url
+    if sys.platform == 'darwin':
+        if open_browser:
+            close_picker_browser()
+            _start_close_listener()
+        else:
+            # Invalidate a pending close while switching generators.
+            with _picker_lock:
+                _picker_page_id = None
     if not open_browser:
         # The open window navigates here, and Chromium swaps in a taskbar
         # icon made from the new page's favicon -- put the crisp one back.
@@ -3213,12 +3627,10 @@ def start_picker(result_path: str, existing_maps: list | None = None, existing_t
         # Popen just forwards the URL to that existing process via IPC, and
         # window-size/window-position (along with most other switches) are
         # silently dropped since they only apply to a process's initial launch.
-        # Sweep leftover profile dirs from prior launches whose cleanup thread
-        # never got to run (e.g. Blender was closed before the browser was).
-        for stale in pathlib.Path(tempfile.gettempdir()).glob('trailprint_picker_profile_*'):
-            shutil.rmtree(stale, ignore_errors=True)
-
-        profile_dir = pathlib.Path(tempfile.gettempdir()) / f'trailprint_picker_profile_{port}'
+        # Windows may still lock the previous profile when the port is reused.
+        # Recent profiles are left to their own cleanup threads.
+        _sweep_stale_profiles()
+        profile_dir = pathlib.Path(tempfile.mkdtemp(prefix=f'{_PICKER_PROFILE_PREFIX}{port}_'))
         # --disable-features=Translate doesn't reliably suppress Edge's own
         # "translate this page?" prompt, so seed the fresh profile's own
         # Preferences file: disabling the translate feature outright, and
@@ -3257,6 +3669,10 @@ def start_picker(result_path: str, existing_maps: list | None = None, existing_t
             stdout=sp.DEVNULL, stderr=sp.DEVNULL,
         )
 
+        if sys.platform == 'darwin':
+            with _picker_lock:
+                _picker_proc = proc
+
         def _cleanup_profile():
             import time
             proc.wait()
@@ -3265,8 +3681,7 @@ def start_picker(result_path: str, existing_maps: list | None = None, existing_t
             # immediately, well before the actual window (and its lock on
             # profile_dir) is gone. Retry for a while so the directory still
             # gets removed promptly in the common case; if the window stays
-            # open longer than that, the stale-dir sweep on the next launch
-            # will catch it instead.
+            # open longer than that, _sweep_stale_profiles gets it later.
             for _ in range(30):
                 shutil.rmtree(profile_dir, ignore_errors=True)
                 if not profile_dir.exists():

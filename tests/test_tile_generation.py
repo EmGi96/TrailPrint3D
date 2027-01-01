@@ -183,6 +183,7 @@ def test_corner_ocean_does_not_abort_trail_and_roads():
         "water": water,
         "roads": roads,
         "_terrain_tris_cache": tris,
+        "_roads_full_depth": True,
         "roads_bottom_z": compute_full_depth_bottom_z(tris, road_poly, 0.4),
     }
     trail = _add_trail(gen)
@@ -232,7 +233,7 @@ def test_trail_cutters_removed_when_projection_fails():
     gen.runtime.elements = {}
     project_curve = mesh_ops.single_color_mode_curve
 
-    def _project(curve, *args):
+    def _project(curve, *args, **_kwargs):
         if curve is second:
             raise RuntimeError("test projection failure")
         return project_curve(curve, *args)

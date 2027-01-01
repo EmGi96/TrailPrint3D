@@ -101,6 +101,7 @@ def _run_generation(type, locked_scale=None):
         gen: GenerationContext = _rg_validate_inputs(
             flags, gen_type=type, locked_scale=locked_scale
         )
+        gen.runtime.keepEdge = True
         overlay.start()
         overlay.update(0.03, "Initializing", "Validating inputs…")
 
@@ -188,6 +189,16 @@ def _run_generation(type, locked_scale=None):
         _rg_build_trail_curves(gen)
 
         curveObjs = gen.runtime.curveObjs
+        if curveObjs and gen.runtime.mapObject is not None:
+            from ..trail_outside import map_outline_world, warn_trail_outside  # deferred, circular import
+
+            by_file = gen.runtime.blenderPathSegsByFile
+            warn_trail_outside(
+                [seg for segs in by_file for seg in segs] if by_file
+                else gen.runtime.blenderPathSegs or [gen.runtime.blenderCoords or []],
+                map_outline_world(gen.runtime.mapObject),
+                gen.settings.pathThickness,
+            )
         if curveObjs:
             bpy.context.scene.tp3d.currentTrail = curveObjs[0]
 

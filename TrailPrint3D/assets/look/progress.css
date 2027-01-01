@@ -1,0 +1,29 @@
+/* The progress card (progress_win.py) in the new look. */
+html, body { background: #17181a; color: #f2f3f3; font-family: 'Hanken Grotesk', 'Segoe UI', system-ui, sans-serif; font-variant-numeric: tabular-nums; }
+.title { color: #f2f3f3; font-size: 13px; font-weight: 600; letter-spacing: 0; }
+.elapsed, .pct { color: #b9bcc0; font-size: 12px; }
+.ptmr { color: #8f9397; font-size: 11px; }
+.track { height: 8px; border-radius: 4px; background: #2c2f32; }
+.fill { border-radius: 4px; background: #3fcf7f; }
+#fstrip { gap: 8px 0; margin-bottom: 12px; }
+.badge { border-radius: 9px; }
+.chip-st { color: #a1a5a9; font-size: 15px; }
+.chip-st.ok, #steps .ok { color: #86cf9b; }
+.chip-st.fail { color: #ff9a95; }
+.chip-st.act { color: #f2f3f3; }
+#info-wrap { border-radius: 10px; padding: 10px 12px; background: #222427; scrollbar-color: #4b5056 transparent; }
+.phase { color: #f2f3f3; font-size: 12px; font-weight: 500; }
+.msg, .sl, .sp { color: #b9bcc0; font-size: 11px; }
+#steps .step { color: #b9bcc0; font-size: 11.5px; margin-bottom: 3px; }
+.sub-track { background: #35383c; }
+.sub-fill { background: #b9bcc0; }
+#sep { background: #35383c; margin: 8px 0 6px; }
+#cancel-btn { height: 34px; padding: 0 16px; border: 0; border-radius: 10px; background: #2c2f32; color: #f2f3f3; font-size: 13px; font-weight: 500; }
+#cancel-btn:not(:disabled):hover { background: #383c40; color: #fff; }
+#cancel-btn:disabled { color: #a1a5a9; }
+#hint { border-top-color: transparent; color: #b9bcc0; font-size: 12px; }
+#hint b { color: #f2f3f3; font-size: 12px; letter-spacing: 0; }
+/* The badges' colors are set inline, so by state through the mark beside them */
+.chip:has(.ok) .badge { background: #2f5a3c !important; }
+.chip:has(.fail) .badge { background: #6b3032 !important; }
+.chip:has(.act) .badge { background: #4b5056 !important; }

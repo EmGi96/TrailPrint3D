@@ -1,6 +1,6 @@
 #  Copyright (C) 2026  EmGi
 
-"""Patreon login for installing and updating Premium from Blender.
+"""Patreon and Thangs login for installing and updating Premium from Blender.
 
 The Worker in this repo's server/ folder (premium.trailprint3d.com) does
 the login: Blender opens /login?addon=<port>.<nonce>&edition=free|premium in
@@ -10,6 +10,11 @@ http://127.0.0.1:<port>/patreon_callback with a token. The token holds only
 an expiry and a signature (7 days, like the web app's cookie). It is kept in
 a file in Blender's config folder, so it survives addon updates, and sent as
 "Authorization: Bearer" to /download (updater.py).
+
+Thangs doesn't send the browser back, so its login works without the
+listener: Blender gets the sign-in address and a one-time code from
+/thangs/start, opens the address, and asks /thangs/check with the code every
+few seconds. The token is the same.
 """
 
 import os
@@ -21,17 +26,32 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs, urlparse
 
+import requests
+
 SITE = "https://premium.trailprint3d.com"
 DOWNLOAD_URL = SITE + "/download"
 PRIVACY_URL = SITE + "/privacy"
-LOGIN_TIMEOUT = 10 * 60  # seconds the listener waits for the browser
+RENEW_URLS = {
+    "patreon": "https://www.patreon.com/c/EmGi3D?utm_source=Blender",
+    "thangs": "https://thangs.com/designer/EmGi/memberships",
+}
+# The addon sold once on Thangs, without a membership: Thangs doesn't tell us
+# about those buyers, so they get updates from this page instead of a login.
+THANGS_MODEL_URL = (
+    "https://thangs.com/designer/EmGi/3d-model/"
+    "TrailPrint3D%20Premium%20Version%20%7C%20Blender%20Addon-1587024"
+)
+SERVICE_NAMES = {"patreon": "Patreon", "thangs": "Thangs"}
+LOGIN_TIMEOUT = 10 * 60  # seconds a login waits for the browser
+THANGS_POLL = 3  # seconds between two questions to /thangs/check
 
 _TOKEN = re.compile(r"^a1\.(\d{1,12})\.[A-Za-z0-9_-]{20,}$")
 
 # --- Login state (read from the UI draw calls) ---
 status = "idle"   # idle | waiting | ok | not_patron | error | timeout
+service = "patreon"   # the latest login's service: patreon | thangs
 _server = None
-_done = None   # the waiting listener's stop event
+_done = None   # the waiting login's stop event
 _cached = None  # the token file's content, read once (only this module writes it)
 _lock = threading.Lock()
 
@@ -71,6 +91,12 @@ def logged_in():
     return token() is not None
 
 
+def membership_inactive():
+    """The latest login found no active Premium membership. Only until
+    Blender restarts or another login starts."""
+    return status == "not_patron" and not logged_in()
+
+
 def _save(value):
     global _cached
     path = _token_path()
@@ -80,9 +106,27 @@ def _save(value):
     _cached = value
 
 
+def _accept(value):
+    """A login that succeeded: keep it, and turn Premium back on if it was
+    logged out. Raises OSError."""
+    from . import premium_switch
+
+    _save(value)
+    premium_switch.turn_on()
+
+
+def renew_url():
+    """Where to renew the membership the latest login asked about."""
+    return RENEW_URLS[service]
+
+
 def logout():
-    """Forget the login (the token file)."""
-    global status, _cached
+    """Forget the login (the token file), also one that is still under way."""
+    global status, _server, _done, _cached
+    with _lock:
+        if _done is not None:
+            _done.set()
+        _server, _done = None, None
     try:
         os.remove(_token_path())
     except FileNotFoundError:
@@ -118,7 +162,7 @@ def _make_handler(nonce, done):
             value = query.get("token", [""])[0]
             if result == "ok" and _parse(value):
                 try:
-                    _save(value)
+                    _accept(value)
                 except OSError as e:
                     print(f"TrailPrint3D: could not save the Patreon login: {e}")
                     result = "error"
@@ -156,10 +200,74 @@ def _serve(server, done):
                 _server, _done = None, None
 
 
+def _edition():
+    from . import temp
+    return "premium" if temp.PREMIUMVERSION else "free"  # counted, see server/
+
+
+def _thangs_post(path, edition, **body):
+    """The server's answer as a dict; None when it is busy or can't be
+    reached right now."""
+    try:
+        resp = requests.post(f"{SITE}{path}", params={"edition": edition}, json=body, timeout=40)
+        if resp.status_code == 429:
+            return None
+        answer = resp.json()
+    except (requests.RequestException, ValueError):
+        return None
+    return answer if isinstance(answer, dict) else None
+
+
+def _thangs_worker(done, edition, open_browser):
+    global status, _done
+    deadline = time.time() + LOGIN_TIMEOUT
+    result, value = "error", ""
+    start = _thangs_post("/thangs/start", edition) or {}
+    url, code = start.get("url"), start.get("code")
+    if isinstance(url, str) and url.startswith("https://") and code and not done.is_set():
+        if open_browser:
+            webbrowser.open(url)
+        result = "timeout"
+        while time.time() < deadline and not done.wait(THANGS_POLL):
+            answer = _thangs_post("/thangs/check", edition, code=code)
+            if answer is None or answer.get("result") == "waiting":
+                continue
+            result, value = answer.get("result"), answer.get("token", "")
+            break
+    with _lock:
+        if _done is not done:
+            return  # a newer login replaced this one
+        _done = None
+        if result == "ok" and _parse(value):
+            try:
+                _accept(value)
+            except OSError as e:
+                print(f"TrailPrint3D: could not save the Thangs login: {e}")
+                result = "error"
+        elif result == "not_member":
+            result = "not_patron"
+        elif result != "timeout":
+            result = "error"
+        status = result
+
+
+def start_thangs_login(open_browser=True):
+    """The same for Thangs. Everything that waits for the network runs in the
+    thread, so problems show up in `status`."""
+    global status, service, _server, _done
+    with _lock:
+        if _done is not None:
+            _done.set()
+        done = threading.Event()
+        _server, _done = None, done
+        status, service = "waiting", "thangs"
+    threading.Thread(target=_thangs_worker, args=(done, _edition(), open_browser), daemon=True).start()
+
+
 def start_login(open_browser=True):
     """Open the Patreon login in the browser and wait (in a thread) for it to
     come back. Returns the login URL. Non-blocking; read `status`."""
-    global status, _server, _done
+    global status, service, _server, _done
     with _lock:
         if _done is not None:
             # A login is already waiting: stop it, the new one replaces it.
@@ -168,10 +276,8 @@ def start_login(open_browser=True):
         done = threading.Event()
         server = HTTPServer(("127.0.0.1", 0), _make_handler(nonce, done))
         _server, _done = server, done
-    status = "waiting"
-    from . import temp
-    edition = "premium" if temp.PREMIUMVERSION else "free"  # counted, see server/
-    url = f"{SITE}/login?addon={server.server_address[1]}.{nonce}&edition={edition}"
+        status, service = "waiting", "patreon"
+    url = f"{SITE}/login?addon={server.server_address[1]}.{nonce}&edition={_edition()}"
     threading.Thread(target=_serve, args=(server, done), daemon=True).start()
     if open_browser:
         webbrowser.open(url)

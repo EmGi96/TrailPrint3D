@@ -1,7 +1,7 @@
 # TrailPrint3D Premium for Blender (server)
 
 A small Cloudflare Worker at `https://premium.trailprint3d.com`, independent of the web app.
-Patrons log in with Patreon from Blender (`TrailPrint3D/patreon_login.py`), and the addon
+Members log in with Patreon or Thangs from Blender (`TrailPrint3D/patreon_login.py`), and the addon
 downloads and installs the latest Premium version from here (`TrailPrint3D/updater.py`).
 How it works is described at the top of [src/index.ts](src/index.ts).
 
@@ -13,6 +13,7 @@ This folder is not part of the addon zip (`build.py` only packs `TrailPrint3D/`)
 | --- | --- |
 | `/login?addon=<port>.<nonce>&edition=free\|premium` | Starts the Patreon login (opened by Blender). |
 | `/callback` | Patreon returns here; the browser then goes back to Blender on `127.0.0.1`. |
+| `/thangs/start`, `/thangs/check` | The Thangs login, asked by Blender itself ([src/thangs.ts](src/thangs.ts)). |
 | `/download` | The newest Premium zip, with `Authorization: Bearer <token>`. |
 | `/privacy` | The privacy notice for this service. |
 
@@ -32,8 +33,15 @@ This folder is not part of the addon zip (`build.py` only packs `TrailPrint3D/`)
    npx wrangler secret put PATREON_TIER_IDS
    npx wrangler secret put PATREON_OWNER_ID      (optional)
    npx wrangler secret put SESSION_SECRET        (at least 32 random characters)
+   npx wrangler secret put THANGS_API_KEY        (the same key as the web app)
+   npx wrangler secret put THANGS_OWNER_ID       (optional, so you can log in yourself)
    ```
+   If pasting doesn't work in the terminal, add them in the Cloudflare dashboard: Workers & Pages >
+   tp3d-blender-premium > Settings > Variables and Secrets. Without `THANGS_API_KEY` the Thangs
+   login in Blender only says that it did not work.
 5. `npm run deploy`
+
+Deploy this before releasing an addon version that has the Thangs login.
 
 ## Each Premium release
 
@@ -45,7 +53,8 @@ This folder is not part of the addon zip (`build.py` only packs `TrailPrint3D/`)
 
 `npm run stats` (or `npm run stats -- --days 90`) shows daily totals: logins started, logged in
 (and how many of those came from the free addon), not a patron, errors, and downloads per version.
-Only totals are stored: no IP address, no Patreon ID, no token.
+The Thangs logins are counted the same way as `thangs_start`, `thangs_ok`, `thangs_not_member` and
+`thangs_error`. Only totals are stored: no IP address, no Patreon or Thangs ID, no token.
 
 ## Local testing
 

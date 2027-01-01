@@ -41,6 +41,10 @@ from mathutils import Vector  # type: ignore
 
 from . import constants as const
 from . import temp
+from .utils import own_modes, paint_picture
+from .utils.osm import trees as osm_trees
+from .utils.plate_settings import keep_old_border, upgrade_built_plate
+from .utils.trail_strips import PART_OF_KEY
 
 # Steps kept for the page's Undo button. Each holds a full copy of every
 # object on the page, so this is a memory bound as much as a UI one.
@@ -102,7 +106,7 @@ EXPORT_FORMATS = ("3mf", "stl", "obj")
 # their number (MAX_TREES, the spacing widens beyond it), and on a large map
 # the crowns are made wide enough to print (up to TREE_MAX_SIZE_M).
 # A tree narrower than this (two 0.4 mm nozzle lines) can't print as one.
-TREE_MIN_PRINT_MM = 0.8
+TREE_MIN_PRINT_MM = 1.0
 # Upper bound per Apply -- each tree is ~25 vertices.
 MAX_TREES = 30000
 # Crown width and spacing the page takes (m): wide enough that a map
@@ -133,8 +137,8 @@ BACKPLATE_CLIP_PROP = "BackplateClip"
 _TEXT_FIELD_KEYS = ("titlefield",) + tuple(f"textfield{i}" for i in range(1, 8))
 _ICON_KEYS = ("titleIcon",) + tuple(f"iconText{i}" for i in range(1, 8))
 BACKPLATE_SETTING_KEYS = (
-    "plateThickness", "outerBorderSize", "plateInsertValue", "plateBevel",
-    "shellWallThickness", "handleStyle", "ribbonSlots", "ribbonCutoutWidth", "ribbonSlotHeight",
+    "plateThickness", "plateBorder", "plateInsertValue", "plateBevel",
+    "shellWallThickness", "shellExtraHeight", "handleStyle", "ribbonSlots", "ribbonCutoutWidth", "ribbonSlotHeight",
     "textFont", "textSize", "textSizeTitle", "textPlacement",
 ) + _TEXT_FIELD_KEYS + _ICON_KEYS + tuple(k + "Mdi" for k in _ICON_KEYS)
 
@@ -210,6 +214,9 @@ def restore_settings(scene, settings) -> None:
             setattr(tp3d, attr, value)
         except (AttributeError, TypeError, ValueError) as e:
             print(f"[TP3D library] could not restore {attr}: {e}")
+    if isinstance(values, dict) and "outerBorderSize" in values and "plateBorder" not in values:
+        tp3d.outerBorderSize = int(values["outerBorderSize"])
+        keep_old_border(tp3d)
     page = settings.get("page")
     if isinstance(page, dict):
         try:
@@ -677,6 +684,9 @@ class Snapshot:
         # undoing anything else never reverts a palette picked meanwhile.
         self.palette = _save_palette(scene)
         self.restore_palette = False
+        # The map's stored map-file recipe from before the action, when it was
+        # recorded there (map_file.record_step) -- put back by undo.
+        self.recipe = None
 
     def mark_done(self, scene):
         """Record what the action created -- call right after it ran."""
@@ -1389,7 +1399,7 @@ def _tile_plate_outlines(map_obj, clip):
     poly = _shapely_outline(map_obj)
     if poly is None:
         return None, None
-    full = _expand_outline(poly, tp3d.objSize * tp3d.outerBorderSize / 200.0, shape=map_obj.get("Shape"))
+    full = _expand_outline(poly, tp3d.plateBorder, shape=map_obj.get("Shape"))
     rotation = float(map_obj.get("shapeRotation", 0) or 0)
     if rotation:
         full = shp_rotate(full, rotation, origin=(0, 0))
@@ -1494,7 +1504,11 @@ def backplate_settings(map_obj):
         data = json.loads(map_obj.get(BACKPLATE_SETTINGS_PROP) or "null")
     except (TypeError, ValueError):
         return None
-    return data if isinstance(data, dict) else None
+    if not isinstance(data, dict):
+        return None
+    if isinstance(data.get("settings"), dict):
+        upgrade_built_plate(data.get("plateMode"), data["settings"], map_obj.get("objSize", 100))
+    return data
 
 
 def backplate_ineligible_reason(map_obj, companions):
@@ -1815,8 +1829,28 @@ def generation_notes(map_obj):
         add("info", _rpt("Map elements came from ESA WorldCover"))
     elif elements_on and source == "OSM":
         add("info", _rpt("Map elements came from OpenStreetMap"))
+    if elements_on and source == "OSM":
+        real = osm_trees.read(map_obj)
+        status = get(osm_trees.TREES_STATUS_PROP)
+        if any(real):
+            add("info", _rpt(
+                "OpenStreetMap has {trees} trees and {rows} tree rows here: the Trees tool plants them where they stand"
+            ).format(trees=len(real[0]), rows=len(real[1])))
+        elif status == "failed":
+            add("warn", _rpt(
+                "Real trees could not be downloaded (the map data server did not answer). Generate again to get them"
+            ))
+        elif status == "too-big":
+            add("info", _rpt("Real trees are only downloaded for maps up to 6 km across"))
+        elif status == "none":
+            add("info", _rpt("OpenStreetMap has no trees mapped in this area"))
     mode = get("elementMode")
-    if elements_on and mode == "SINGLECOLORMODE_REMESH":
+    if elements_on and get(own_modes.MIXED_PROP):
+        note = _rpt("Elements had different print modes: {}").format(get("mixedModesText", ""))
+        if mode == own_modes.SINGLE:
+            note += _rpt(". Print each Single Extruder piece separately and insert it")
+        add("info", note)
+    elif elements_on and mode == "SINGLECOLORMODE_REMESH":
         add("info", _rpt("Elements were built in Single Extruder Mode (separate pieces)"))
     elif elements_on and mode == "MULTI_EXTRUDER":
         add("info", _rpt("Elements were built in Multi Extruder Mode (thin shells in recesses)"))
@@ -1860,6 +1894,35 @@ def _generation_seconds(map_obj):
     except (TypeError, ValueError):
         return None
     return seconds if math.isfinite(seconds) and seconds > 0 else None
+
+
+def is_paintable(obj) -> bool:
+    """Whether *obj* would be paint on a painted map: the map itself, and the
+    element, road, line and trail pieces cut out of it."""
+    kind = obj.get("Object type")
+    if kind == "MAP":
+        return True
+    if PART_OF_KEY in obj or kind == "BUILDINGS":
+        return False
+    if kind in {"ROADS", "TRAIL"}:
+        return _export_group(obj) == 0
+    return isinstance(obj.get("elementMode"), str)
+
+
+def paint_picture_info(map_obj, companions):
+    """(what the page needs for Compare with the painted colors, its PNG), or
+    (None, None) for a map without the picture (utils/paint_picture.py)."""
+    import zlib
+
+    picture = paint_picture.read(map_obj)
+    bounds = paint_picture.world_bounds(map_obj, picture) if picture else None
+    if bounds is None:
+        return None, None
+    # The colors as the map has them now.
+    now = map_palette(map_obj, companions)
+    colors = [(now.get(role) or old).upper() for role, old in zip(picture["roles"], picture["colors"])]
+    png = paint_picture.png(picture, colors)
+    return {"url": f"/post_process_paint.png?v={zlib.crc32(png):08x}", "bounds": bounds, "colors": colors}, png
 
 
 def map_info(context, map_obj, companions, index, tree_data=None):
@@ -1942,6 +2005,8 @@ def map_info(context, map_obj, companions, index, tree_data=None):
         "treesReason": trees_ineligible_reason(map_obj, companions),
         # No forest: Trees only plants the trees placed by hand.
         "treesNoForest": not has_forest(map_obj, companions),
+        # The trees mapped in OpenStreetMap here, or why there are none.
+        "realTrees": real_trees_info(map_obj),
         # Elements built in Single / Multi Extruder Mode: the page greys out
         # Contour Lines and Snow (recess_elements_reason), else None. Trees
         # go on those maps too, standing on the forest pieces.
@@ -2012,6 +2077,7 @@ def accessory_info(context, obj, index):
         "groundMmPerMeter": None,
         "treesReason": reason,
         "treesNoForest": False,
+        "realTrees": None,
         "recessReason": None,
         "trees": False,
         "snow": False,
@@ -2377,6 +2443,8 @@ class PostProcessSession:
             return self.apply(context, action, params, disabled)
         if kind == "export":
             return self.export(context, params.get("format"), params.get("name", ""))
+        if kind == "map_file":
+            return self.export_map_file(context, params.get("name", ""), params.get("clean") is not False)
         if kind == "save":
             return self.save(context, params.get("name", ""))
         if kind == "palette":
@@ -2484,6 +2552,7 @@ class PostProcessSession:
         return picker_server.build_color_styles_state(context.scene.tp3d)
 
     def info(self, context):
+        from . import map_file, picker_server
         from .utils import tree_memory
 
         maps, companions = self.page_objects(context)
@@ -2492,7 +2561,12 @@ class PostProcessSession:
                  else map_info(context, m, companions, i, tree_data)
                  for i, m in enumerate(maps)]
         ranges = [i["colorRange"] for i in infos if i["colorRange"]]
+        # Only for one whole map, not tiles or puzzle pieces.
+        paint, png = (paint_picture_info(maps[0], companions)
+                      if len(maps) == 1 and not (self.puzzle or self.accessory) else (None, None))
+        picker_server.set_post_process_paint(png)
         return {
+            "paintPicture": paint,
             "maps": infos,
             "colorRange": [min(r[0] for r in ranges), max(r[1] for r in ranges)] if ranges else None,
             "undo": [s.label for s in self._undo_stack],
@@ -2508,6 +2582,8 @@ class PostProcessSession:
             # Picks the page's Export choices: 3MF keeps colors, STL/OBJ don't.
             "colored": is_multicolor(maps + companions),
             "has3mf": bool(temp.has3mf),
+            # The Export Map File button: {"available", "reason", "hasTrail"}.
+            "mapFile": map_file.status(self.current_collection(context)),
             # What the page's export-name field starts with.
             "exportName": default_export_name(context, maps) if maps else "",
             # The palette dropdown: every palette (built-in and saved), the
@@ -2626,9 +2702,34 @@ class PostProcessSession:
                 "{count} part(s) were not exported.").format(count=len(paths) - len(written))})
         return {"messages": messages}
 
+    def export_map_file(self, context, name="", clean=True):
+        """Write the shown map's map file (map_file) into the export folder.
+        *clean*: without the personal data in its trails."""
+        from . import addon_preferences, map_file
+        from . import export as tp3d_export
+
+        maps = self.maps(context)
+        collection = self.current_collection(context)
+        state = map_file.status(collection)
+        if not state["available"]:
+            return {"messages": [{"level": "ERROR", "text": state["reason"]}]}
+        folder = addon_preferences.get_export_folder(context.scene.tp3d)
+        folder = bpy.path.abspath(folder) if folder else ""
+        if not os.path.isdir(folder):
+            return {"messages": [{"level": "ERROR", "text": _rpt("Choose an export folder first.")}]}
+        name = " ".join(str(name or "").split()) or default_export_name(context, maps)
+        path = os.path.join(folder, tp3d_export._sanitize_filename(name) + map_file.EXTENSION)
+        try:
+            map_file.write(path, map_file.build(collection, maps[0], clean))
+        except (map_file.MapFileError, OSError) as exc:
+            return {"messages": [{"level": "ERROR", "text": str(exc)}]}
+        return {"messages": [{"level": "INFO", "text": _rpt("Exported {file}").format(
+            file=os.path.basename(path)) + "\n" + os.path.dirname(path)}]}
+
     def write_glb(self, context, path):
         maps, companions = self.page_objects(context)
         map_names = {m.name for m in maps}
+        names = {o.name for o in maps + companions}
         # The page's Hide Backplate button hides these.
         backplate = {p.name for m in maps for p in backplate_parts(m, companions)}
         parts = []
@@ -2644,7 +2745,11 @@ class PostProcessSession:
                 # 0 on its own -- the exploded view lifts only what is
                 # printed apart. None: not recorded.
                 "exportGroup": _export_group(obj),
+                # The piece printed apart from the map it is a part of.
+                "printsWith": obj.get(PART_OF_KEY) if obj.get(PART_OF_KEY) in names else None,
                 "backplate": obj.name in backplate,
+                # Compare with the painted colors recolors these.
+                "paintable": is_paintable(obj),
             }))
         parts.extend(_satellite_preview_parts(context, maps, bool(bpy.app.debug)))
         return write_scene_glb(path, parts, context.evaluated_depsgraph_get())
@@ -2666,6 +2771,11 @@ class PostProcessSession:
                 "Undo history was reset because the scene was changed in Blender (Ctrl+Z or a file reload).")}]}
         _ensure_object_mode(context)
         snapshot.restore(context.scene)
+        collection = self.current_collection(context)
+        if snapshot.recipe is not None and collection is not None:
+            from .map_file import RECIPE_PROP
+
+            collection[RECIPE_PROP] = snapshot.recipe
         _select_only(context, self.maps(context))
         bpy.ops.ed.undo_push(message="Post-processing: Undo")
         self.mark_changed()
@@ -2763,11 +2873,16 @@ class PostProcessSession:
                     obj["Addon"] = const.ADDON_NAME
                 if keep_together:
                     move_to_collection(obj, home)
+        # What the map file (map_file) needs to do this again.
+        if home is not None:
+            from . import map_file
+
+            snapshot.recipe = map_file.record_step(home, action, params, maps[0])
         self._push(snapshot)
         bpy.ops.ed.undo_push(message=f"Post-processing: {self._LABELS[action]}")
         self.mark_changed()
         messages.insert(0, {"level": "INFO", "text": _rpt("{action} applied.").format(action=self._LABELS[action])})
-        return {"rebuild": True, "messages": messages}
+        return {"rebuild": True, "applied": True, "messages": messages}
 
     @staticmethod
     def _run(proxy, func, context, messages, *args):
@@ -2877,14 +2992,15 @@ class PostProcessSession:
         return "FINISHED" in result
 
     def _apply_dovetails(self, context, maps, companions, params, messages):
-        from .operators import CONNECTOR_MIN_OBJ_SIZE, add_map_connectors, dovetail_cutout
+        from .operators import add_map_connectors, dovetail_cutout, dovetail_obj_size
+        from .utils.accessories.medal_holder import dovetail_size
 
         sides_by_map = params.get("sides") or {}
         cut = 0
-        # (map, number of connectors) for every map that got its cut: one
-        # connector per cut edge, so the map can be joined to another one.
+        # (map, number of connectors, their dovetail size) for every map that
+        # got its cut: one connector per cut edge, so the map can be joined
+        # to another one.
         connector_owners = []
-        too_small = False
         for obj in maps:
             base = base_object(obj, companions)
             if base.get("Dovetail") or (base.get("Shape") or obj.get("Shape")) not in DOVETAIL_SHAPES:
@@ -2892,40 +3008,32 @@ class PostProcessSession:
             sides = {int(i) for i in sides_by_map.get(obj.name, [])}
             if not sides:
                 continue
-            obj_size = base.get("objSize")
-            if obj_size is None:
-                obj_size = max(base.dimensions.x, base.dimensions.y)
+            obj_size = dovetail_obj_size(base)
             _select_only(context, [base])
-            if dovetail_cutout(base, sides=sides):
+            if dovetail_cutout(base, sides=sides, obj_size=obj_size):
                 cut += 1
-                if obj_size > CONNECTOR_MIN_OBJ_SIZE:
-                    connector_owners.append((obj, len(sides)))
-                else:
-                    too_small = True
+                connector_owners.append((obj, len(sides), dovetail_size(obj_size)))
             else:
                 messages.append({"level": "WARNING", "text": _rpt(
                     "{name}: the dovetail cut failed.").format(name=base.name)})
         if not cut:
             messages.append({"level": "WARNING", "text": _rpt("No dovetail cutouts were added")})
             return False
-        if too_small:
-            messages.append({"level": "WARNING", "text": _rpt(
-                "Dovetail connectors only fit maps larger than 75 mm; smaller maps got none.")})
         self._add_dovetail_connectors(context, maps, companions, connector_owners, add_map_connectors)
         return True
 
     @staticmethod
     def _add_dovetail_connectors(context, maps, companions, owners, add_map_connectors):
-        """Lay the connectors for *owners* ((map, count) pairs) out in one
+        """Lay the connectors for *owners* ((map, count, dovetail size)) out in one
         block beside the page's maps and their parts, for pieces placed edge
         to edge (0 mm apart). Each is tied to its map by PARENT (and the
         map's MultitileIndex, if any), so it stays on the page with it."""
-        total = sum(count for _obj, count in owners)
-        if not total:
+        sizes = [size for _obj, count, size in owners for _i in range(count)]
+        if not sizes:
             return
         beside = [o for o in (*maps, *companions) if o.type == "MESH"]
-        connectors = iter(add_map_connectors(beside, total, 0))
-        for obj, count in owners:
+        connectors = iter(add_map_connectors(beside, len(sizes), 0, sizes=sizes))
+        for obj, count, _size in owners:
             for _i in range(count):
                 connector = next(connectors, None)
                 if connector is None:
@@ -3199,9 +3307,10 @@ class PostProcessSession:
             settings=SimpleNamespace(
                 flags=frozenset(), shapeExtrasActive=True, shape=shape,
                 plateMode=plate_mode, textLayout=text_layout,
-                textPlacement=tp3d.textPlacement, outerBorderSize=tp3d.outerBorderSize,
+                textPlacement=tp3d.textPlacement, plateBorder=tp3d.plateBorder,
                 plateThickness=tp3d.plateThickness, plateBevel=tp3d.plateBevel,
                 plateInsertValue=tp3d.plateInsertValue, shellWallThickness=tp3d.shellWallThickness,
+                shellExtraHeight=tp3d.shellExtraHeight,
                 tolerance=tp3d.tolerance, shapeRotation=rotation,
                 xTerrainOffset=0.0, yTerrainOffset=0.0, plateClip=clip, textFields=text_fields,
                 ribbonSlots=tp3d.ribbonSlots, ribbonCutoutWidth=tp3d.ribbonCutoutWidth,
@@ -3322,15 +3431,14 @@ class PostProcessSession:
             hidden = bool(params.get("plateHidden", False))
             targets = [underside_target(t, companions, hidden) for t in targets]
         pieces = [obj] + [_duplicate(obj) for _ in targets[1:]]
+        errors = []
         for target, piece in zip(targets, pieces):
             context.scene.cursor.location = target.location.copy()
             low, high = getHighestLowest(target)
             piece.location.z = (low - 0.2) if bottom else (high + 0.2)
-            error = finish_text_placement(context, target, piece, bottom, operation, color,
-                                          **self._bottom_fit(context, operation))
-            if error:
-                raise RuntimeError(error)
-        return True
+            errors.append(finish_text_placement(context, target, piece, bottom, operation, color,
+                                                **self._bottom_fit(context, operation)))
+        return _any_placed(errors)
 
     def _apply_svg(self, context, maps, companions, params, messages):
         from .operators import finish_svg_placement
@@ -3345,7 +3453,7 @@ class PostProcessSession:
         scale = float(params.get("scale", 1.0))
         context.scene.cursor.location = map_obj.location.copy()
         _select_only(context, [map_obj])
-        svg = importSVGtoMerge(map_obj, svg_path)
+        svg = importSVGtoMerge(map_obj, svg_path, _svg_size(params))
         if svg is None:
             raise RuntimeError(_rpt("The SVG file has no usable shapes."))
         svg.data.materials.clear()
@@ -3364,6 +3472,7 @@ class PostProcessSession:
             hidden = bool(params.get("plateHidden", False))
             targets = [underside_target(t, companions, hidden) for t in targets]
         pieces = [svg] + [_duplicate(svg) for _ in targets[1:]]
+        errors = []
         for target, piece in zip(targets, pieces):
             if "highestZ" in target and "minThickness" in target:
                 top = target["highestZ"] + target["minThickness"] + 0.5 + target.location.z
@@ -3373,12 +3482,9 @@ class PostProcessSession:
                 low, top = low - 0.2, top + 0.2
             piece.location.z = low if bottom else top
             context.scene.cursor.location = target.location.copy()
-            error = finish_svg_placement(context, target, piece, bottom, operation, color,
-                                         **self._bottom_fit(context, operation))
-            if error:
-                # Fails the action -- the scene is put back, the page shows why.
-                raise RuntimeError(error)
-        return True
+            errors.append(finish_svg_placement(context, target, piece, bottom, operation, color,
+                                               **self._bottom_fit(context, operation)))
+        return _any_placed(errors)
 
     def _apply_heightmap(self, context, maps, companions, params, messages):
         if not temp.PREMIUMVERSION:
@@ -3484,14 +3590,22 @@ class PostProcessSession:
     @staticmethod
     def _tree_params(params):
         """(crown width m, spacing m, shape, seed) from a page request."""
-        size_m = min(max(float(params.get("size", 8.0)), 2.0), TREE_MAX_SIZE_M)
-        spacing_m = min(max(float(params.get("spacing", 10.0)), 1.0), TREE_MAX_SPACING_M)
+        size_m = min(max(float(params.get("size", 18.0)), 2.0), TREE_MAX_SIZE_M)
+        spacing_m = min(max(float(params.get("spacing", 18.0)), 1.0), TREE_MAX_SPACING_M)
         shape = params.get("shape", "mixed")
         try:
             seed = max(0, int(params.get("seed", 0)))
         except (TypeError, ValueError):
             seed = 0
         return size_m, spacing_m, shape if shape in TREE_SHAPES else "mixed", seed
+
+    @staticmethod
+    def _wants_real_trees(map_obj, params):
+        """Whether the trees mapped in OpenStreetMap go on *map_obj*: not a
+        second time on a map that already has trees."""
+        return bool(params.get("osm", True)) and not map_obj.get(TREES_PROP) and any(
+            osm_trees.read(map_obj)
+        )
 
     @staticmethod
     def _tree_problem(map_obj, companions):
@@ -3509,7 +3623,6 @@ class PostProcessSession:
         added_by_map = params.get("add") or {}
         depsgraph = context.evaluated_depsgraph_get()
         planted = 0
-        thin = False
         # Maps without forest (or with trees already) and no tree placed by
         # hand on them: nothing to plant -- only worth a word if no other
         # map got trees either.
@@ -3523,17 +3636,27 @@ class PostProcessSession:
                 if map_obj.get(TREES_PROP):
                     planted_before.append(map_obj)
                     continue
-                if not has_forest(map_obj, companions):
+                if not self._wants_real_trees(map_obj, params) and not has_forest(map_obj, companions):
                     bare.append(map_obj)
                     continue
-            thin = thin or size_m * ground_mm_per_meter(map_obj) < TREE_MIN_PRINT_MM
             skip = {str(k) for k in (skip_by_map.get(map_obj.name) or [])}
             had_trees = bool(map_obj.get(TREES_PROP))
             memory = {"hand": [], "off": []}
+            stats = {}
             planted += plant_trees(map_obj, companions, depsgraph, size_m, spacing_m,
                                    shape, messages, skip=skip, seed=seed,
                                    added=added_by_map.get(map_obj.name) or (),
-                                   memory_out=memory)
+                                   memory_out=memory, real=self._wants_real_trees(map_obj, params),
+                                   stats=stats)
+            if stats.get("mapped"):
+                messages.append({"level": "INFO", "text": _real_trees_text(map_obj, stats)})
+            if stats.get("thin"):
+                text = _rpt("{name}: {count} of the trees are narrower than 1 mm and may not print.").format(
+                    name=map_obj.name, count=stats["thin"])
+                need = math.ceil(TREE_MIN_PRINT_MM / ground_mm_per_meter(map_obj))
+                if need > size_m:
+                    text += " " + _rpt("Widen the crowns to at least {m} m.").format(m=need)
+                messages.append({"level": "WARNING", "text": text})
             from .utils import tree_memory
 
             # Remembered for a regenerated map (utils/tree_memory.py): a
@@ -3547,8 +3670,6 @@ class PostProcessSession:
             messages.extend({"level": "INFO", "text": _rpt(
                 "{name}: already has trees -- click open ground in the preview to add more."
             ).format(name=m.name)} for m in planted_before)
-        if thin:
-            messages.append({"level": "WARNING", "text": _rpt("Trees may be too thin for printing")})
         return planted > 0
 
     # -- previews (nothing in the scene changes) ------------------------
@@ -3770,7 +3891,7 @@ class PostProcessSession:
     def _preview_trees(self, context, params, disabled=()):
         """Where Apply would put the trees: per map, flat
         [x, y, ground z, lowest z, radius, pine 0/1, rotation, cell i,
-        cell j, TREE_GRID / TREE_FILL / TREE_HAND, ...] in world mm
+        cell j, TREE_GRID / TREE_FILL / TREE_HAND / TREE_REAL, ...] in world mm
         ("stride" values per tree), the color they print in, and the points
         placed by hand that have no room for a tree ("rejected"). Nothing
         in the scene changes."""
@@ -3789,8 +3910,13 @@ class PostProcessSession:
                 result.append(entry)
                 continue
             forest, probe = self._tree_probe(context, map_obj, companions)
-            trees = place_trees(map_obj, probe, size_m, spacing_m, shape, entry["messages"],
-                                seed=seed) if _spreads(forest) else []
+            trees = []
+            if self._wants_real_trees(map_obj, params):
+                trees, entry["mapped"] = place_real_trees(map_obj, probe, size_m, shape, seed=seed)
+                entry["real"] = len(trees)
+            if _spreads(forest):
+                trees += place_trees(map_obj, probe, size_m, spacing_m, shape, entry["messages"],
+                                     seed=seed, real=trees)
             added = added_by_map.get(map_obj.name) or ()
             if added:
                 hand, entry["rejected"] = hand_placed_trees(map_obj, probe, size_m, shape, added, seed=seed)
@@ -3808,7 +3934,7 @@ class PostProcessSession:
         return {"trees": result, "stride": 10, "pineHeight": _PINE_HEIGHT, "roundHeight": _ROUND_HEIGHT}
 
     def _preview_magnets(self, context, params, disabled=()):
-        from .operators import TP3D_OT_magnet_holes
+        from .operators import TP3D_OT_magnet_holes, dovetail_reaches
         from .utils.magnet_layout import dovetail_footprints, magnet_layout
         from .utils.outline import get_bottom_outline, rotation_of
 
@@ -3829,7 +3955,7 @@ class PostProcessSession:
                 rotation = rotation_of(base, tp3d.shapeRotation)
                 blocked = None
                 if base.get("Dovetail") and "objSize" in base:
-                    blocked = dovetail_footprints(base["objSize"], shape, rotation)
+                    blocked = dovetail_footprints(base["objSize"], shape, rotation, dovetail_reaches(base))
                 centers = magnet_layout(outline, count, diameter, margin, blocked=blocked,
                                         shape=shape, rotation_deg=rotation)
                 mw = base.matrix_world
@@ -3870,7 +3996,7 @@ class PostProcessSession:
         context.scene.cursor.location = (0.0, 0.0, 0.0)
         svg = None
         try:
-            svg = importSVGtoMerge(maps[0] if maps else None, svg_path)
+            svg = importSVGtoMerge(maps[0] if maps else None, svg_path, _svg_size(params))
             if svg is None:
                 return {"triangles": [], "error": _rpt("The SVG file has no usable shapes.")}
             return {"triangles": _flat_triangles(svg, context)}
@@ -3971,6 +4097,15 @@ def maps_covered_by(context, obj, maps, primary):
     return covered
 
 
+def _any_placed(errors):
+    """True when a shape got onto one of its tiles (*errors*: None or a
+    message for each); else the action fails -- the scene is put back, the
+    page shows why."""
+    if all(errors):
+        raise RuntimeError(errors[0])
+    return True
+
+
 def _off_tiles_only_message():
     return {"level": "WARNING", "text": _rpt(
         "It only lies on tiles that are switched off. Click a tile in the 3D view to switch it back on.")}
@@ -4033,6 +4168,13 @@ def _duplicate(obj):
     return copy
 
 
+def _svg_size(params):
+    """Longest side in mm of an SVG at Scale 1, or None for a map file's step
+    from before the page sent one (it keeps the size it was made with)."""
+    size = float(params.get("svgSize") or 0)
+    return size if 0 < size <= 1000 else None
+
+
 def _flat_triangles(obj, context):
     """Upward-facing triangles of *obj* as a flat [x0, y0, x1, y1, ...]
     list in its local frame -- the 2D shape the page previews."""
@@ -4071,14 +4213,17 @@ SNOW_PROP = "Snow"
 # on a slope.
 _TREE_SINK_MM = 0.25
 # Height / crown width.
-_PINE_HEIGHT = 2.4
+_PINE_HEIGHT = 1.8
 _ROUND_HEIGHT = 1.5
 _TREE_SIDES = 8
 # (radius factor, height fraction) per ring, bottom up; -1 is the sunk
-# bottom ring, 0 the lowest ground under the crown. Every ring is no wider
-# than ~30° out from the one below it, so they print without supports.
+# bottom ring, 0 the lowest ground under the crown. No ring sticks out more
+# than 45° from the one below it, so they print without supports. The pine is
+# a fir with three tiers and a flat tip: a point is thinner than a nozzle.
 _TREE_PROFILES = {
-    "pine": [(1.0, -1.0)],
+    "pine": [
+        (1.0, -1.0), (1.0, 0.0), (0.55, 0.32), (0.84, 0.403), (0.42, 0.68), (0.64, 0.745), (0.24, 1.0),
+    ],
     "round": [(0.55, -1.0), (0.55, 0.0), (1.0, 0.3), (0.85, 0.65), (0.45, 0.9)],
 }
 # Where a tree's full crown doesn't fit (a thin forest strip), these
@@ -4110,6 +4255,54 @@ def _role_srgb(material):
     from .utils.color import material_to_srgb
 
     return tuple(material_to_srgb(material)) if material is not None else None
+
+
+def _color_mask(flat, rgb):
+    """Which pixels of *flat* (N, 4) floats are within 2 of *rgb* (0-255) in
+    every channel -- the first channel over the whole image, the others only
+    where that one matched."""
+    idx = np.flatnonzero(np.abs(np.rint(flat[:, 0] * 255.0) - float(rgb[0])) <= 2.0)
+    for channel in (1, 2):
+        idx = idx[np.abs(np.rint(flat[idx, channel] * 255.0) - float(rgb[channel])) <= 2.0]
+    mask = np.zeros(len(flat), dtype=bool)
+    mask[idx] = True
+    return mask
+
+
+# Lines painted on the map (Paint Roads, Paint Trail): no tree stands on them.
+_LINE_ROLES = ("ROADS", "TRAIL", "YELLOW")
+
+
+def _painted_lines(map_obj, forest):
+    """Where roads and trails are painted on *map_obj*: (material slots,
+    mask of its paint texture's pixels or None)."""
+    from . import operators
+    from .utils.color_styles import (
+        material_role,
+        material_role_colors,
+        read_mesh_color_roles,
+    )
+
+    mesh = map_obj.data
+    slots = {i for i, m in enumerate(mesh.materials) if material_role(m) in _LINE_ROLES}
+    if operators._paint_texture_state(mesh) != "texture":
+        return slots, None
+    image = _paint_image(map_obj)
+    if image is None or not image.size[0]:
+        return slots, None
+    roles = read_mesh_color_roles(mesh, material_role_colors())
+    # A color that something else on the map has as well says nothing.
+    others = {tuple(c) for role, c in roles.items() if role not in _LINE_ROLES}
+    colors = {tuple(roles[r]) for r in _LINE_ROLES if r in roles} - others
+    pixels = forest.get("pixels")
+    if pixels is None:
+        pixels = np.empty(len(image.pixels), dtype=np.float32)
+        image.pixels.foreach_get(pixels)
+    flat = pixels.reshape(-1, 4)
+    mask = np.zeros(len(flat), dtype=bool)
+    for color in colors:
+        mask |= _color_mask(flat, color)
+    return slots, mask.reshape((image.size[1], image.size[0])) if mask.any() else None
 
 
 def forest_source(map_obj, companions, check_only=False):
@@ -4151,17 +4344,9 @@ def forest_source(map_obj, companions, check_only=False):
             return {"kind": "texture"}
         pixels = np.empty(len(image.pixels), dtype=np.float32)
         image.pixels.foreach_get(pixels)
-        flat = pixels.reshape(-1, 4)
-        # Within 2 of the forest color in every channel -- the first channel
-        # over the whole image, the others only where that one matched.
-        idx = np.flatnonzero(np.abs(np.rint(flat[:, 0] * 255.0) - float(forest[0])) <= 2.0)
-        for channel in (1, 2):
-            near = np.abs(np.rint(flat[idx, channel] * 255.0) - float(forest[channel])) <= 2.0
-            idx = idx[near]
-        if not len(idx):
+        mask = _color_mask(pixels.reshape(-1, 4), forest)
+        if not mask.any():
             return None
-        mask = np.zeros(len(flat), dtype=bool)
-        mask[idx] = True
         mask = mask.reshape((image.size[1], image.size[0]))
         pixels = pixels.reshape((image.size[1], image.size[0], 4))
         return {"kind": "texture", "image": image, "pixels": pixels, "mask": mask,
@@ -4296,7 +4481,15 @@ def recess_elements_reason(map_obj):
     found (WorldCover areas only, nothing on the spot...) or Map Elements
     off, the map is plain. The trail's recess doesn't count, as before.
     Puzzle pieces (their elements may be joined into them) go by the mode."""
+    from .utils.osm.extras import FLUSH_ROADS_PROP
+
+    if map_obj.get(FLUSH_ROADS_PROP):
+        return _rpt("Not for maps with roads flush with the terrain")
     kind = _recess_kind(map_obj)
+    if kind and map_obj.get(own_modes.MIXED_PROP):
+        if kind == "MULTI_EXTRUDER":
+            return _rpt("Not for maps with elements in Multi Extruder Mode")
+        return _rpt("Not for maps with elements in Single Extruder Mode")
     if kind == "EXTRAS_SEM":
         return _rpt("Not for maps with the Extras in Single Extruder Mode")
     if kind == "SINGLECOLORMODE_REMESH":
@@ -4327,13 +4520,21 @@ def _recess_kind(map_obj):
 
 def snow_reason(map_obj):
     """Why Procedural Snow can't go on *map_obj*, or None. Unlike Contour
-    Lines it goes on Multi Extruder maps: the snow is painted onto the
-    terrain and onto the tops of the element shells in its recesses
-    (snow_shells). Not on Multi Extruder puzzle pieces, whose shells may
-    be joined into them."""
-    if _recess_kind(map_obj) == "MULTI_EXTRUDER" and "PuzzleRow" not in map_obj:
+    Lines it goes on Multi Extruder maps and maps with flush roads: the snow
+    is painted onto the terrain and onto the tops of the element shells in
+    its recesses (snow_shells). Not on puzzle pieces made that way, whose
+    shells may be joined into them, and not with a Single Extruder piece."""
+    reason = recess_elements_reason(map_obj)
+    if reason is None or "PuzzleRow" in map_obj:
+        return reason
+    single = _recess_element_piece(map_obj, "SINGLECOLORMODE_REMESH")
+    if single is None:
         return None
-    return recess_elements_reason(map_obj)
+    if map_obj.get(own_modes.MIXED_PROP):
+        return _rpt("Not for maps with elements in Single Extruder Mode")
+    if single.get("LineKind") and map_obj.get("elementMode") != "SINGLECOLORMODE_REMESH":
+        return _rpt("Not for maps with the Extras in Single Extruder Mode")
+    return _rpt("Not for maps generated in Single Extruder Mode")
 
 
 # Multi Extruder shells snow never covers (snow.PROTECTED_ROLES).
@@ -4341,13 +4542,13 @@ _SNOW_PROTECTED_KINDS = {"WATER", "ROADS", "BUILDINGS", "TRAIL"}
 
 
 def snow_shells(map_obj, companions):
-    """(shells, covers) for a Multi Extruder map. shells: the element shells
+    """(shells, covers) for a map with parts in its recesses. shells: the element shells
     seated in its recesses that snow goes on (forest, scree, glacier, ...,
     not water); covers: every piece lying in or on it (shells, roads,
     buildings, the trail), whose map faces underneath can't be seen."""
     from .utils.osm.extras import EXTRA_KIND_NAMES
 
-    if _recess_kind(map_obj) != "MULTI_EXTRUDER" or "PuzzleRow" in map_obj:
+    if recess_elements_reason(map_obj) is None or "PuzzleRow" in map_obj:
         return [], []
     box = [_world_bounds(map_obj)]
     pieces = _ELEMENT_KINDS | set(EXTRA_KIND_NAMES) | {"BUILDINGS", "TRAIL"}
@@ -4366,17 +4567,18 @@ def snow_shells(map_obj, companions):
     return shells, covers
 
 
-def _recess_element_piece(map_obj):
+def _recess_element_piece(map_obj, mode=None):
     """An element piece seated in a recess of *map_obj* (_fills_map_recess:
     not the trail, not Color by Height's pieces), hidden ones included --
-    their recess is still cut. None if it has none."""
+    their recess is still cut. None if it has none. *mode*: only one of that
+    element mode."""
     home = home_collection(map_obj)
     candidates = home.all_objects if home is not None else bpy.context.scene.objects
     box = None
     for obj in candidates:
         if obj == map_obj or obj.get("Object type") == "TRAIL" or obj.get("IsMountainPiece"):
             continue
-        if not _fills_map_recess(obj):
+        if not _fills_map_recess(obj) or (mode and obj.get("elementMode") != mode):
             continue
         if getattr(obj.get("PARENT"), "name", None) == map_obj.name:
             return obj
@@ -4405,7 +4607,7 @@ def _fills_map_recess(obj) -> bool:
     if kind == "TRAIL":
         return bool(obj.get("singleColorModeTrail")) and not obj.get("extrudedTrail")
     if kind == "ROADS" and obj.get("elementMode") == "MULTI_EXTRUDER":
-        return False  # sits on the map, like Paint roads (roads_cut_into_map)
+        return False  # sits on the map, like Paint roads
     if kind in _ELEMENT_KINDS or kind in EXTRA_KIND_NAMES:
         return obj.get("elementMode") in _RECESS_FILL_MODES
     return False
@@ -4520,6 +4722,7 @@ class _SurfaceProbe:
         if self.map is None:
             raise RuntimeError(_rpt("The map has no faces."))
         self.map_bvh = _bvh(self.map)
+        self.line_slots, self.line_mask = _painted_lines(map_obj, forest)
         self.forest_bvh = None
         if forest["kind"] == "objects":
             data = _world_triangles(forest["objects"], depsgraph)
@@ -4572,7 +4775,9 @@ class _SurfaceProbe:
         return self.recess_bvh.find_nearest(
             Vector((x, y, 0.0)), reach + self.recess_clearance)[0] is not None
 
-    def _texture_forest(self, index, loc):
+    def _in_mask(self, mask, index, loc):
+        """Whether the map's texture pixel at *loc* (on triangle *index*) is
+        set in *mask*."""
         co, tris, loops, _mats, uv = self.map
         if uv is None:
             return False
@@ -4585,7 +4790,6 @@ class _SurfaceProbe:
         w1 = (v2[0] * v1[1] - v1[0] * v2[1]) / den
         w2 = (v0[0] * v2[1] - v2[0] * v0[1]) / den
         u, v = (1.0 - w1 - w2) * uv[loops[index][0]] + w1 * uv[loops[index][1]] + w2 * uv[loops[index][2]]
-        mask = self.forest["mask"]
         h, w = mask.shape
         px = min(max(int(u * w), 0), w - 1)
         py = min(max(int(v * h), 0), h - 1)
@@ -4601,11 +4805,14 @@ class _SurfaceProbe:
             return None  # in a recess, or at its edge
         normal, index = hit
         z = loc.z
+        on_line = int(self.map[3][index]) in self.line_slots or (
+            self.line_mask is not None and self._in_mask(self.line_mask, index, loc))
         kind = self.forest["kind"]
         if kind == "objects":
             floc, fhit = self._down(self.forest_bvh, x, y)
             if floc is not None and floc.z >= z - 0.05:
                 z, normal = floc.z, fhit[0]
+                on_line = False  # the piece covers what is painted there
             elif forest:
                 return None
         elif not forest:
@@ -4615,13 +4822,16 @@ class _SurfaceProbe:
         elif kind == "faces":
             if int(self.map[3][index]) not in self.forest["slots"]:
                 return None
-        elif not self._texture_forest(index, loc):
+        elif not self._in_mask(self.forest["mask"], index, loc):
             return None
         gloc, ghit = self._down(self.ground_bvh, x, y)
         if gloc is not None and gloc.z >= z - 0.05:
             if forest:
                 return None  # a city / farmland / ... piece, not forest
             z, normal = gloc.z, ghit[0]
+            on_line = False
+        if on_line:
+            return None  # a painted road or trail
         if normal.z < 0.4:
             return None  # a cliff
         oloc, _ohit = self._down(self.obstacle_bvh, x, y)
@@ -4649,9 +4859,10 @@ def _hash01(i, j, k, seed=0):
 
 
 # A tree's last value says where it came from: the spacing grid, the
-# gap-filling pass, or a click on the page (then its cells are (index, 0)).
-TREE_GRID, TREE_FILL, TREE_HAND = 0, 1, 2
-_TREE_KEY_PREFIX = {TREE_GRID: "", TREE_FILL: "f:", TREE_HAND: "a:"}
+# gap-filling pass, a click on the page (then its cells are (index, 0)), or
+# OpenStreetMap: (index, 0) for a tree, (index, row + 1) in a tree row.
+TREE_GRID, TREE_FILL, TREE_HAND, TREE_REAL = 0, 1, 2, 3
+_TREE_KEY_PREFIX = {TREE_GRID: "", TREE_FILL: "f:", TREE_HAND: "a:", TREE_REAL: "o:"}
 
 
 def tree_key(tree):
@@ -4699,26 +4910,36 @@ def _tree_memory_for(map_obj, data):
 
 
 def plant_trees(map_obj, companions, depsgraph, size_m, spacing_m, shape, messages,
-                skip=(), seed=0, added=(), memory_out=None):
+                skip=(), seed=0, added=(), memory_out=None, real=False, stats=None):
     """Spread trees over *map_obj*'s forest, plus one at each world XY in
     *added* (placed by hand), and add them as one TREES part, leaving out
     the trees whose tree_key is in *skip*; the forest ground takes the
-    map's base color. Returns the number of trees planted.
+    map's base color. Returns the number of trees planted. *real*: also the
+    ones mapped in OpenStreetMap. *stats* gets {"mapped", "real", "thin"}.
 
     *memory_out* ({"hand": [], "off": []}) gets the world XY of the trees
     placed by hand that got room, and of the forest trees left out --
     what utils/tree_memory.py remembers."""
     forest = tree_source(map_obj, companions)
     spread = _spreads(forest)
-    if not spread and not added:
+    if not spread and not added and not real:
         return 0  # _apply_trees says so if nothing was planted anywhere
     probe = _SurfaceProbe(map_obj, companions, forest, depsgraph)
-    trees = place_trees(map_obj, probe, size_m, spacing_m, shape, messages, seed=seed) if spread else []
+    trees, mapped = place_real_trees(map_obj, probe, size_m, shape, seed=seed) if real else ([], 0)
+    if stats is not None:
+        stats.update(mapped=mapped, real=len(trees))
+    if spread:
+        trees += place_trees(map_obj, probe, size_m, spacing_m, shape, messages, seed=seed, real=trees)
     if added:
         hand, rejected = hand_placed_trees(map_obj, probe, size_m, shape, added, seed=seed)
         trees += hand
         if rejected:
             messages.append({"level": "WARNING", "text": _no_room_text(map_obj, len(rejected))})
+    if not trees and mapped and not spread:
+        messages.append({"level": "WARNING", "text": _rpt(
+            "{name}: no room for the OpenStreetMap trees (on roads, buildings or steep ground)."
+        ).format(name=map_obj.name)})
+        return 0
     if not trees:
         messages.append({"level": "WARNING", "text": _rpt(
             "{name}: no forest area is large enough for a tree of this size."
@@ -4734,6 +4955,8 @@ def plant_trees(map_obj, companions, depsgraph, size_m, spacing_m, shape, messag
                 "{name}: every tree is switched off.").format(name=map_obj.name)})
             return 0
 
+    if stats is not None:
+        stats["thin"] = sum(1 for t in trees if 2.0 * t[4] < TREE_MIN_PRINT_MM - 1e-6)
     obj = _build_tree_object(map_obj, trees, forest)
     obj.data.materials.append(_tree_material(forest))
     map_obj[TREES_PROP] = True
@@ -4759,12 +4982,13 @@ def forest_hex(forest):
     return srgb_to_hex(rgb) if rgb else None
 
 
-def _fit_crown(probe, x, y, radius, forest=True, zc=None):
+def _fit_crown(probe, x, y, radius, forest=True, zc=None, foot=1.0):
     """(ground z, lowest z under the crown, radius) of the widest crown up
     to *radius* that stands entirely on open ground at (x, y) -- forest
     ground unless *forest* is False -- or None. Narrow strips get a smaller
     tree rather than none, but never one too thin to print. *zc*: the
-    ground at (x, y) when already probed."""
+    ground at (x, y) when already probed. *foot*: the part of the radius
+    that needs open ground under it."""
     if zc is None:
         zc = probe.probe(x, y, forest)
     if zc is None:
@@ -4772,10 +4996,11 @@ def _fit_crown(probe, x, y, radius, forest=True, zc=None):
     min_r = TREE_MIN_PRINT_MM / 2.0
     sizes = [radius] + [max(radius * f, min_r) for f in _TREE_SHRINK if radius > min_r]
     for r in dict.fromkeys(sizes):
-        if probe.near_recess(x, y, r):
+        if probe.near_recess(x, y, r * foot):
             continue  # the crown would hang over a recess, its foot reach down in
         heights = [zc]
-        for dx, dy in ((r, 0.0), (-r, 0.0), (0.0, r), (0.0, -r)):
+        reach = r * foot
+        for dx, dy in ((reach, 0.0), (-reach, 0.0), (0.0, reach), (0.0, -reach)):
             z = probe.probe(x + dx, y + dy, forest)
             if z is None:
                 break
@@ -4845,7 +5070,91 @@ def hand_placed_trees(map_obj, probe, size_m, shape, points, seed=0):
     return trees, rejected
 
 
-def place_trees(map_obj, probe, size_m, spacing_m, shape, messages, seed=0):
+def place_real_trees(map_obj, probe, size_m, shape, seed=0):
+    """The trees and tree rows mapped in OpenStreetMap (utils/osm/trees.py), on
+    any ground, as wide as they are there: (trees as place_trees gives them,
+    how many there are on the map, planted or not)."""
+    mm_per_meter = ground_mm_per_meter(map_obj)
+    mapped, rows = osm_trees.read(map_obj)
+    matrix = map_obj.matrix_world
+    trees, count = [], 0
+    placed = _TreeGrid(max(size_m, 30.0) * mm_per_meter)
+
+    def plant(x, y, width, leaf, gap, i, j):
+        nonlocal count
+        if len(trees) >= MAX_TREES or placed.near(x, y, gap):
+            return
+        if probe._down(probe.map_bvh, x, y)[0] is None:
+            return  # off the map
+        count += 1
+        qi, qj = int(round(x * 100)), int(round(y * 100))
+        if shape != "mixed":
+            pine = shape == "pine"
+        elif leaf:
+            pine = leaf == 2
+        else:
+            pine = float(_hash01(qi, qj, 4, seed)) < 0.5
+        # A round crown stands on its trunk and may reach over a road.
+        foot = 1.0 if pine else _TREE_PROFILES["round"][0][0]
+        radius = width * mm_per_meter / 2.0
+        fit = _fit_crown(probe, x, y, radius, forest=False, foot=foot)
+        if fit is None:
+            return
+        placed.add(x, y)
+        rotation = float(_hash01(qi, qj, 5, seed)) * (2 * math.pi / _TREE_SIDES)
+        trees.append((x, y, fit[0], fit[1], fit[2], pine, rotation, i, j, TREE_REAL))
+
+    for index, (lx, ly, crown, height, leaf) in enumerate(mapped):
+        at = matrix @ Vector((lx, ly, 0.0))
+        width = osm_trees.crown_width(crown, height, leaf, size_m)
+        plant(at.x, at.y, width, leaf, width * mm_per_meter / 4.0, index, 0)
+    for row, (leaf, points) in enumerate(rows):
+        line = [tuple((matrix @ Vector((px, py, 0.0))).xy) for px, py in points]
+        step = size_m * mm_per_meter
+        for k, x, y in osm_trees.row_points(line, step):
+            plant(x, y, size_m, leaf, 0.9 * step, k, row + 1)
+    return trees, count
+
+
+# TREES_STATUS_PROP -> why a map has no real trees.
+_OSM_TREES_STATUS = {
+    "none": "none mapped in this area",
+    "outside": "none inside the map",
+    "too-big": "only for maps up to 6 km across",
+    "failed": "not downloaded: the map data server didn't answer. Generate the map again",
+    "off": "switched off (Settings: Real Trees). Generate again with it on",
+    "worldcover": "only with OpenStreetMap elements, not ESA WorldCover",
+}
+
+
+def real_trees_info(map_obj):
+    """{"trees", "rows", "status"} for the page: how many are mapped, or why
+    the map has none."""
+    from .utils.metadata import read_generation_notes
+
+    trees, rows = osm_trees.read(map_obj)
+    status = None
+    if not (trees or rows):
+        key = map_obj.get(osm_trees.TREES_STATUS_PROP)
+        if key in _OSM_TREES_STATUS:
+            status = _rpt(_OSM_TREES_STATUS[key])
+        elif not read_generation_notes(map_obj).get("elementsOn", True):
+            status = _rpt("the map was generated without elements")
+        else:
+            status = _rpt("this map was generated before real trees existed. Generate it again")
+    return {"trees": len(trees), "rows": len(rows), "status": status}
+
+
+def _real_trees_text(map_obj, stats):
+    left = stats["mapped"] - stats["real"]
+    text = _rpt("{name}: {planted} of {mapped} real trees planted where they stand.").format(
+        name=map_obj.name, planted=stats["real"], mapped=stats["mapped"])
+    if left:
+        text += " " + _rpt("{count} left out: on a road, building or steep ground.").format(count=left)
+    return text
+
+
+def place_trees(map_obj, probe, size_m, spacing_m, shape, messages, seed=0, real=()):
     """Where trees go on *map_obj* -- nothing in the scene changes:
     [(x, y, ground z, lowest z, radius, pine, rotation, cell i, cell j,
     TREE_GRID / TREE_FILL)] in world mm."""
@@ -4885,7 +5194,7 @@ def place_trees(map_obj, probe, size_m, spacing_m, shape, messages, seed=0):
     inside = (xs >= minx) & (xs <= maxx) & (ys >= miny) & (ys <= maxy)
 
     def full():
-        if len(trees) < MAX_TREES:
+        if len(trees) + len(real) < MAX_TREES:
             return False
         messages.append({"level": "WARNING", "text": _rpt(
             "{name}: stopped at {count} trees -- increase the spacing for the rest."
@@ -4893,6 +5202,8 @@ def place_trees(map_obj, probe, size_m, spacing_m, shape, messages, seed=0):
         return True
 
     trees = []  # see the docstring
+    # The forest keeps its distance from the real trees.
+    standing = _TreeGrid(spacing, ((t[0], t[1]) for t in real))
     seen = _TreeGrid(spacing)  # grid points on forest, with a tree or not
     for k in np.nonzero(inside)[0]:
         x, y = float(xs[k]), float(ys[k])
@@ -4900,6 +5211,8 @@ def place_trees(map_obj, probe, size_m, spacing_m, shape, messages, seed=0):
         if zc is None:
             continue
         seen.add(x, y)
+        if standing.near(x, y, spacing * _TREE_FILL_GAP):
+            continue
         fit = _fit_crown(probe, x, y, float(radii[k]), zc=zc)
         if fit is None:
             continue
@@ -4931,7 +5244,7 @@ def place_trees(map_obj, probe, size_m, spacing_m, shape, messages, seed=0):
     frotations = _hash01(fi, fj, 16, seed) * (2 * math.pi / _TREE_SIDES)
     finside = (fxs >= minx) & (fxs <= maxx) & (fys >= miny) & (fys <= maxy)
     order = np.argsort(_hash01(fi, fj, 14, seed), kind="stable")
-    placed = _TreeGrid(spacing, ((t[0], t[1]) for t in trees))
+    placed = _TreeGrid(spacing, ((t[0], t[1]) for t in (*real, *trees)))
     gap = spacing * _TREE_FILL_GAP
     for k in order[finside[order]]:
         x, y = float(fxs[k]), float(fys[k])

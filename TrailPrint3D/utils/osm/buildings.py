@@ -15,6 +15,7 @@ from ..dataclasses import GenerationContext
 from ..mesh_ops import recalculateNormals
 from ..scene import remove_objects
 from .fetch_solo import fetch_osm_data
+from .skeleton import clean_rings, straight_skeleton
 
 # Set after each buildings-enabled generation; read by the puzzle flow to clip
 # per-building footprints against each jigsaw piece (buildings are otherwise
@@ -216,10 +217,9 @@ def _extrude_prism(ext, holes, verts2d, cap_tris, z_bottom, z_top, b_verts, b_fa
 def _add_height_field_roof(
     ext, holes, verts2d, cap_tris, z_floor, heights, b_verts, b_faces
 ):
-    """Shared by skillion/gabled/hipped: identical topology to a flat prism,
-    but each roof vertex gets its own z from *heights* (parallel to verts2d)
-    instead of one constant z_top. The earcut cap triangles simply become
-    non-planar, which renders fine as a faceted sloped/ridged roof."""
+    """Used by skillion: identical topology to a flat prism, but each roof
+    vertex gets its own z from *heights* (parallel to verts2d) instead of one
+    constant z_top, so the cap lies on the slope."""
     n2 = len(verts2d)
     base = len(b_verts)
     for vx, vy in verts2d:
@@ -260,10 +260,9 @@ def _skillion_heights(verts2d, z_eave, roof_height, roof_angle_deg, direction_de
 
 def _fitted_rect_axes(poly):
     """Fit the footprint's minimum-rotated-rectangle and return its centroid,
-    long-axis unit vector, and half-extents -- the local frame a gabled/hipped
-    roof is built in. Returns None if the footprint is too irregular (coverage
-    of the fitted rectangle too low) for a ridge roof to look right; the
-    caller should fall back to a flat cap in that case."""
+    long-axis unit vector, half-extents and *coverage* (the share of the
+    rectangle it fills) -- the local frame a straight ridge is built in.
+    Returns None if there is no such rectangle."""
     try:
         rect = poly.minimum_rotated_rectangle
     except AttributeError:
@@ -294,29 +293,301 @@ def _fitted_rect_axes(poly):
     }
 
 
-def _ridge_heights(verts2d, axes, z_eave, roof_height, roof_angle_deg, hip):
-    """Analytic height field for a ridge roof over a rectangle-ish footprint:
-    'gabled' depends only on distance to the long axis (constant along the
-    ridge, so the short ends naturally come out as vertical gable triangles);
-    'hipped' takes the min of both axis tents, sloping on all four sides."""
-    cx, cy = axes["cx"], axes["cy"]
+def _across_axes(axes):
+    """The same rectangle with its ridge across the long side."""
     ax, ay = axes["along"]
-    cxv, cyv = -ay, ax
-    half_long, half_short = axes["half_long"], axes["half_short"]
-    if roof_height is None:
-        pitch = math.radians(roof_angle_deg if roof_angle_deg is not None else 30.0)
-        roof_height = half_short * math.tan(pitch)
-    heights = []
-    for vx, vy in verts2d:
-        dx, dy = vx - cx, vy - cy
-        along_d = dx * ax + dy * ay
-        cross_d = dx * cxv + dy * cyv
-        t = max(0.0, 1.0 - abs(cross_d) / half_short)
-        if hip:
-            t_long = max(0.0, 1.0 - abs(along_d) / half_long)
-            t = min(t, t_long)
-        heights.append(z_eave + roof_height * t)
-    return heights
+    return {
+        **axes,
+        "along": (-ay, ax),
+        "half_long": axes["half_short"],
+        "half_short": axes["half_long"],
+    }
+
+
+# ---------------------------------------------------------------------------
+# Sloped roofs on any outline, over the footprint's straight skeleton.
+# ---------------------------------------------------------------------------
+
+_ARC_BREAKS = (0.15, 0.3, 0.45, 0.6, 0.75, 0.9)
+
+
+def _arc(u):
+    return math.sqrt(max(0.0, 1.0 - (1.0 - u) ** 2))
+
+
+def _bend(at, share):
+    """Two slopes: up to *share* of the height at *at*, then on to the ridge."""
+
+    def f(u):
+        if u <= at:
+            return u / at * share
+        return share + (u - at) / (1.0 - at) * (1.0 - share)
+
+    return f
+
+
+# roof kind -> (f, breaks, gable). f maps how far inside the footprint a point
+# lies (0 at the eave, 1 at the highest ridge) to its share of the roof height.
+# breaks: where f bends. gable: None for sloped ends, otherwise the ends are
+# vertical up to this distance (1: a full gable, 0.5: half-hipped, the top half
+# slopes back to the ridge).
+_ROOF_PROFILES = {
+    "hipped": (lambda u: u, (), None),
+    "gabled": (lambda u: u, (), 1.0),
+    "half-hipped": (lambda u: u, (0.5,), 0.5),
+    "mansard": (_bend(0.2, 0.65), (0.2,), None),
+    "gambrel": (_bend(0.3, 0.6), (0.3,), 1.0),
+    "round": (_arc, _ARC_BREAKS, 1.0),
+    "dome": (_arc, _ARC_BREAKS, None),
+}
+
+_ROOF_ALIASES = {
+    "hip": "hipped",
+    "side-hipped": "hipped",
+    "quadruple-saltbox": "hipped",
+    "saltbox": "gabled",
+    "crosspitched": "gabled",
+    "side-half-hipped": "half-hipped",
+    "cone": "pyramidal",
+}
+
+
+def _roof_kind(roof_shape):
+    """One name for the different spellings of a roof:shape value."""
+    rs = (roof_shape or "flat").strip().lower().replace("_", "-")
+    return _ROOF_ALIASES.get(rs, rs)
+
+
+def _convexity(poly):
+    """Share of its convex hull a footprint fills (1: no inward corner)."""
+    hull = poly.convex_hull.area
+    return poly.area / hull if hull > 0 else 0.0
+
+
+def _append_if_closed(tris, b_verts, b_faces):
+    """Append one solid given as triangles of (x, y, z) corners, joining the
+    corners at the same place. Returns False, adding nothing, unless every
+    edge then has exactly two faces that agree on which side is out."""
+    index, verts, faces, edges = {}, [], [], set()
+    base = len(b_verts)
+    for tri in tris:
+        ids = []
+        for p in tri:
+            key = (round(p[0], 4), round(p[1], 4), round(p[2], 4))
+            i = index.get(key)
+            if i is None:
+                i = index[key] = len(verts)
+                verts.append(p)
+            ids.append(i)
+        a, b, c = ids
+        if a == b or b == c or c == a:
+            continue
+        for edge in ((a, b), (b, c), (c, a)):
+            if edge in edges:
+                return False
+            edges.add(edge)
+        faces.append([base + a, base + b, base + c])
+    if not faces or any((b, a) not in edges for a, b in edges):
+        return False
+    b_verts.extend(verts)
+    b_faces.extend(faces)
+    return True
+
+
+def _fan(points):
+    """Triangles of a flat polygon in space, from the corner that gives the
+    best ones -- a corner on a straight line with its neighbours must not
+    become a triangle without area."""
+    n = len(points)
+    if n == 3:
+        return [tuple(points)]
+
+    def normal(a, b, c):
+        ux, uy, uz = b[0] - a[0], b[1] - a[1], b[2] - a[2]
+        vx, vy, vz = c[0] - a[0], c[1] - a[1], c[2] - a[2]
+        return uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
+
+    parts = [normal(points[0], points[i], points[i + 1]) for i in range(1, n - 1)]
+    nx, ny, nz = (sum(p[k] for p in parts) for k in range(3))
+    best, best_area = None, -math.inf
+    for s in range(n):
+        tris = [
+            (points[s], points[(s + i) % n], points[(s + i + 1) % n])
+            for i in range(1, n - 1)
+        ]
+        worst = min(
+            tx * nx + ty * ny + tz * nz for tx, ty, tz in (normal(*t) for t in tris)
+        )
+        if worst > best_area:
+            best, best_area = tris, worst
+    return best
+
+
+def _floor_and_walls(rings, z_floor, top):
+    """Triangles of the floor and the walls under *rings* (outline
+    counter-clockwise, courtyards clockwise); top[i] is the height of the
+    walls at corner i, counted through all rings. None if it can't be filled."""
+    ec = g2d._cdt_triangulate(g2d.Polygon(rings[0], rings[1:]), rings[0], rings[1:])
+    if ec is None:
+        return None
+    verts2d, cap_tris, _ = ec
+    tris = []
+    for ids in cap_tris:
+        a, b, c = (verts2d[i] for i in ids)
+        if (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]) > 0:
+            a, c = c, a  # the floor faces down
+        tris.append(((*a, z_floor), (*b, z_floor), (*c, z_floor)))
+    start = 0
+    for ring in rings:
+        for i, a in enumerate(ring):
+            j = (i + 1) % len(ring)
+            b = ring[j]
+            lo_a, lo_b = (*a, z_floor), (*b, z_floor)
+            hi_a, hi_b = (*a, top[start + i]), (*b, top[start + j])
+            tris += [(lo_a, lo_b, hi_b), (lo_a, hi_b, hi_a)]
+        start += len(ring)
+    return tris
+
+
+def _raise_gables(sk, t_to):
+    """Stand the triangular ends of a skeleton up over their wall as far as
+    *t_to* inside the footprint, which carries the ridge out toward them; what
+    is further in keeps its slope. An end is left as it is if its gable would
+    not fit on the wall."""
+    verts = sk.verts
+
+    def area(ids):
+        return 0.5 * sum(
+            verts[a][0] * verts[b][1] - verts[b][0] * verts[a][1]
+            for a, b in zip(ids, ids[1:] + ids[:1])
+        )
+
+    for end, _apex in sk.ends:
+        ln = sk.lines[end]
+        old = {}
+        for line, ids in sk.pieces:
+            if line != end:
+                continue
+            for i in ids:
+                v = verts[i]
+                if v[2] <= 0 or i in old:
+                    continue
+                old[i] = (v[0], v[1])
+                s = (v[0] - ln.ax) * ln.nx + (v[1] - ln.ay) * ln.ny
+                s -= max(0.0, v[2] - t_to)
+                v[0] -= s * ln.nx
+                v[1] -= s * ln.ny
+        tol = ln.len * 1e-6
+        ok = all(
+            tol < (verts[i][0] - ln.ax) * ln.dx + (verts[i][1] - ln.ay) * ln.dy < ln.len - tol
+            for i in old
+        ) and all(
+            area(ids) >= -tol * ln.len
+            for line, ids in sk.pieces
+            if line != end and any(i in old for i in ids)
+        )
+        if not ok:
+            for i, (x, y) in old.items():
+                verts[i][0], verts[i][1] = x, y
+
+
+def _add_skeleton_roof(
+    poly, z_floor, z_wall, roof_height, kind, b_verts, b_faces, need_gable=False
+):
+    """A whole building (floor, walls, roof) with its roof over the straight
+    skeleton of the footprint, so L-, U-shaped and courtyard outlines get real
+    ridges and valleys. The highest ridge is at z_wall + roof_height; narrower
+    wings get a lower one at the same slope. Returns False, adding nothing, if
+    that doesn't work out (*need_gable*: also if there is no end for a gable)."""
+    if roof_height <= 0:
+        return False
+    f, breaks, gable = _ROOF_PROFILES[kind]
+    ext, holes = _poly_rings(g2d.orient(poly))
+    if ext is None:
+        return False
+    minx, miny, maxx, maxy = poly.bounds
+    size = math.hypot(maxx - minx, maxy - miny)
+    # Corners close together can trip the skeleton; leaving out what is under
+    # 0.2 % of the footprint's size (centimetres on a house) usually helps.
+    for tol in (1e-5, 2e-3):
+        rings = clean_rings([ext, *holes], size * tol)
+        sk = straight_skeleton(rings) if rings else None
+        if sk is None or sk.t_max <= 0:
+            continue
+        t_max = sk.t_max
+        if breaks:
+            sk = straight_skeleton(rings, [u * t_max for u in breaks])
+            if sk is None:
+                continue
+        if gable is not None:
+            if need_gable and not sk.ends:
+                return False
+            _raise_gables(sk, gable * t_max)
+        points = [
+            (x, y, z_wall + roof_height * f(min(1.0, t / t_max))) for x, y, t in sk.verts
+        ]
+        tris = _floor_and_walls(rings, z_floor, [p[2] for p in points])
+        if tris is None:
+            continue
+        for _line, ids in sk.pieces:
+            tris += _fan([points[i] for i in ids])
+        if _append_if_closed(tris, b_verts, b_faces):
+            return True
+    return False
+
+
+def _add_ridge_roof(poly, axes, z_floor, z_wall, roof_height, kind, b_verts, b_faces):
+    """A whole building with one straight ridge along *axes* and vertical
+    ends: for squares, whose skeleton has no ends, and for a ridge across the
+    long side. The footprint is cut into strips where the roof bends. Returns
+    False, adding nothing, if that doesn't give a closed solid."""
+    if roof_height <= 0:
+        return False
+    f, breaks, _gable = _ROOF_PROFILES[kind]
+    cx, cy = axes["cx"], axes["cy"]
+    ux, uy = axes["along"]
+    half_short = axes["half_short"]
+    reach = 2.0 * axes["half_long"] + half_short
+    side = [half_short * (1.0 - u) for u in breaks]
+    cuts = [-reach, *(-v for v in side), 0.0, *reversed(side), reach]
+
+    def height(x, y):
+        off = abs((y - cy) * ux - (x - cx) * uy)
+        return z_wall + roof_height * f(min(1.0, max(0.0, 1.0 - off / half_short)))
+
+    tris = []
+    for v0, v1 in zip(cuts, cuts[1:]):
+        strip = g2d.Polygon(
+            [
+                (cx + ux * u - uy * v, cy + uy * u + ux * v)
+                for u, v in ((-reach, v0), (reach, v0), (reach, v1), (-reach, v1))
+            ]
+        )
+        for part in g2d.iter_polygons(g2d.validate(poly.intersection(strip))):
+            ext, holes = _poly_rings(g2d.orient(part))
+            if ext is None:
+                continue
+            rings = [ext, *holes]
+            top = [height(x, y) for ring in rings for x, y in ring]
+            made = _floor_and_walls(rings, z_floor, top)
+            if made is None:
+                return False
+            n_floor = len(made) - 2 * len(top)
+            floor, walls = made[:n_floor], made[n_floor:]
+            tris += floor
+            tris += [
+                tuple((x, y, height(x, y)) for x, y, _z in reversed(tri)) for tri in floor
+            ]
+            # No wall along the cuts, where the next strip goes on.
+            for lo_hi in zip(walls[::2], walls[1::2]):
+                a, b = lo_hi[0][0], lo_hi[0][1]
+                off_a = (a[1] - cy) * ux - (a[0] - cx) * uy
+                off_b = (b[1] - cy) * ux - (b[0] - cx) * uy
+                if not any(
+                    abs(off_a - c) < 1e-6 and abs(off_b - c) < 1e-6 for c in cuts[1:-1]
+                ):
+                    tris += lo_hi
+    return _append_if_closed(tris, b_verts, b_faces)
 
 
 def _add_dome_roof(
@@ -503,6 +774,7 @@ def _append_building(
     roof_height=None,
     roof_angle=None,
     roof_direction=None,
+    roof_orientation=None,
     z_min_offset=0.0,
     building_type=None,
 ):
@@ -520,8 +792,8 @@ def _append_building(
         using the same footprint (see below) so the part is never left
         floating with no manifold path to the ground, without inflating a
         thin mast into a full-height spike by pretending it starts at grade.
-    roof_shape / roof_height / roof_angle / roof_direction: OSM roof:* tag
-        values, already unit-converted by the caller where relevant.
+    roof_shape / roof_height / roof_angle / roof_direction /
+        roof_orientation: OSM roof:* tag values, already unit-converted by the caller where relevant.
     building_type: OSM building=* value, used only to detect stadiums/
         grandstands for the tiered-terrace treatment.
     """
@@ -544,7 +816,7 @@ def _append_building(
     # z_floor still sets where the walls end and the roof starts.
     z_base = z_ground
 
-    rs = (roof_shape or "flat").strip().lower()
+    rs = _roof_kind(roof_shape)
     bt = (building_type or "").strip().lower()
     rh_default = (
         roof_height if roof_height is not None else max(z_eave - z_floor, 0.1) * 0.5
@@ -559,6 +831,20 @@ def _append_building(
     if bt in ("stadium", "grandstand") and _add_stadium_bowl(poly, z_base, z_eave, rh_default, rs, b_verts, b_faces):
         return
     # _add_stadium_bowl returned False (footprint too small/thin to inset) -- fall through to normal building.
+
+    # What is left of `height` above the walls: a part lower than its own roof
+    # must not end up higher than its tag says.
+    slope_height = min(rh_default, z_eave - wall_top)
+
+    if rs in ("dome", "onion", "pyramidal") and _convexity(poly) < 0.98:
+        # Rings scaled toward the middle would leave an outline with inward
+        # corners: a rounded or hipped roof over its skeleton instead.
+        kind = "hipped" if rs == "pyramidal" else "dome"
+        if not _add_skeleton_roof(
+            poly, z_base, wall_top, slope_height, kind, b_verts, b_faces
+        ):
+            _extrude_prism(ext, holes, verts2d, cap_tris, z_base, z_eave, b_verts, b_faces)
+        return
 
     if rs in ("dome", "onion"):
         _add_dome_roof(
@@ -575,7 +861,7 @@ def _append_building(
         )
         return
 
-    if rs == "tomb_pyramid":
+    if rs == "tomb-pyramid":
         # Ground-to-apex with no vertical walls — tomb=pyramid only.
         n2 = len(verts2d)
         base = len(b_verts)
@@ -641,19 +927,21 @@ def _append_building(
         )
         return
 
-    if rs in ("gabled", "hipped", "hip", "half-hipped", "gambrel"):
+    if rs in _ROOF_PROFILES:
         axes = _fitted_rect_axes(poly)
-        if axes is not None and axes["coverage"] >= 0.75:
-            hip = rs in ("hipped", "hip", "half-hipped")
-            heights = _ridge_heights(
-                verts2d, axes, wall_top, roof_height, roof_angle, hip
-            )
-            _add_height_field_roof(
-                ext, holes, verts2d, cap_tris, z_base, heights, b_verts, b_faces
-            )
+        if axes is not None and (axes["coverage"] < 0.97 or _convexity(poly) < 0.98):
+            axes = None  # not a rectangle
+        gabled = _ROOF_PROFILES[rs][2] is not None
+        solid = (z_base, wall_top, slope_height, rs, b_verts, b_faces)
+        across = (roof_orientation or "").strip().lower() == "across"
+        # A ridge across a rectangle's long side can't come from the skeleton.
+        if axes and gabled and across and _add_ridge_roof(poly, _across_axes(axes), *solid):
             return
-        # footprint isn't rectangular enough for a clean ridge -- fall through
-        # to a flat cap below rather than producing a distorted roof.
+        if _add_skeleton_roof(poly, *solid, need_gable=gabled and axes is not None):
+            return
+        if axes and _add_ridge_roof(poly, axes, *solid):
+            return
+        # Too degenerate an outline: a flat cap below.
 
     # Flat roof: also the fallback for any roof shape not modeled above.
     _extrude_prism(ext, holes, verts2d, cap_tris, z_base, z_eave, b_verts, b_faces)
@@ -684,12 +972,79 @@ def buildings_geometry_for_polygon(piece_polygon, buildings_data):
                 roof_height=fp["roof_height"],
                 roof_angle=fp["roof_angle"],
                 roof_direction=fp["roof_direction"],
+                roof_orientation=fp["roof_orientation"],
                 z_min_offset=fp["z_min_offset"],
                 building_type=fp["building_type"],
             )
     if not b_verts:
         return None, None
     return b_verts, b_faces
+
+
+# A part of a house cut at the edge of a separate piece is left out if it is
+# less than this share of the house, or nowhere this wide (mm) though the
+# house is: no pillars and no loose walls. The biggest part always stays.
+_HOUSE_PART_MIN_SHARE = 0.25
+_HOUSE_PART_MIN_WIDTH = 0.4
+
+
+def share_buildings(buildings_data, zones, recesses, min_side):
+    """Each building goes with what it stands on: the footprints in
+    *buildings_data* (_puzzle_buildings_data) cut along the edges of the
+    separate pieces. *zones*: the pieces' regions, *recesses*: their cutouts,
+    gaps included -- what stands over a gap is left out. Returns
+    [(verts, faces)] for the map and then every zone (None, None: nothing),
+    or None if no building stands on a piece."""
+    from shapely import STRtree, prepare
+
+    footprints, sample_z = buildings_data
+    prepare(recesses)
+    if not any(recesses.intersects(fp["poly"]) for fp in footprints):
+        return None
+    # Pieces and cutouts of a whole map are big: only the parts nearby count.
+    recess_parts = list(g2d.iter_polygons(recesses))
+    recess_tree = STRtree(recess_parts)
+    zone_parts = [(i, part) for i, zone in enumerate(zones) for part in g2d.iter_polygons(zone)]
+    zone_tree = STRtree([part for _i, part in zone_parts])
+    out = [([], []) for _ in range(len(zones) + 1)]
+    min_area = min_side**2
+
+    def add(index, part, fp, clipped):
+        if part.area < min_area:
+            return
+        if clipped and min_side > 0 and part.buffer(-min_side / 2.0, join_style="mitre").is_empty:
+            return
+        _append_building(
+            part, fp["z_offset"], sample_z, *out[index],
+            roof_shape=fp["roof_shape"], roof_height=fp["roof_height"],
+            roof_angle=fp["roof_angle"], roof_direction=fp["roof_direction"],
+            roof_orientation=fp["roof_orientation"],
+            z_min_offset=fp["z_min_offset"], building_type=fp["building_type"],
+        )
+
+    for fp in footprints:
+        poly = fp["poly"]
+        if not recesses.intersects(poly):
+            add(0, poly, fp, False)
+            continue
+        near = [recess_parts[int(i)] for i in recess_tree.query(poly)]
+        cut = [(0, p) for p in g2d.iter_polygons(g2d.validate(poly.difference(g2d.union(near))))]
+        for i in zone_tree.query(poly):
+            index, zone = zone_parts[int(i)]
+            cut += [(index + 1, p) for p in g2d.iter_polygons(g2d.validate(poly.intersection(zone)))]
+        cut.sort(key=lambda item: -item[1].area)
+        if len(cut) == 1 and cut[0][1].area > poly.area - 1e-6:
+            add(cut[0][0], poly, fp, False)  # all of it stands on one thing
+            continue
+        width = _HOUSE_PART_MIN_WIDTH / 2.0
+        wide = not poly.buffer(-width, join_style="mitre").is_empty
+        for n, (index, part) in enumerate(cut):
+            small = part.area < _HOUSE_PART_MIN_SHARE * poly.area or (
+                wide and part.buffer(-width, join_style="mitre").is_empty
+            )
+            if n == 0 or not small:
+                add(index, part, fp, True)
+    return [(verts, faces) if verts else (None, None) for verts, faces in out]
 
 
 def create_buildings(
@@ -1141,6 +1496,7 @@ def create_buildings(
                     "roof_height": roof_height,
                     "roof_angle": roof_angle,
                     "roof_direction": roof_direction,
+                    "roof_orientation": tags.get("roof:orientation"),
                     "building_type": tags.get("building"),
                     "clipped_by_edge": clipped_by_edge,
                 }
@@ -1231,6 +1587,7 @@ def create_buildings(
                         "roof_height": entry["roof_height"],
                         "roof_angle": entry["roof_angle"],
                         "roof_direction": entry["roof_direction"],
+                        "roof_orientation": entry["roof_orientation"],
                         "building_type": entry["building_type"],
                     }
                 )
@@ -1244,6 +1601,7 @@ def create_buildings(
                     roof_height=entry["roof_height"],
                     roof_angle=entry["roof_angle"],
                     roof_direction=entry["roof_direction"],
+                    roof_orientation=entry["roof_orientation"],
                     z_min_offset=entry["z_min_offset"],
                     building_type=entry["building_type"],
                 )
@@ -1272,17 +1630,28 @@ def create_buildings(
     if not b_verts:
         return None if _fetch_failed else BUILDINGS_EMPTY
 
-    # Build one mesh containing every building across all tiles. b_verts are
-    # float64 world coordinates, but mesh vertices are float32 -- at real-world
-    # map locations that snaps them to a ~0.06 mm grid and makes edges clipped
+    obj = buildings_object(map, b_verts, b_faces, "Buildings")
+    if _ov.active:
+        _ov.set_fetch_progress("buildings", 1.0)
+
+    print(
+        f"[TP3D buildings] final mesh build ({len(b_verts)} verts) took {time.time() - _t0:.1f}s"
+    )
+    return obj
+
+
+def buildings_object(map_obj, b_verts, b_faces, name):
+    """One object of all the buildings in *b_verts* (world space)."""
+    # b_verts are float64, but mesh vertices are float32 -- at real-world map
+    # locations that snaps them to a ~0.06 mm grid and makes edges clipped
     # along the map outline zigzag. Store them relative to the map instead.
-    _off = map.matrix_world.translation
+    _off = map_obj.matrix_world.translation
     _ox, _oy = float(_off.x), float(_off.y)
     mesh = bpy.data.meshes.new("building_mesh")
     mesh.from_pydata([(x - _ox, y - _oy, z) for x, y, z in b_verts], [], b_faces)
     mesh.update(calc_edges=True)
 
-    obj = bpy.data.objects.new("Buildings", mesh)
+    obj = bpy.data.objects.new(name, mesh)
     obj.location = (_ox, _oy, 0.0)
     bpy.context.collection.objects.link(obj)
 
@@ -1290,24 +1659,14 @@ def create_buildings(
     mesh.update(calc_edges=True)
     bpy.context.view_layer.update()
 
-    if _ov.active:
-        _ov.set_fetch_progress("buildings", 0.99)
-
     for poly in mesh.polygons:
         poly.use_smooth = False  # flat shading for buildings
 
     recalculateNormals(obj)
-    if _ov.active:
-        _ov.set_fetch_progress("buildings", 1.0)
 
-    mat = bpy.data.materials.get("BUILDINGS")
     obj.data.materials.clear()
-    obj.data.materials.append(mat)
+    obj.data.materials.append(bpy.data.materials.get("BUILDINGS"))
 
     obj["Object type"] = "BUILDINGS"
     obj["ExportGroup"] = 1
-
-    print(
-        f"[TP3D buildings] final mesh build ({len(b_verts)} verts) took {time.time() - _t0:.1f}s"
-    )
     return obj

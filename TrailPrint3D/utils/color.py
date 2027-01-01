@@ -27,6 +27,17 @@ def set_material_srgb(material: bpy.types.Material, rgb8: tuple[int, int, int]) 
     material[COLOR_DECODED_PROP] = True
 
 
+def paint_material(rgb8):
+    """The material of a painted Text / SVG in this sRGB color."""
+    name = "PAINT_" + "".join(f"{c:02X}" for c in rgb8)
+    material = bpy.data.materials.get(name)
+    if material is None:
+        material = bpy.data.materials.new(name)
+        material.use_nodes = True
+    set_material_srgb(material, rgb8)
+    return material
+
+
 def material_to_srgb(
     material: bpy.types.Material | None,
     fallback: tuple[int, int, int] = (0, 0, 0),

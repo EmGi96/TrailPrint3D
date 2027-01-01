@@ -144,8 +144,10 @@ __COMMON_CSS__
 
 
         <div id="status" role="status" aria-live="polite">Loading preview…</div>
-        <div id="exportFolderSlot"></div>
-        <button id="confirmBtn" class="btn-send">Generate</button>
+        <div class="tp3d-send-bar">
+            <div id="exportFolderSlot"></div>
+            <button id="confirmBtn" class="btn-send">Generate</button>
+        </div>
     </div>
 
     <div id="viewportColumn" role="main" tabindex="-1" aria-label="Generator workspace">
@@ -198,17 +200,20 @@ __COMMON_CSS__
         }
     }
     </script>
+    <script>
+        // Scene values the page starts from (operator's settings_state):
+        // magnetDiameter / magnetHeight. Globals, not module variables:
+        // threemf_promo.js reads both too.
+        __SETTINGS_STATE_JS__
+        var PORT = __PORT__;
+    </script>
     <script type="module">
         import * as THREE from 'three';
         import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
         import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
         import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
-        const PORT = __PORT__;
         const BASE = 'http://127.0.0.1:' + PORT;
-        // Scene values the page starts from (operator's settings_state):
-        // magnetDiameter / magnetHeight.
-        __SETTINGS_STATE_JS__
         const NUMBER_FIELDS = ['objSize', 'thickness', 'cutoutWidth', 'slotHeight',
                                'magnetDiameter', 'magnetDepth'];
         let keyholes = 'single';

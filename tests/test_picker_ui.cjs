@@ -41,6 +41,19 @@ for (let index = 0; index < pages.length; index++) {
     });
 }
 
+for (const file of ['medalHolderGenerator', 'backplateGenerator', 'postProcessGenerator']) {
+    test(file + ' shares its settings with the 3MF addon button', () => {
+        // A variable of a module script is invisible to threemf_promo.js.
+        const html = fs.readFileSync(path.join(root, 'TrailPrint3D', 'generators', file + '.html'), 'utf8');
+        const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
+        for (const token of ['__SETTINGS_STATE_JS__', '__PORT__']) {
+            const script = scripts.find(match => match[2].includes(token));
+            assert.ok(script, token);
+            assert.doesNotMatch(script[1], /type="module"/, token);
+        }
+    });
+}
+
 test('theme has readable text and action contrast', () => {
     const css = fs.readFileSync(path.join(root, 'TrailPrint3D', 'assets', 'picker_common.css'), 'utf8');
     const tokens = Object.fromEntries([...css.matchAll(/--([\w-]+):\s*(#[\da-f]{6});/gi)].map(match => [match[1], match[2]]));
@@ -61,4 +74,35 @@ test('theme has readable text and action contrast', () => {
     assert.ok(contrast('text-primary', 'accent') >= 4.5, 'Primary action text');
     assert.ok(contrast('text-primary', 'send-action') >= 4.5, 'Send to Blender text');
     assert.ok(contrast('text-primary', 'send-action-hover') >= 4.5, 'Send to Blender hover text');
+});
+
+function pickerUi() {
+    const context = vm.createContext({document: {addEventListener() {}, querySelectorAll: () => []}, window: {}, console});
+    const source = fs.readFileSync(path.join(root, 'TrailPrint3D', 'assets', 'picker_ui.js'), 'utf8');
+    // Only the trail helpers: the rest needs a real page.
+    const start = source.indexOf('function tp3dUnbrokenLonCut'), end = source.indexOf('// Two-choice dialog.');
+    vm.runInContext(source.slice(start, end), context);
+    return context;
+}
+
+test('boundaries on both sides of the 180 degree meridian are joined', () => {
+    const ui = pickerUi();
+    const box = (west, east) => [[[west, -17], [east, -17], [east, -16], [west, -17]]];
+    const fiji = {type: 'Feature', properties: {coordinates: [[-179, 0]]},
+        geometry: {type: 'MultiPolygon', coordinates: [box(177, 180), box(-180, -179)]}};
+    const joined = JSON.parse(JSON.stringify(ui.tp3dUnbrokenGeojson(fiji)));
+    assert.deepEqual(joined.geometry.coordinates, [box(177, 180), box(180, 181)]);
+    assert.deepEqual(joined.properties, fiji.properties);
+    const austria = {type: 'Polygon', coordinates: box(10, 11)};
+    assert.equal(ui.tp3dUnbrokenGeojson(austria), austria);
+    assert.equal(ui.tp3dUnbrokenLonCut([-180, -60, 60, 180]), null);
+});
+
+test('two different trails with one name are told apart', () => {
+    const ui = pickerUi();
+    assert.equal(ui.tp3dTrailName('activity.gpx', '/a', [], ['/a']), 'activity.gpx');
+    assert.equal(ui.tp3dTrailName('activity.gpx', '/b', ['activity.gpx'], ['/a', '/b']), 'activity (2).gpx');
+    assert.equal(ui.tp3dTrailName('activity.gpx', '/c', ['activity.gpx', 'activity (2).gpx'], ['/a', '/b', '/c']), 'activity (3).gpx');
+    // The same file again.
+    assert.equal(ui.tp3dTrailName('activity.gpx', '/a', ['activity.gpx'], ['/a', '/a']), 'activity.gpx');
 });
