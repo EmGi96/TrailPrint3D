@@ -2601,6 +2601,9 @@ __COMMON_CSS__
 
         // ══ Tool cards ════════════════════════════════════════════════════
         const TYPE_PICTURES = { paint: 'paint', singleColorMode_remesh: 'single', multiExtruder: 'multi', negative: 'cut' };
+        // Longest side of an SVG at Scale 1, in mm. Sent along with every SVG, so a
+        // map file's step from before (without it) keeps the size it was made with.
+        const SVG_SIZE = 30;
         const PLACEMENT_TOOLS = { text: 'tx', svg: 'sv', heightmap: 'hm', pin: 'pn' };
         // Each card's settings, kept by reference: they move into the
         // floating #toolPanel while open and back into the card after.
@@ -4841,7 +4844,7 @@ __COMMON_CSS__
                 const size = num('tx_size', 10);
                 const dims = {
                     tx: [Math.max(10, size * 5), size * 1.2],
-                    sv: [30, 30],
+                    sv: [SVG_SIZE, SVG_SIZE],
                     hm: [Math.max(1, num('hm_length', 50)), Math.max(1, num('hm_height', 10))],
                 }[key];
                 geometry = new THREE.PlaneGeometry(dims[0], dims[1]);
@@ -4969,7 +4972,7 @@ __COMMON_CSS__
                     if (!params.text.trim()) { placements.tx.shape = null; updatePlacementPreview(); return; }
                 } else if (key === 'sv') {
                     action = 'svg';
-                    params = { svgPath: placements.sv.path };
+                    params = { svgPath: placements.sv.path, svgSize: SVG_SIZE };
                     if (!params.svgPath) return;
                 } else {
                     action = 'heightmap';
@@ -5249,7 +5252,7 @@ __COMMON_CSS__
             text: function() {
                 return Object.assign(placementParams('tx'), { text: $('tx_text').value, font: $('tx_font').value, size: num('tx_size', 10) });
             },
-            svg: function() { return Object.assign(placementParams('sv'), { svgPath: placements.sv.path, scale: num('sv_scale', 1) }); },
+            svg: function() { return Object.assign(placementParams('sv'), { svgPath: placements.sv.path, svgSize: SVG_SIZE, scale: num('sv_scale', 1) }); },
             pin: function() {
                 return Object.assign(placementParams('pn'), Object.assign({ style: placements.pn.style }, pinSizes(placements.pn.style)), { cutout: $('pn_cutout').checked, clearance: num('pn_clearance', 0.2) });
             },
@@ -5650,7 +5653,7 @@ __COMMON_CSS__
                 const s = {
                     clUnits: clUnits, chBands: chBands, chEdge: chEdge,
                     text: $('tx_text').value, font: $('tx_font').value, textSize: num('tx_size', 10),
-                    svgPath: placements.sv.path, svgName: placements.sv.name, svgScale: num('sv_scale', 1), pinSizes: { cone: pinSizes('cone'), flag: pinSizes('flag') },
+                    svgPath: placements.sv.path, svgName: placements.sv.name, svgScale30: num('sv_scale', 1), pinSizes: { cone: pinSizes('cone'), flag: pinSizes('flag') },
                     gpxPath: placements.hm.path, gpxName: placements.hm.name,
                     hmLength: num('hm_length', 50), hmHeight: num('hm_height', 10),
                     trees: { shape: trShape, size: num('tr_size', 18), spacing: num('tr_spacing', 18), seed: num('tr_seed', 0), osm: $('tr_real').checked },
@@ -5735,7 +5738,8 @@ __COMMON_CSS__
                 placements.sv.path = s.svgPath; placements.sv.name = s.svgName || '';
                 $('sv_name').textContent = s.svgName || s.svgPath.split(/[\\/]/).pop();
             }
-            if (s.svgScale > 0) { $('sv_scale').value = s.svgScale; }
+            // Not the older svgScale: it multiplied the file's own size, not 30 mm.
+            if (s.svgScale30 > 0) { $('sv_scale').value = s.svgScale30; }
             if (s.pinSizes && typeof s.pinSizes === 'object') {
                 Object.keys(PIN_SIZE_FIELDS).forEach(function(style) {
                     const saved = s.pinSizes[style] || {};

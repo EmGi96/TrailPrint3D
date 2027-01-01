@@ -2636,6 +2636,27 @@ def test_text_cut_in_at_map_edge_keeps_a_wall():
     session.dispose()
 
 
+def test_svg_is_30_mm_at_scale_1_and_older_steps_keep_their_size():
+    """The page sends svgSize: every SVG starts that long, whatever size the
+    file says it has. Without it (older map files) the import size stays."""
+    session = _session([_terrain_map("TileA")])
+    files = {
+        "icon": ('viewBox="0 0 24 24"', 24, 24, 0.677),
+        "pixels": ('width="100" height="50"', 100, 50, 2.822),
+        "millimetres": ('width="50mm" height="50mm" viewBox="0 0 500 500"', 250, 500, 5.0),
+    }
+    for name, (attrs, w, h, old) in files.items():
+        path = os.path.join(_TMP.name, name + ".svg")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(f'<svg xmlns="http://www.w3.org/2000/svg" {attrs}><path d="M0,0H{w}V{h}H0Z"/></svg>')
+        for params, want in (({"svgSize": 30}, 30.0), ({}, old)):
+            t = session._preview_svg(bpy.context, {"svgPath": path, **params})["triangles"]
+            size = (max(t[::2]) - min(t[::2]), max(t[1::2]) - min(t[1::2]))
+            assert abs(max(size) - want) < 0.01, (name, params, size)
+            assert abs(size[0] / size[1] - w / h) < 0.01, (name, params, size)
+    session.dispose()
+
+
 def test_svg_import_has_no_sliver_faces_and_bottom_keeps_every_part():
     """Straight runs drawn as curves (a "q" corner with almost collinear
     points, an all-"c" rectangle) used to fill into zero-area triangles,

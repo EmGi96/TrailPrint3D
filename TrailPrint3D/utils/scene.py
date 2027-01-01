@@ -144,15 +144,17 @@ def show_message_box(message, ic = "ERROR", ti = "ERROR"):
         bpy.context.window_manager.popup_menu(draw, title=ti, icon=ic)
 
 
-def importSVGtoMerge(Mapobject, svg_path=None):
+def importSVGtoMerge(Mapobject, svg_path=None, size=30.0):
     """Import the SVG at *svg_path* (default: the scene's SVG File) as one
-    merged mesh, centred on the 3D cursor."""
+    merged mesh, centred on the 3D cursor. Its longest side becomes *size*
+    mm; None keeps the size map files from before were made with (Blender's
+    import size x 100)."""
     from .mesh_ops import (
         merge_objects,  # deferred to avoid circular import at load time
     )
 
     svg_path = svg_path or bpy.context.scene.tp3d.svg_path
-    extrude_depth = 0.01
+    thickness = 1.0  # mm, each way
     scale_factor = 100.0
 
     # -----------------------
@@ -179,7 +181,14 @@ def importSVGtoMerge(Mapobject, svg_path=None):
     # Newly created objects
     svg_objs = [obj for obj in after - before if obj.type == 'CURVE']
 
-
+    # Scaled before the cleanup below, whose thresholds are in mm: a small
+    # icon would lose detail if it was only enlarged afterwards.
+    if size and svg_objs:
+        bpy.context.view_layer.update()
+        corners = [obj.matrix_world @ Vector(c) for obj in svg_objs for c in obj.bound_box]
+        longest = max(max(c[i] for c in corners) - min(c[i] for c in corners) for i in (0, 1))
+        if longest > 0:
+            scale_factor = size / longest
 
     for obj in svg_objs:
         curve = obj.data
@@ -192,7 +201,7 @@ def importSVGtoMerge(Mapobject, svg_path=None):
         curve.bevel_depth = 0
         curve.bevel_resolution = 0
 
-        curve.extrude = extrude_depth
+        curve.extrude = thickness / scale_factor
 
 
         # Scale SVG

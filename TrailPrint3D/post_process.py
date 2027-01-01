@@ -3453,7 +3453,7 @@ class PostProcessSession:
         scale = float(params.get("scale", 1.0))
         context.scene.cursor.location = map_obj.location.copy()
         _select_only(context, [map_obj])
-        svg = importSVGtoMerge(map_obj, svg_path)
+        svg = importSVGtoMerge(map_obj, svg_path, _svg_size(params))
         if svg is None:
             raise RuntimeError(_rpt("The SVG file has no usable shapes."))
         svg.data.materials.clear()
@@ -3996,7 +3996,7 @@ class PostProcessSession:
         context.scene.cursor.location = (0.0, 0.0, 0.0)
         svg = None
         try:
-            svg = importSVGtoMerge(maps[0] if maps else None, svg_path)
+            svg = importSVGtoMerge(maps[0] if maps else None, svg_path, _svg_size(params))
             if svg is None:
                 return {"triangles": [], "error": _rpt("The SVG file has no usable shapes.")}
             return {"triangles": _flat_triangles(svg, context)}
@@ -4166,6 +4166,13 @@ def _duplicate(obj):
     for collection in obj.users_collection:
         collection.objects.link(copy)
     return copy
+
+
+def _svg_size(params):
+    """Longest side in mm of an SVG at Scale 1, or None for a map file's step
+    from before the page sent one (it keeps the size it was made with)."""
+    size = float(params.get("svgSize") or 0)
+    return size if 0 < size <= 1000 else None
 
 
 def _flat_triangles(obj, context):
