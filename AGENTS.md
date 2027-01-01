@@ -39,7 +39,7 @@ TrailPrint3D/                 - Blender addon package (installed as a Blender ex
     medalHolderGenerator.html   - Medal Holder Generator (3D-preview page)
     backplateGenerator.html     - Backplate Generator (3D-preview page, Shape Extras solid plate)
     postProcessGenerator.html   - Post-processing page (3D view of existing maps + every sidebar Post-Process tool; backed by post_process.py)
-  assets/                      - .blend asset libraries (connectors, holder, other) + progress-overlay SVG icons
+  assets/                      - .blend asset libraries (connectors, holder, other) + progress-overlay SVG icons; the pages' shared scripts and styles (drawn_elements.js: the Map Generator's list of drawn elements)
   sample_files/                - bundled sample files, e.g. GPX tracks (for tutorials and example generations)
     BetweenLakes.gpx            - Lake Como to Lake Ceresio route (komoot export)
     BetweenLakesArea.tif        - small GeoTIFF DEM (EPSG:4326, ~105 m/px) around that route, for the local DEM tutorial
@@ -52,6 +52,8 @@ TrailPrint3D/                 - Blender addon package (installed as a Blender ex
       medal_holder.py           - Medal Holder mesh builder (backs generators/medalHolderGenerator.html)
       backplate.py              - Backplate builder via the Shape Extras code (backs generators/backplateGenerator.html)
     color_styles.py             - map element color roles, built-in/user color styles (JSON), scene color helpers
+    draw_data.py                - paths to snap to and heights for drawing a trail on the page (no bpy scene access)
+    drawn.py                    - map elements drawn by hand on the Map Generator page: what is kept of them and how they get into the map
     elevation.py                - elevation API helpers
     generation.py                - runGeneration() orchestration
     geo.py                       - coordinate math
@@ -79,11 +81,16 @@ premium/                       - Premium-only source, absent from the free build
     puzzleGenerator_pe.html      - premium Jigsaw Puzzle Configurator (hex/radial piece shapes, multi-GPX)
     slidingPuzzleGenerator.html  - premium Sliding Puzzle Configurator (square rounded-corner tiles, stepped-base retention)
   assets/                       - premium-only .blend asset libraries (puzzles.blend)
+    draw_geometry.js             - Draw mode's geometry: path network, trails + their GPX, elements + curves (no page code)
+    draw_mode.js / draw_mode.css - Draw mode itself (Draw GPX / Draw Element), only on map_generator_pe.html
+  tests/                        - draw_geometry.test.cjs (node --test)
 
 tests/                         - standalone test suite, run inside Blender's own Python (not pytest)
   run_all_tests.py              - runs every test_*.py and prints a combined pass/fail summary
   headless_generate.py          - headless generator with a browser-based config UI (manual/dev use)
   test_generation_pipeline.py   - end-to-end runGeneration() tests against real elevation/Overpass APIs
+  test_draw_data.py             - what Draw mode asks Blender for: paths, heights, the page's requests
+  test_drawn_elements.py        - drawn elements in generated maps, in every print mode
   test_element_colors.py        - tests for scene color styles and recoloring existing maps
   test_model_shape_matrix.py    - runGeneration() across every shape/shape-extra/medal-handle combo, exported as 3MF
   test_geo_elevation.py         - unit tests for pure-math functions in geo.py / elevation.py

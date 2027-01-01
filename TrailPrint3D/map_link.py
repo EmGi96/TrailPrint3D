@@ -61,6 +61,8 @@ def build(request, settings_state, advanced_state, element_states, color_styles)
     missing = []
     if page.get("gpxPaths"):
         missing.append("trail")
+    if page.get("drawn"):
+        missing.append("drawn")
     if request.get("boundary"):
         missing.append("boundary")
     shape = str(page.get("shape"))

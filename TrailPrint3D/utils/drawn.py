@@ -13,6 +13,7 @@ generation and cleared after it. The web app has the same rules
 (engine/drawn.ts, engine/drawnRegions.ts): files open in both programs."""
 
 import math
+import re
 
 AREA_KINDS = ("forest", "water", "city", "greenspace", "farmland", "scree", "glacier")
 LINE_KINDS = ("river", "road")
@@ -65,9 +66,27 @@ def clean_points(points, least):
     return out if len(out) >= least else None
 
 
-def clean_drawn(entries):
+def _clean_edit(edit, points):
+    """How an element was drawn (premium/assets/draw_geometry.js pack()), for
+    editing it again: {"parts": "s3 c20 f90", "handles"?: [[point, lat, lon,
+    lat, lon]]}. None if it isn't that."""
+    parts = edit.get("parts") if isinstance(edit, dict) else None
+    if not isinstance(parts, str) or len(parts) > 9 * len(points) or not re.fullmatch(r"[scf]\d{1,7}(?: [scf]\d{1,7})*", parts):
+        return None
+    out = {"parts": parts}
+    handles = edit.get("handles")
+    if isinstance(handles, list):
+        handles = [h for h in handles[:len(points)]
+                   if isinstance(h, list) and len(h) == 5 and all(_number(v) is not None for v in h)]
+        if handles:
+            out["handles"] = handles
+    return out
+
+
+def clean_drawn(entries, editable=False):
     """What can be built of a list from the page, a saved map or a map file:
-    [{"kind", "pts", "height"?, "roof"?}]. Anything else in it is left out."""
+    [{"kind", "pts", "height"?, "roof"?}]. Anything else in it is left out.
+    *editable*: with "edit", what the page needs to change them again."""
     if not isinstance(entries, (list, tuple)):
         return []
     out = []
@@ -85,6 +104,10 @@ def clean_drawn(entries):
             roof = entry.get("roof")
             if roof in ROOFS and roof != "flat":
                 element["roof"] = roof
+        if editable and len(points) == len(entry["pts"]):
+            edit = _clean_edit(entry.get("edit"), points)
+            if edit:
+                element["edit"] = edit
         out.append(element)
     return out
 
